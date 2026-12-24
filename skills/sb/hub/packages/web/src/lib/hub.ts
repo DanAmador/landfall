@@ -70,6 +70,15 @@ export const useTicketDetail = (key: string | null) => {
   });
 };
 
+/** What a goal ticket still needs, across maps. */
+export const useGoalRoute = (key: string) =>
+  useQuery({
+    queryKey: ["route", key],
+    queryFn: () => get("GET /api/route", { key }),
+    refetchInterval: TICKETS_MS,
+    retry: 1,
+  });
+
 /** A map and every ticket of it, finished ones too. */
 export const useMapRoute = (map: string) => {
   const qc = useQueryClient();
@@ -260,7 +269,11 @@ export function useWrites(): Writes {
   const qc = useQueryClient();
   const refresh = (tickets: boolean): void => {
     void qc.invalidateQueries({ queryKey: ["state"] });
-    if (tickets) void qc.invalidateQueries({ queryKey: ["tickets"] });
+    if (tickets) {
+      void qc.invalidateQueries({ queryKey: ["tickets"] });
+      // what a goal still needs, and how many of them can be queued, move with the queue
+      void qc.invalidateQueries({ queryKey: ["route"] });
+    }
   };
   const writes: Writes = {
     async queue(route, body, done, retry) {

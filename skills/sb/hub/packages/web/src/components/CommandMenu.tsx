@@ -1,5 +1,5 @@
 /** Cmd-K: jump to a project, map or ticket, or ask what was typed; New job, Message, the views, the projects' panels; and the two forms it opens. */
-import { IconActivity, IconHelpCircle, IconFolder, IconHome, IconMail, IconMap2, IconMessage, IconTerminal2, IconTicket } from "@tabler/icons-react";
+import { IconActivity, IconHelpCircle, IconFolder, IconHome, IconMail, IconMap2, IconMessage, IconRoute, IconTerminal2, IconTicket } from "@tabler/icons-react";
 import { defaultFilter } from "cmdk";
 import { useState } from "react";
 import type * as React from "react";
@@ -10,7 +10,7 @@ import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { tkey, agentLabel, agentOf, folder, poolOf, projOf, whenDelivered, shownAccounts } from "@/lib/board.ts";
 import { READONLY } from "@/lib/api.ts";
 import { ask } from "@/lib/hub.ts";
-import { setLink } from "@/lib/link.ts";
+import { setLink, useLink } from "@/lib/link.ts";
 import type { Sidebar } from "@/lib/sidebar.ts";
 import { say } from "@/lib/notice.ts";
 import { useBoard } from "./context.tsx";
@@ -24,6 +24,7 @@ const rank = (value: string, search: string, keywords?: string[]): number => (va
 export function CommandMenu({ open, onClose, go, tree }: { open: boolean; onClose: () => void; go: (d: Dialogs) => void; tree: Sidebar }): React.JSX.Element {
   const { state, tickets, scope } = useBoard();
   const [search, setSearch] = useState("");
+  const link = useLink();
   const send = (words: string): void => {
     setSearch("");
     onClose();
@@ -33,6 +34,11 @@ export function CommandMenu({ open, onClose, go, tree }: { open: boolean; onClos
       if (!out.ok) say(out);
     });
   };
+  // closed by any way (Cmd-K again, a row): the next open starts with nothing typed
+  if (!open && search !== "") setSearch("");
+  // the ticket whose panel is open, when it is one that has a route
+  const here = (tickets ?? []).find((t) => tkey(t) === link.t);
+  const routing = /^route\b/i.test(search);
   const run = (fn: () => void): void => {
     onClose();
     fn();
@@ -61,6 +67,20 @@ export function CommandMenu({ open, onClose, go, tree }: { open: boolean; onClos
                 <IconMessage aria-hidden />
                 Message a session or worker
               </CommandItem>
+              {here !== undefined ? (
+                <CommandItem value={`route to here ${tkey(here)}`} onSelect={() => { run(() => { setLink({ goal: tkey(here), t: "" }); }); }}>
+                  <IconRoute aria-hidden />
+                  <span className="truncate">{`Route to here: ${here.title}`}</span>
+                </CommandItem>
+              ) : (
+                // no ticket is open: the word itself lists every ticket's route
+                (tickets ?? []).length > 0 && (
+                  <CommandItem value="route to here" onSelect={() => { setSearch("route "); }}>
+                    <IconRoute aria-hidden />
+                    Route to here…
+                  </CommandItem>
+                )
+              )}
             </CommandGroup>
             <CommandGroup heading="Filter by project or map">
               <CommandItem value="everything clear the filter" onSelect={() => { run(() => { setLink({ project: "", map: "" }); }); }}>
@@ -85,6 +105,17 @@ export function CommandMenu({ open, onClose, go, tree }: { open: boolean; onClos
                 {(tickets ?? []).map((t) => (
                   <CommandItem key={tkey(t)} value={`ticket ${tkey(t)} ${t.title}`} onSelect={() => { run(() => { setLink({ t: tkey(t) }); }); }}>
                     <IconTicket aria-hidden />
+                    <span className="truncate">{t.title}</span>
+                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">{`${t.map} #${String(t.num)}`}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            {routing && (
+              <CommandGroup heading="Route to a ticket">
+                {(tickets ?? []).map((t) => (
+                  <CommandItem key={tkey(t)} value={`route to ${tkey(t)} ${t.title}`} onSelect={() => { run(() => { setLink({ goal: tkey(t), t: "" }); }); }}>
+                    <IconRoute aria-hidden />
                     <span className="truncate">{t.title}</span>
                     <span className="ml-auto shrink-0 text-xs text-muted-foreground">{`${t.map} #${String(t.num)}`}</span>
                   </CommandItem>

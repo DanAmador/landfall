@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { AnswerBody, PhoneAnswer, QueueAgentHideBody, QueueAgentMaxBody, QueueAgentsBody, QueueItemAgentBody, QueueOptionsBody, Quick, QuickAsked, QuickBody, QueueParallelBody, QueueMapBody, QueueFinishBody, QueueMoveBody, QueueMoveMapBody, QueueSetBody, QueueStopBody, NightFreshBody, NightRenameBody, NightStopBody, NightStartBody, NightsAnswer, NightDetail, HistoryPage, TicketActionBody, RunDetail, RunSeenBody, MapRoute, RunsPage, SendBody, State, Tickets, Trail, ItemFeed, ReviewNowBody, ReviewNowAnswer, addLinks, type FeedEvent, type LinkContext, type Message, type QueueItem, type TicketItem, type TicketRow } from "@sb-hub/contract";
+import { AnswerBody, GoalRoute, QueueRouteBody, PhoneAnswer, QueueAgentHideBody, QueueAgentMaxBody, QueueAgentsBody, QueueItemAgentBody, QueueOptionsBody, Quick, QuickAsked, QuickBody, QueueParallelBody, QueueMapBody, QueueFinishBody, QueueMoveBody, QueueMoveMapBody, QueueSetBody, QueueStopBody, NightFreshBody, NightRenameBody, NightStopBody, NightStartBody, NightsAnswer, NightDetail, HistoryPage, TicketActionBody, RunDetail, RunSeenBody, MapRoute, RunsPage, SendBody, State, Tickets, Trail, ItemFeed, ReviewNowBody, ReviewNowAnswer, addLinks, type FeedEvent, type LinkContext, type Message, type QueueItem, type TicketItem, type TicketRow } from "@sb-hub/contract";
 
 /** Every file the fixtures name exists; the server's own vault lookup is covered by the server's tests. */
 const ctx: LinkContext = { exists: () => true, real: (p) => p, findTicket: (map, num) => `/vault/${map}/issues/${String(num)}.md`, runs: {} };
@@ -400,6 +400,21 @@ const TRAILS: Record<string, Record<string, unknown>[]> = {
 const DEFAULT_PHONE = { url: "http://192.0.2.42:8766/v/test-token-0123456789abcdef012345/", up: true };
 let phoneInfo = { ...DEFAULT_PHONE };
 
+// ---- the route to demo/board#2 (route.spec): it waits on a ticket of its own map and on one of the shop's ----
+const ROUTE_KEYS = ["other/site#1", "demo/board#1", "demo/board#2"];
+const inLine = (key: string): boolean => queue.items.some((i) => i.key === key && i.state !== "failed" && i.state !== "skipped");
+const goalRoute = (): unknown => {
+  const node = (key: string, title: string, blocked_by: string[]): unknown => ({
+    key, map: key.split("#")[0], num: Number(key.split("#")[1]), title, status: "open", blocked_by, state: blocked_by.length > 0 ? "blocked" : "ready", reason: blocked_by.length > 0 ? "after its blockers" : "ready",
+    queued: queue.items.some((i) => i.key === key && i.state === "queued"), item: queue.items.find((i) => i.key === key)?.state ?? null,
+  });
+  return GoalRoute.parse({
+    goal: "demo/board#2", cleared: 0, would_add: ROUTE_KEYS.filter((k) => !inLine(k)).length,
+    waves: [[node("other/site#1", "Draw the shop window", [])], [node("demo/board#1", "Draw the header", ["other/site#1"])], [node("demo/board#2", "Drag a ticket into the queue", ["demo/board#1"])]],
+    edges: [{ from: "other/site#1", to: "demo/board#1" }, { from: "demo/board#1", to: "demo/board#2" }],
+  });
+};
+
 createServer((req, res) => {
   void (async () => {
     const path = (req.url ?? "").split("?")[0];
@@ -488,6 +503,20 @@ createServer((req, res) => {
     }
     if (req.method === "GET" && path === "/api/tickets") { send(res, 200, Tickets.parse(addLinks("GET /api/tickets", [...tickets().filter((t) => !ruled.has(`${t.map}#${String(t.num)}`)), ...steerRows(), ...bareRows()], ctx)).map((t) => ({ ...t, queued: queue.items.some((i) => i.key === `${t.map}#${String(t.num)}`) }))); return; }
     if (req.method === "GET" && path === "/api/__vault") { send(res, 200, { vault }); return; }
+    if (req.method === "GET" && path === "/api/route") {
+      if (new URL(req.url ?? "", "http://x").searchParams.get("key") === "demo/board#2") send(res, 200, goalRoute());
+      else send(res, 404, { ok: false, error: "that is not an open ticket" });
+      return;
+    }
+    if (req.method === "POST" && path === "/api/queue/route") {
+      const b = QueueRouteBody.parse(await body(req));
+      const added = ROUTE_KEYS.filter((k) => !inLine(k));
+      queue.items = [...queue.items, ...added.map((k) => item(k, "queued"))];
+      syncMaps();
+      queue.version += 1;
+      send(res, 200, { ...(addLinks("POST /api/queue/set", { ok: true, queue }, ctx) as object), goal: b.key, waves: ROUTE_KEYS.map((k) => [k]), queued: ROUTE_KEYS, added, left_out: [] });
+      return;
+    }
     if (req.method === "GET" && path === "/api/map") {
       const which = new URL(req.url ?? "", "http://x").searchParams.get("map");
       if (which === "other/site") { send(res, 200, siteRoute()); return; }

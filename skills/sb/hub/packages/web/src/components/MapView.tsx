@@ -2,7 +2,7 @@
  * A map's landing: its tickets as a graph, one box each, an arrow for every "after", the colour for the state. Below
  * 768 px the same tickets show as a plain list. A box opens the ticket panel; a blocker in another map opens that map.
  */
-import { IconFocusCentered, IconCircleCheck, IconLayoutList, IconTopologyStar3, IconClock, IconListNumbers, IconLock, IconMessageQuestion, IconPlayerPlay, IconPlayerSkipForward, IconSquareCheck, IconTicket, IconAlertTriangle, IconBan, IconCheck, IconNotebook } from "@tabler/icons-react";
+import { IconFocusCentered, IconCircleCheck, IconLayoutList, IconTopologyStar3, IconClock, IconListNumbers, IconLock, IconMessageQuestion, IconPlayerPlay, IconPlayerSkipForward, IconSquareCheck, IconTicket, IconAlertTriangle, IconBan, IconCheck, IconNotebook, IconRoute } from "@tabler/icons-react";
 import { Background, Controls, Handle, MarkerType, Panel, Position, ReactFlow, SelectionMode, useReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -439,6 +439,16 @@ export function MapView(props: { map: string; lit?: ReadonlySet<string> | null }
       style: { stroke, strokeWidth: hot ? 2.5 : 1.5, ...(dashed ? { strokeDasharray: "5 4" } : {}), ...(pick !== null && !hot ? { opacity: 0.3 } : {}) },
     };
   });
+  // a box of this map or of another one: its ticket's key, and whether there is still a route to it
+  const goalOf = (id: string): string | null => {
+    const n = layout.nodes.find((x) => x.id === id);
+    if (n === undefined || n.state === "done" || n.state === "out of scope") return null;
+    if (n.ticket !== null) return keyOf(map, n.ticket);
+    return id.includes("#") ? id.slice("x:".length) : null;
+  };
+  const menuGoal = menu === null ? null : goalOf(menu.id);
+  const menuOwn = menu !== null && !menu.id.startsWith("x:");
+  const itemClass = "flex h-8 items-center gap-2 rounded-md px-2 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
   return (
     <section aria-label={`Route of ${route.title}`} className="flex flex-col gap-2">
       <MapHead map={map} route={route} counts={counts} />
@@ -492,9 +502,9 @@ export function MapView(props: { map: string; lit?: ReadonlySet<string> | null }
             <ShowRunning ids={[...running]} />
             <Follow id={link.t.startsWith(`${map}#`) ? link.t.slice(map.length + 1) : ""} />
           </ReactFlow>
-          {menu !== null && !menu.id.startsWith("x:") && (
-            <div role="menu" aria-label="Tick along the arrows" style={{ left: menu.x, top: menu.y }} className="absolute z-10 flex w-72 flex-col rounded-lg border bg-popover p-1 text-xs text-popover-foreground shadow-md">
-              {([["before", "Tick everything this comes after"], ["after", "Tick everything that comes after this"]] as const).map(([way, words], i) => (
+          {menu !== null && (menuOwn || menuGoal !== null) && (
+            <div role="menu" aria-label={menuOwn ? "Tick along the arrows" : "Ticket actions"} style={{ left: menu.x, top: menu.y }} className="absolute z-10 flex w-72 flex-col rounded-lg border bg-popover p-1 text-xs text-popover-foreground shadow-md">
+              {menuOwn && ([["before", "Tick everything this comes after"], ["after", "Tick everything that comes after this"]] as const).map(([way, words], i) => (
                 <button
                   key={way}
                   type="button"
@@ -504,12 +514,18 @@ export function MapView(props: { map: string; lit?: ReadonlySet<string> | null }
                     tick(reachKeys(layout, map, menu.id, way), true);
                     setMenu(null);
                   }}
-                  className="flex h-8 items-center gap-2 rounded-md px-2 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className={itemClass}
                 >
                   <IconCheck className="size-3.5 shrink-0" aria-hidden />
                   {words}
                 </button>
               ))}
+              {menuGoal !== null && (
+                <button type="button" role="menuitem" autoFocus={!menuOwn} onClick={() => { setMenu(null); setLink({ goal: menuGoal }); }} className={itemClass}>
+                  <IconRoute className="size-3.5 shrink-0" aria-hidden />
+                  Route to here
+                </button>
+              )}
             </div>
           )}
         </div>

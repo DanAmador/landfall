@@ -24,6 +24,7 @@ import { HistoryView } from "./HistoryView.tsx";
 import { HomeView } from "./HomeView.tsx";
 import { NowPanel } from "./NowPanel.tsx";
 import { SessionSheet } from "./SessionPanel.tsx";
+import { RouteView } from "./RouteView.tsx";
 import { RunView } from "./RunView.tsx";
 import { DetailSheet } from "./TicketSheet.tsx";
 import { Toolbar } from "./Toolbar.tsx";
@@ -227,7 +228,8 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
             </div>
             <TabsList aria-label="Views" className="order-3 w-full max-w-full justify-start overflow-x-auto sm:order-none sm:w-auto">
               {VIEWS.map((v) => (
-                <TabsTrigger key={v} value={v}>
+                // the tab already picked changes no value, so it leaves the route view by the click
+                <TabsTrigger key={v} value={v} onClick={() => { if (link.goal !== "") setLink({ view: v }); }}>
                   {VIEW_WORDS[v]}
                   {v === "home" ? (
                     alerts > 0 && (
@@ -253,11 +255,12 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
         <div className="flex w-full">
         <SidebarColumn tree={tree} scope={scope} />
         <main className={cn("flex min-w-0 flex-1 flex-col gap-6 px-4 py-5 sm:px-6", down && "opacity-60")}>
-          <Breadcrumb scope={scope} items={state.queue.items} />
+          {/* a route crosses maps: the picked map narrows nothing on it */}
+          {link.goal === "" && <Breadcrumb scope={scope} items={state.queue.items} />}
           {down && <Offline lastOk={lastOk} why={why} />}
           {/* Home says how the run goes in its own first line: the phone's Now panel there would push what needs you off the first screen */}
           {/* Run has the queue and what runs in tabs of its own */}
-          {link.view === "history" && <NowPanel at="top" />}
+          {link.view === "history" && link.goal === "" && <NowPanel at="top" />}
           {state.queue_lock?.mine === false && (
             <div role="alert" className="flex items-center gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
               <IconAlertTriangle className="size-4 shrink-0" aria-hidden />
@@ -265,17 +268,18 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
             </div>
           )}
           <TicketsUnread read={state.tickets_read} unread={down ? null : unread} now={state.now} />
+          {/* the route view stands in for whichever view is picked, inside its panel: every tab keeps the panel it names */}
           <TabsContent value="home" className="outline-none">
-            <HomeView w={waits} projects={waitProjects} />
+            {link.goal !== "" ? <RouteView goal={link.goal} /> : <HomeView w={waits} projects={waitProjects} />}
           </TabsContent>
           <TabsContent value="run" className="flex flex-col gap-6 outline-none">
-            <RunView w={waits} />
+            {link.goal !== "" ? <RouteView goal={link.goal} /> : <RunView w={waits} />}
           </TabsContent>
           <TabsContent value="history" className="outline-none">
-            <HistoryView />
+            {link.goal !== "" ? <RouteView goal={link.goal} /> : <HistoryView />}
           </TabsContent>
         </main>
-        {link.view !== "run" && <NowPanel at="side" />}
+        {link.view !== "run" && link.goal === "" && <NowPanel at="side" />}
         </div>
       </Tabs>
       <SidebarSheet tree={tree} scope={scope} open={menu} onOpenChange={setMenu} />
