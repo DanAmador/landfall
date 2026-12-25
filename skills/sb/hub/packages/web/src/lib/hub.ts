@@ -262,6 +262,8 @@ export interface Writes {
   scan: () => Promise<Outcome>;
   /** Mark ended runs seen (`<key>@<ended>` each): they leave Home at once and the hub keeps the mark. */
   seen: (keys: readonly string[]) => Promise<Outcome>;
+  /** Close a finished map: writes its report and moves it to the archive. */
+  closeMap: (map: string) => Promise<Outcome>;
 }
 
 /** The hub's writes. Queue writes carry the version the page last read; a stale one redraws from the hub's queue. */
@@ -416,6 +418,15 @@ export function useWrites(): Writes {
       const out = await post("POST /api/agents/scan", {});
       refresh(false);
       return out.ok ? { ok: true, words: "Agents scanned." } : { ok: false, words: out.error };
+    },
+    async closeMap(map) {
+      const out = await post("POST /api/map/close", { map });
+      if (out.ok) {
+        qc.removeQueries({ queryKey: ["map", map] });
+        refresh(true);
+        return { ok: true, words: `Closed ${map.split("/").pop() ?? map}.` };
+      }
+      return { ok: false, words: out.error };
     },
   };
   return writes;
