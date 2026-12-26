@@ -307,8 +307,12 @@ test.describe("the run opens on one card per map", () => {
       await expect(card(page, "shop/basket")).toContainText("Basket");
       await expect(card(page, "shop/basket")).toContainText("1 of 5 done");
       await expect(card(page, "shop/basket")).toContainText("1 active");
-      const y = async (map: string): Promise<number> => (await card(page, map).boundingBox())?.y ?? NaN;
-      for (const linked of ["shop/catalogue", "shop/delivery", "shop/help-desk"]) expect(await y("shop/print-labels")).toBeGreaterThan(await y(linked));
+      // the links arrive map by map and move the cards: every place is read at once, and again until they stand
+      const under = () => g.getByTestId("map-card").evaluateAll((els) => {
+        const y = (name: string): number => els.find((e) => e.textContent.startsWith(name))?.getBoundingClientRect().y ?? NaN;
+        return ["Catalogue", "Delivery", "Help desk"].filter((linked) => y("Print labels") > y(linked));
+      });
+      await expect.poll(under).toEqual(["Catalogue", "Delivery", "Help desk"]);
       const both = g.locator('.react-flow__edge[data-id="shop/orders>shop/payments"], .react-flow__edge[data-id="shop/payments>shop/orders"]');
       await expect(both).toHaveCount(1);
       await expect(both.locator("path[marker-start][marker-end]")).toHaveCount(1);
