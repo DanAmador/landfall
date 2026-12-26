@@ -3,8 +3,10 @@ write runs in it or under the lock it needs. A slow scan of git and a slow write
 it is called; a caller that hung up before the answer costs one log line, not a traceback."""
 import contextlib, io, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"))
+import hub_state  # noqa: E402
 import sbhub  # noqa: E402
 
 ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
@@ -92,6 +94,25 @@ class StateFast(unittest.TestCase):
         lines = err.getvalue().splitlines()
         self.assertTrue(any("Hub._queue_write" in l and "held the hub's lock" in l for l in lines), lines)
         self.assertNotIn("Traceback", err.getvalue())
+
+    def test_a_state_that_could_not_be_written_is_written_again_and_said_once(self):
+        """The disk was 95% full on 12-26: one failed write dropped the text, and the page was told it was saved."""
+        real_write, fails = self.hub._write_state, [2]
+
+        def full_disk(text):
+            if fails[0]:
+                fails[0] -= 1
+                raise OSError(28, "No space left on device")
+            real_write(text)
+        self.hub._write_state = full_disk
+        self.hub.save_async = True
+        with mock.patch.object(hub_state, "SAVE_AGAIN", 0.3), mock.patch.object(hub_state.hub_http, "notify") as told, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.hub.queue_pause(True)
+            self.assertFalse(self.hub.flush(0.1))  # not on disk yet, and it says so
+            self.assertTrue(self.hub.flush(10))
+        self.assertIn('"paused": true', (self.home / "state.json").read_text())
+        self.assertEqual(told.call_count, 1)
 
     def test_a_slow_state_call_logs_one_line_naming_its_slowest_part(self):
         self.hub.state()

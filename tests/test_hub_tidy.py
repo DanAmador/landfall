@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"))
+import hub_git  # noqa: E402
 import sbhub  # noqa: E402
 from sbhub import Hub, Supervisor  # noqa: E402
 
@@ -53,6 +54,18 @@ class Tidy(unittest.TestCase):
 
     def branches(self):
         return set(git(self.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/").split())
+
+    def test_a_worktree_made_by_hand_is_never_emptied(self):
+        """A folder at worktrees/<name> that is itself a checkout was read as a repo's folder of folders: seven lost
+        their subfolders between 12-19 and 12-26, unsaved files with them."""
+        by_hand = self.home / "worktrees" / "status-time-left"
+        git(self.repo, "worktree", "add", "-q", "-b", "by-hand", str(by_hand))
+        (by_hand / "docs").mkdir()
+        (by_hand / "docs" / "note.md").write_text("not saved anywhere else\n")
+        self.clock[0] += 4 * 86400
+        lines = hub_git.tidy_trees(self.home, set, self.clock[0], self.vault / "wayfinder" / "runs")
+        self.assertEqual((by_hand / "docs" / "note.md").read_text(), "not saved anywhere else\n")
+        self.assertEqual(lines, [])
 
     def test_old_folders_go_and_their_work_is_kept(self):
         landed, b1 = self.tree(1, "one.txt")

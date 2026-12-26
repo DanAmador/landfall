@@ -146,10 +146,12 @@ def _drop_for_revert(repo: str | Path, touched: set[str], patch: str | Path) -> 
     if not hit:
         return []
     rc, out, _ = hub_git._git_run(repo, "diff", "HEAD", "--binary", "--", *hit, timeout=60, strip=False)
+    if rc != 0:
+        return []  # nothing dropped when its changes could not be read: the merge says what blocks it
     try:
         Path(patch).parent.mkdir(parents=True, exist_ok=True)
         with open(patch, "a", encoding="utf-8") as f:
-            f.write(out if rc == 0 else "")
+            f.write(out)
     except OSError:
         return []  # nothing dropped when its changes could not be kept: the merge says what blocks it
     hub_git._git_run(repo, "checkout", "HEAD", "--", *hit, timeout=120, lock_wait=hub_git.UNDO_LOCK_WAIT)

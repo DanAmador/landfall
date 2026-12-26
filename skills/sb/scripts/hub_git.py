@@ -1091,6 +1091,8 @@ def tidy_trees(home: str | Path, held: Callable[[], set[str]], now: float, dest:
     repo_dirs = sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink()) if root.is_dir() else []
     loose = [p for p in root.glob("*.patch") if p.is_file()] if root.is_dir() else []
     for rd in repo_dirs:
+        if (rd / ".git").exists():
+            continue  # a worktree somebody made by hand, not a repo's folder: what is in it is their work (12-26)
         for f in sorted(rd.iterdir()):
             if f.is_file() and f.suffix == ".patch":
                 loose.append(f)

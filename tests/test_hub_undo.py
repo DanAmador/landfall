@@ -72,6 +72,17 @@ class RevertTest(unittest.TestCase):
         self.assertIn(OVERWRITTEN, err)
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.sha)
 
+    def test_changes_that_cannot_be_read_are_never_dropped(self):
+        """A `git diff` that failed or ran past its 60 s wrote an empty patch, and the files were put back all the same."""
+        self.unity_rewrites_the_atlas()
+        real, patch = hub_git._git_run, self.repo.parent / "kept.patch"
+
+        def no_diff(repo, *args, **kw):
+            return (124, "", "timed out") if args[0] == "diff" and "--binary" in args else real(repo, *args, **kw)
+        with mock.patch.object(hub_git, "_git_run", no_diff):
+            self.assertEqual(sbhub._drop_for_revert(self.repo, {ATLAS}, patch), [])
+        self.assertIn("m_Index: 3", (self.repo / ATLAS).read_text())
+
     def test_a_tracked_asset_unity_rewrote_is_dropped_for_the_revert_and_the_undo_lands(self):
         self.unity_rewrites_the_atlas()
         err, new = sbhub.revert_landing(self.repo, self.before, self.sha, "the integrator could not make it work")

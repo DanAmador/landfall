@@ -29,6 +29,7 @@ import sbruns
 # A queue item (a ticket or a job): hub_run, the supervisor and sbqueue write its keys too, and loops here pop and
 # copy them by name, so it stays a plain dict until those modules are typed and one TypedDict can hold them all.
 QueueItem = dict[str, Any]
+SAVE_AGAIN = 5  # seconds until a state.json that could not be written (a full disk) is written again
 STAGES_MAX = 80  # an item's `stages` keeps its newest this many, across restarts and the owner's queuing it again
 
 
@@ -840,6 +841,7 @@ class Hub:
     def _save_loop(self) -> None:
         """The saver thread: writes the newest serialized state, never under the hub's lock. A text that is
         replaced before it was written is skipped: the newer one holds all of it."""
+        failing = False
         while True:
             with self._save_cv:
                 while self._save_text is None:
@@ -848,7 +850,15 @@ class Hub:
             try:
                 self._write_state(text)
             except OSError as e:
+                # the text stays the newest not on disk, so `flush` still says no, and is written again (or a newer one)
                 print("sb hub: could not write state.json: {}".format(e), file=sys.stderr, flush=True)
+                if not failing:
+                    hub_http.notify("sb hub: cannot save", "The queue is not being saved, a restart would lose what "
+                                    "changed since: {}".format(e))
+                failing = True
+                time.sleep(SAVE_AGAIN)
+                continue
+            failing = False
             with self._save_cv:
                 if self._save_text is text:
                     self._save_text = None
@@ -4346,6 +4356,7 @@ import hub_agents  # noqa: E402
 import hub_base  # noqa: E402
 import hub_devices  # noqa: E402
 import hub_git  # noqa: E402
+import hub_http  # noqa: E402
 import hub_kinds  # noqa: E402
 import hub_providers  # noqa: E402
 import hub_quick  # noqa: E402
