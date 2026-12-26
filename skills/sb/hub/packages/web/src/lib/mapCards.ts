@@ -41,6 +41,8 @@ export interface MapCard {
   active: number;
   /** Its tickets, a list per step. */
   bars: MapBar[][];
+  /** The names of the maps its tickets wait for, over every link, an arrow left out too. */
+  needs: string[];
   /** No arrow touches it. */
   alone: boolean;
   x: number;
@@ -121,6 +123,17 @@ export function mapCardGraph(input: WorkInput): MapCardGraph {
   const extra = edgesOf.filter((p) => !direct.has(id(p)) && (p.back > 0 || !reaches(p.from, p.to))).sort(inOrder);
   const tied = new Set(edgesOf.flatMap((p) => [p.from, p.to]));
 
+  const called = (group: string): string => {
+    const one = groups.get(group)?.[0];
+    return one === undefined || itemMapKey(one) === "" ? JOBS : nameOf(itemMapKey(one));
+  };
+  const needs = new Map<string, string[]>();
+  const waits = (who: string, on: string): void => { needs.set(who, [...(needs.get(who) ?? []), called(on)].sort(collator.compare)); };
+  for (const p of edgesOf) {
+    waits(p.to, p.from);
+    if (p.back > 0) waits(p.from, p.to);
+  }
+
   const barsOf = (group: string): MapCard["bars"] => {
     const keys = (groups.get(group) ?? []).map((i) => i.key);
     const l = layoutLayers(keys, inside.get(group) ?? [], { w: 1, h: 1 });
@@ -146,8 +159,8 @@ export function mapCardGraph(input: WorkInput): MapCardGraph {
       const map = itemMapKey(one);
       const counts = tally(its);
       cards.push({
-        id: g, map, project, name: map === "" ? JOBS : nameOf(map), title: map === "" ? "Work with no map" : (input.info.maps.get(map) ?? map).replace(/^Map: /, ""), hue: cardOf(one).hue,
-        done: counts.done, total: its.length, active: counts.running + counts.checking, bars: barsOf(g), alone: !tied.has(g), x: cx, y,
+        id: g, map, project, name: called(g), title: map === "" ? "Work with no map" : (input.info.maps.get(map) ?? map).replace(/^Map: /, ""), hue: cardOf(one).hue,
+        done: counts.done, total: its.length, active: counts.running + counts.checking, bars: barsOf(g), needs: needs.get(g) ?? [], alone: !tied.has(g), x: cx, y,
       });
     };
     const left = x + PAD;

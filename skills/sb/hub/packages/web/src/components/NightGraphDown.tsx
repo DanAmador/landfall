@@ -4,7 +4,7 @@
  * waits for, as deep as the minutes worked on it and in the colour of the account that worked (lib/nightGraphLayers.ts).
  * The legend names the accounts; a click on one fades the others' tickets. A dashed tag on a box names the other map it
  * is linked to and opens it. The open map is the link's `fm`. With the Vertical setting it is a timeline instead: oldest at the top, the now line, the rows still to come dashed, one Done box.
- * Map chips above it show or hide each map. Below 768 px it is a list grouped by map. It reads the queue the page
+ * Map chips above it show or hide each map. Below 768 px the same two layers are lists: the maps' cards, then a map's tickets by step (the Wi-Fi phone page and the timeline keep one list grouped by map). It reads the queue the page
  * already polls, so a box changes in place when its ticket does.
  */
 import { IconArrowLeft, IconArrowUpRight, IconChevronDown, IconChevronRight, IconFilter, IconFlag, IconFocus2, IconFocusCentered, IconLoader2, IconRobot, IconStack2, IconTopologyStar3 } from "@tabler/icons-react";
@@ -21,14 +21,15 @@ import { liveItems } from "@/lib/night.ts";
 import { NODE_H, NODE_W, type MapNode } from "@/lib/map.ts";
 import { atOnceOf, CLOCK_W, DONE_ID, focusOf, frozenInfo, HEAD, infoOf, nightGraph, spanOf, stageTip, type NightBox, type NightDone, type NightFold, type NightFoldable, type NightFrame, type NightMemo } from "@/lib/nightGraph.ts";
 import { roundedPath, chainOf, type Point } from "@/lib/layers.ts";
-import { mapCardGraph, nearCards, CARD_H, CARD_W, type MapCard, type MapEdge } from "@/lib/mapCards.ts";
-import { groupOf, HOUR_H, keptOf, LAYER_H, layerGraph, STEP_W, TAG_ASIDE, TAG_DOWN, TAG_H, TAG_UP, whoColour, type LayerBox, type LayerEdge, type LayerStep, type LayerTag, type Work } from "@/lib/nightGraphLayers.ts";
+import { mapCardGraph, nearCards, CARD_H, CARD_W, type MapCard, type MapCardGraph, type MapEdge } from "@/lib/mapCards.ts";
+import { collator, groupOf, HOUR_H, keptOf, LAYER_H, layerGraph, workOf, STEP_W, TAG_ASIDE, TAG_DOWN, TAG_H, TAG_UP, whoColour, type LayerBox, type LayerEdge, type LayerGraph, type LayerStep, type LayerTag, type Work } from "@/lib/nightGraphLayers.ts";
 import { useGraphLayout } from "@/lib/layout.ts";
+import { IN_PHONE } from "@/lib/api.ts";
 import { useWheelZoom } from "@/lib/wheel.ts";
 import { cn } from "@/lib/utils";
 import { itemInScope, itemProject } from "@/lib/board.ts";
 import { ProjectChips, ScrollRow, tally } from "./bits.tsx";
-import { Apart, Card, CARD_HANDLES, type CardData } from "./MapCards.tsx";
+import { Apart, Card, CARD_HANDLES, CardFace, type CardData } from "./MapCards.tsx";
 import { Box, StateGlyph, TONE, useWide, type Data } from "./MapView.tsx";
 import { useNow } from "./QuestionCard.tsx";
 import { useBoard } from "./context.tsx";
@@ -431,6 +432,8 @@ function showRunning(rf: Pick<ReactFlowInstance, "setCenter">, running: readonly
   void rf.setCenter(v.x, under ? (room.h / 2 - BAR_ROOM) / zoom : v.y, { zoom, duration });
 }
 
+const readingWords = (n: number): string => `Reading the links of ${String(n)} ${n === 1 ? "map" : "maps"}`;
+
 /** The graph's own bar: the way back up from one map, what runs now, and which maps show. */
 function GraphBar({ up, unread, running, linked, room, frames, hide, boxes, chips, folds }: { /** The open map's name, when a card opened it. */ up: string | null; /** Maps whose links are still on their way. */ unread: number; running: readonly Spot[]; linked: ReadonlySet<string>; room: () => Room; frames: readonly NightFrame[]; hide: (map: string) => void; boxes: readonly Spot[]; chips: React.JSX.Element; folds: React.JSX.Element | null }): React.JSX.Element {
   const rf = useReactFlow();
@@ -469,13 +472,14 @@ function GraphBar({ up, unread, running, linked, room, frames, hide, boxes, chip
       {unread > 0 && (
         <span role="status" className="inline-flex h-8 items-center gap-1.5 rounded-full border bg-card px-3 text-xs text-muted-foreground shadow-sm">
           <IconLoader2 className="size-3.5 motion-safe:animate-spin" aria-hidden />
-          {`Reading the links of ${String(unread)} ${unread === 1 ? "map" : "maps"}`}
+          {readingWords(unread)}
         </span>
       )}
     </Panel>
   );
 }
 
+/** One list grouped by map: the narrow form of the timeline, and all the Wi-Fi phone page shows. */
 function List({ frames }: { frames: readonly NightFrame[] }): React.JSX.Element {
   return (
     <div data-testid="night-list" className="flex flex-col gap-4">
@@ -512,6 +516,89 @@ function List({ frames }: { frames: readonly NightFrame[] }): React.JSX.Element 
                 )}
               </li>
             ))}
+          </ol>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** The first layer on a narrow screen: each map's card as wide as the page, in the graph's order, and under it the maps it waits for. */
+function MapList({ g, colourOf }: { g: MapCardGraph; colourOf: (who: string | null) => string }): React.JSX.Element {
+  return (
+    <div data-testid="night-list" className="flex flex-col gap-5">
+      {g.columns.map(({ project }) => (
+        <section key={project} aria-label={project} className="flex flex-col gap-2">
+          {g.columns.length > 1 && <h3 className="text-sm font-semibold text-muted-foreground">{project}</h3>}
+          <ol className="flex flex-col gap-3">
+            {g.cards.filter((c) => c.project === project).sort((a, b) => a.y - b.y || a.x - b.x).map((c) => (
+              <li key={c.id} className="flex min-w-0 flex-col gap-1">
+                <CardFace c={c} minute={g.minute} colourOf={colourOf} lit={null} className="gap-1" />
+                {c.needs.length > 0 && <p data-testid="map-needs" className="px-3 text-sm text-muted-foreground">{`Needs ${c.needs.join(", ")}`}</p>}
+              </li>
+            ))}
+          </ol>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** The second layer on a narrow screen: a map's tickets by step, each with a bar as long as its work (`longest` fills the row, the same in every map) and its tags to other maps above and below. */
+function StepList({ g, longest, colourOf, openTag }: { g: LayerGraph; longest: number; colourOf: (who: string | null) => string; openTag: (t: LayerTag) => void }): React.JSX.Element {
+  const projectOf = (s: LayerStep): string => s.id.slice(0, s.id.lastIndexOf(":"));
+  // a box hangs from the last line of its project at or above it
+  const stepOf = (b: LayerBox): string | undefined => g.steps.findLast((s) => projectOf(s) === b.project && s.y <= b.y)?.id;
+  // in a list there are no arrows to keep apart: a step reads in the order of its tickets' numbers
+  const boxes = [...g.boxes].sort((a, b) => collator.compare(a.id, b.id));
+  const tag = (ticket: string, side: LayerTag["side"]): React.JSX.Element | null => {
+    const t = g.tags.find((o) => o.ticket === ticket && o.side === side);
+    if (t === undefined) return null;
+    return (
+      <button
+        type="button"
+        data-testid="map-tag"
+        title={t.hover}
+        onClick={() => { openTag(t); }}
+        className="inline-flex min-h-10 max-w-full items-center gap-1 rounded-md border border-dashed border-muted-foreground/60 bg-card px-3 text-xs text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <span className="truncate">{`${side === "from" ? "From" : "To"} ${t.name}`}</span>
+        {t.more > 0 && <span className="shrink-0 font-semibold">{`+${String(t.more)}`}</span>}
+      </button>
+    );
+  };
+  return (
+    <div data-testid="night-list" className="flex flex-col gap-5">
+      {g.steps.map((s) => (
+        <section key={s.id} aria-label={s.name} className="flex flex-col gap-2">
+          <h3 className="border-t border-foreground/20 pt-1 text-xs font-semibold text-muted-foreground">{g.columns.length > 1 ? `${projectOf(s)} · ${s.name}` : s.name}</h3>
+          <ol className="flex flex-col gap-3">
+            {boxes.filter((b) => stepOf(b) === s.id).map((b) => {
+              const { mins, lost, who, model } = b.work;
+              const colour = colourOf(who);
+              return (
+                <li key={b.id} className="flex min-w-0 flex-col items-start gap-1">
+                  {tag(b.id, "from")}
+                  <button
+                    type="button"
+                    data-testid="step-ticket"
+                    onClick={() => { setLink({ t: b.id }); }}
+                    className={cn("flex w-full flex-col gap-1 rounded-lg border-2 px-3 py-2 text-left text-sm wrap-anywhere focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none", b.state === "running" ? "border-brand bg-brand/5" : TONE[b.state])}
+                  >
+                    <span className="font-medium">{b.title}</span>
+                    {b.mapTitle !== "" && <span className="text-xs">{b.mapTitle}</span>}
+                    <span className="flex items-center gap-1 text-xs">
+                      <StateGlyph s={b.state} />
+                      {b.foot}
+                    </span>
+                    {(who !== null || b.block > 0) && <span data-testid="box-agent" className="text-xs">{whoWords(who, model)}</span>}
+                    {mins !== null && <span data-testid="step-bar" aria-hidden className="h-2 min-w-0.5 rounded-[3px]" style={{ width: `${String((100 * mins) / longest)}%`, backgroundColor: colour }} />}
+                    {lost && <span data-testid="step-bar" aria-hidden title="Work time not kept" className="hatched h-2 w-4" style={{ "--who": colour } as React.CSSProperties} />}
+                  </button>
+                  {tag(b.id, "to")}
+                </li>
+              );
+            })}
           </ol>
         </section>
       ))}
@@ -584,10 +671,17 @@ export function NightGraphDown({ items: given, title, frozen, empty, ...rest }: 
   const own = here.find((i) => i.key === picked);
   const pickedMap = own === undefined ? "" : groupOf(own);
   const opened = pickedMap !== "" ? pickedMap : here.some((i) => groupOf(i) === fm) ? fm : "";
+  // the two layers as lists on a narrow screen; the Wi-Fi phone page stays as it was
+  const layered = steps && !IN_PHONE;
   // the ticket's map stays open once the ticket closes, and in a copied link
   useEffect(() => {
-    if (wide && pickedMap !== "" && pickedMap !== fm) setLink({ fm: pickedMap }, true);
-  }, [wide, pickedMap, fm]);
+    if ((wide || layered) && pickedMap !== "" && pickedMap !== fm) setLink({ fm: pickedMap }, true);
+  }, [wide, layered, pickedMap, fm]);
+  // another layer of the lists starts at its top, not where the last one was scrolled to
+  const lists = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (lists.current !== null && lists.current.getBoundingClientRect().top < 0) lists.current.scrollIntoView();
+  }, [opened]);
   // a map picked in the sidebar is one map already: its steps, as before
   const cards = steps && scope.map === "" && opened === "";
   const drawn = useMemo(() => {
@@ -659,9 +753,10 @@ export function NightGraphDown({ items: given, title, frozen, empty, ...rest }: 
       data: { ...n.data, foot: b.foot, dashed: b.work.mins === null && !b.work.lost && b.phase !== "now", tint: colour, slab: LAYER_H, about: <About b={b} colour={colour} />, ...(b.block > 0 && { block: <Block b={b} colour={colour} /> }) },
     };
   };
-  // the linked ticket's map opens with it picked; one of another project than the sidebar's pick takes the pick along
+  // the linked ticket's map opens with it picked (on a narrow screen with nothing picked: a pick there is a sheet over the
+  // map); one of another project than the sidebar's pick takes the pick along
   const openTag = (t: LayerTag): void => {
-    setLink({ fm: t.map, t: t.target, ...(scope.project !== "" && scope.project !== t.project && { project: t.project }) });
+    setLink({ fm: t.map, t: wide ? t.target : "", ...(scope.project !== "" && scope.project !== t.project && { project: t.project }) });
   };
   const tagNode = (t: LayerTag): Node => ({
     id: t.id, type: "tag", position: { x: t.x, y: t.y }, width: t.w, height: t.h, data: { t, dim: chain !== null && !chain.has(t.ticket), open: openTag }, ...fixed, style: { pointerEvents: "none" },
@@ -762,6 +857,8 @@ export function NightGraphDown({ items: given, title, frozen, empty, ...rest }: 
     const across = room().w > 0 && span > 0 ? Math.min(1, Math.max(frozen === undefined ? 0.6 : 0.35, (room().w - 32) / span)) : 0.85;
     void rf.setCenter(span > 0 ? span / 2 : at.x, at.y, { zoom: across });
   };
+  const up = opened === "" ? null : (g.frames.find((f) => f.map === opened)?.title.replace(/^Map: /, "") ?? "Jobs");
+  const unread = steps ? routes.length - read : 0;
   return (
     <section aria-label="The run" className="flex flex-col gap-2">
       <h2 className={frozen === undefined ? "sr-only" : "flex items-center gap-2 text-sm font-semibold"}>
@@ -800,8 +897,8 @@ export function NightGraphDown({ items: given, title, frozen, empty, ...rest }: 
           >
             <Background gap={24} />
             <GraphBar
-              up={opened === "" ? null : (g.frames.find((f) => f.map === opened)?.title.replace(/^Map: /, "") ?? "Jobs")}
-              unread={steps ? routes.length - read : 0} linked={linked}
+              up={up}
+              unread={unread} linked={linked}
               running={frozen === undefined ? running : []} room={room} frames={g.frames} hide={hide} boxes={spots} chips={chips}
               folds={drawn.is === "timeline" && drawn.g.foldable.length > 0 ? <FoldChips maps={drawn.g.foldable} toggle={toggle} /> : null}
             />
@@ -823,6 +920,22 @@ export function NightGraphDown({ items: given, title, frozen, empty, ...rest }: 
           </ReactFlow>
           </div>
           {people.length > 0 && <Legend people={people} colourOf={colourOf} picked={chosen} pick={setWho} />}
+        </div>
+      ) : layered ? (
+        // everything tapped is at least 40 px high, and the project chips' counts are not faded below what reads
+        <div ref={lists} className="flex scroll-mt-20 flex-col gap-3 [&_button]:min-h-10 [&_button>.opacity-70]:opacity-100">
+          {up === null ? chips : (
+            <div className="flex items-center gap-2">
+              <button type="button" className="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-4 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" onClick={() => { setLink({ fm: "", t: "" }); }}>
+                <IconArrowLeft className="size-4" aria-hidden />
+                All maps
+              </button>
+              <span data-testid="open-map" className="min-w-0 text-sm font-semibold wrap-anywhere">{up}</span>
+            </div>
+          )}
+          {unread > 0 && <p role="status" className="text-xs text-muted-foreground">{readingWords(unread)}</p>}
+          {drawn.is === "cards" && <MapList g={drawn.g} colourOf={colourOf} />}
+          {drawn.is === "steps" && <StepList g={drawn.g} longest={Math.max(1, ...items.map((i) => workOf(i, kept, minute).mins ?? 0))} colourOf={colourOf} openTag={openTag} />}
         </div>
       ) : (
         <>

@@ -27,40 +27,45 @@ export interface CardData extends Record<string, unknown> {
   dim: boolean;
   hue: string;
 }
-/** A map of the run: its name, its title on one line, how far it is, and a bar per ticket, as tall as its work, with a gap between two steps. */
-export function Card({ data }: NodeProps<Node<CardData>>): React.JSX.Element {
-  const { c } = data;
+/** A map of the run: its name, its title on one line, how far it is, and a bar per ticket, as tall as its work, with a gap between two steps. A click opens it. */
+export function CardFace({ c, minute, colourOf, lit, className }: Pick<CardData, "c" | "minute" | "colourOf" | "lit"> & { className?: string | false }): React.JSX.Element {
   const many = c.bars.flat().length > 40;
+  return (
+    <button
+      type="button"
+      data-testid="map-card"
+      data-map={c.id}
+      onClick={() => { setLink({ fm: c.id }); }}
+      className={cn(
+        "flex size-full flex-col rounded-xl border bg-card px-3 py-2.5 text-left shadow-sm transition-opacity hover:border-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none motion-reduce:transition-none",
+        className,
+      )}
+    >
+      <span className="flex w-full items-center gap-1.5">
+        <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: c.hue }} aria-hidden />
+        <span className="truncate text-base leading-5 font-semibold">{c.name}</span>
+      </span>
+      <span className="w-full truncate text-sm leading-5 text-muted-foreground" title={c.title}>{c.title}</span>
+      <span className="flex gap-2 text-sm leading-5 whitespace-nowrap tabular-nums">
+        <span className="font-semibold">{`${String(c.done)} of ${String(c.total)} done`}</span>
+        {c.active > 0 && <span className="font-semibold text-brand">{`${String(c.active)} active`}</span>}
+      </span>
+      <span className={cn("mt-auto flex w-full items-end", many ? "gap-1" : "gap-1.5")} style={{ height: BAR_H }} aria-hidden>
+        {c.bars.map((step, n) => (
+          <span key={n} className={cn("flex min-w-0 items-end", many ? "gap-px" : "gap-0.5")} style={{ flex: `${String(step.length)} 1 0`, maxWidth: step.length * 14 }}>
+            {step.map((b) => <Bar key={b.key} b={b} minute={minute} colour={colourOf(b.work.who)} off={lit !== null && !lit.has(b.key)} />)}
+          </span>
+        ))}
+      </span>
+    </button>
+  );
+}
+/** The card on the graph, with its arrows' ends. */
+export function Card({ data }: NodeProps<Node<CardData>>): React.JSX.Element {
   return (
     <>
       <Handle type="target" position={Position.Top} isConnectable={false} className="!pointer-events-none !opacity-0" />
-      <button
-        type="button"
-        data-testid="map-card"
-        data-map={c.id}
-        onClick={() => { setLink({ fm: c.id }); }}
-        className={cn(
-          "flex size-full flex-col rounded-xl border bg-card px-3 py-2.5 text-left shadow-sm transition-opacity hover:border-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none motion-reduce:transition-none",
-          data.dim && "opacity-25",
-        )}
-      >
-        <span className="flex w-full items-center gap-1.5">
-          <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: c.hue }} aria-hidden />
-          <span className="truncate text-base leading-5 font-semibold">{c.name}</span>
-        </span>
-        <span className="w-full truncate text-sm leading-5 text-muted-foreground" title={c.title}>{c.title}</span>
-        <span className="flex gap-2 text-sm leading-5 whitespace-nowrap tabular-nums">
-          <span className="font-semibold">{`${String(c.done)} of ${String(c.total)} done`}</span>
-          {c.active > 0 && <span className="font-semibold text-brand">{`${String(c.active)} active`}</span>}
-        </span>
-        <span className={cn("mt-auto flex w-full items-end", many ? "gap-1" : "gap-1.5")} style={{ height: BAR_H }} aria-hidden>
-          {c.bars.map((step, n) => (
-            <span key={n} className={cn("flex min-w-0 items-end", many ? "gap-px" : "gap-0.5")} style={{ flex: `${String(step.length)} 1 0`, maxWidth: step.length * 14 }}>
-              {step.map((b) => <Bar key={b.key} b={b} minute={data.minute} colour={data.colourOf(b.work.who)} off={data.lit !== null && !data.lit.has(b.key)} />)}
-            </span>
-          ))}
-        </span>
-      </button>
+      <CardFace c={data.c} minute={data.minute} colourOf={data.colourOf} lit={data.lit} className={data.dim && "opacity-25"} />
       <Handle type="source" position={Position.Bottom} isConnectable={false} className="!pointer-events-none !opacity-0" />
     </>
   );

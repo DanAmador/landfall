@@ -52,6 +52,13 @@ fades the other arrows and tags. An ended run in History has the same two layers
 `packages/web/src/lib/mapCards.ts`, the opened map in `nightGraphLayers.ts`. Vertical and Horizontal (Settings)
 draw every ticket at once, as before.
 
+Below 768 px the two layers are lists. First a card per map, as wide as the page, and under one that waits for
+other maps "Needs Looks, Level editor" (every map it waits for, one an arrow leaves out too). A tap opens the
+map's tickets by step: title, state, minutes worked, account and model, and a bar as long as the work in the
+account's colour, the run's longest ticket filling the row. The tags to other maps sit above and below their
+ticket and open that map; a tap on a ticket opens its sheet. Everything tapped is at least 40 px high. The
+Wi-Fi phone page (below) and the Vertical setting keep one list grouped by map.
+
 **Phone page.** `python3 scripts/sbhub_lan.py serve` (port 8766, every interface; the `sb-hub-lan` entry in
 `.claude/launch.json`) serves the same page read-only to a phone on the WiFi: `sbhub_lan.py url` prints its
 address, `http://<the machine's WiFi address>:8766/v/<token>/`. The token (32 characters, `$SB_HUB_HOME/lan-token`)

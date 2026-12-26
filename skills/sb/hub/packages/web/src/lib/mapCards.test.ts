@@ -58,6 +58,7 @@ describe("the cards of the recorded run (contract/fixtures: state.json, map.json
     const crossed = MapRoute.parse({ ...map, tickets: map.tickets.map((t) => (t.num === 3 ? { ...t, blocked_by: [{ map: "repo/two", num: 5, title: "F", status: "open" }] } : t)) });
     expect(waits(crossed)).toEqual(["repo/two>repo/one"]);
     expect(run(crossed).edges.map((e) => [e.id, e.both, e.holds])).toEqual([["repo/two>repo/one", false, true]]);
+    expect(Object.fromEntries(run(crossed).cards.filter((c) => c.map !== "").map((c) => [c.map, c.needs]))).toEqual({ "repo/one": ["Two"], "repo/two": [] });
   });
 });
 
@@ -75,6 +76,12 @@ describe("mapCardGraph", () => {
 
   it("two maps that wait for each other get one arrow with two heads, the way most tickets wait", () => {
     expect(run(both).edges.map((e) => [e.id, e.both, e.across])).toEqual([["p/a>p/b", true, false], ["p/b>p/c", false, false], ["p/c>q/z", false, true]]);
+  });
+
+  it("a card names every map it waits for, one the arrows leave out too", () => {
+    const g = run({ ...both, "p/c#2": ["p/a#1"] });
+    expect(Object.fromEntries(g.cards.map((c) => [c.id, c.needs]))).toEqual({ "p/a": ["B"], "p/b": ["A"], "p/c": ["A", "B"], "p/lone-map": [], "q/z": ["C"] });
+    expect(g.edges.map((e) => e.id)).not.toContain("p/a>p/c");
   });
 
   it("a map with no link stands below the rest, in its own project's frame", () => {

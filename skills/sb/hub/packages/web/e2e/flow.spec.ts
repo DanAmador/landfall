@@ -346,3 +346,72 @@ test.describe("the run opens on one card per map", () => {
     });
   }
 });
+
+test.describe("at 375 px the run goes from maps to steps to a ticket", () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
+  const list = (page: Page) => page.getByTestId("night-list");
+  /** What is wider than the page, and what is tapped in the lists but under 40 px high; read at once. */
+  const misfits = (page: Page) => page.evaluate(() => {
+    const wide = [...document.querySelectorAll("body, body *")].filter((e) => e.checkVisibility() && e.getBoundingClientRect().width > window.innerWidth + 0.5).map((e) => e.outerHTML.slice(0, 80));
+    const out = [...document.querySelectorAll('[data-testid="night-list"] *')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 0.5).map((e) => e.outerHTML.slice(0, 80));
+    const low = [...(document.querySelector('[data-testid="night-list"]')?.parentElement?.querySelectorAll("button, a") ?? [])].filter((e) => e.checkVisibility() && e.getBoundingClientRect().height < 40).map((e) => e.textContent);
+    return { scrolls: document.documentElement.scrollWidth > window.innerWidth, wide, out, low };
+  });
+  const FITS = { scrolls: false, wide: [], out: [], low: [] };
+
+  for (const scheme of ["light", "dark"] as const) {
+    test(`a card says what it needs and opens its map by step; a ticket opens the sheet and closes back; a tag opens the other map (${scheme}); axe; screenshots`, async ({ page, request }) => {
+      test.slow();
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(String(e)));
+      const { default: AxeBuilder } = await import("@axe-core/playwright");
+      const axe = async (): Promise<string[]> => (await new AxeBuilder({ page }).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+      await request.post("/api/__many");
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await page.goto("/next/?view=run");
+      const cards = list(page).getByTestId("map-card");
+      await expect(cards).toHaveCount(12);
+      const basket = list(page).locator("li").filter({ has: page.locator('[data-map="shop/basket"]') });
+      await expect(basket).toContainText("1 of 5 done");
+      await expect(basket.getByTestId("map-needs")).toHaveText("Needs Catalogue");
+      await expect(list(page).locator("li").filter({ has: page.locator('[data-map="shop/help-desk"]') }).getByTestId("map-needs")).toHaveText("Needs Orders, Search page");
+      await expect(list(page).locator("li").filter({ has: page.locator('[data-map="shop/catalogue"]') }).getByTestId("map-needs")).toHaveCount(0);
+      expect(await misfits(page)).toEqual(FITS);
+      expect(await axe()).toEqual([]);
+      await page.screenshot({ path: test.info().outputPath(`phone-maps-${scheme}.png`), fullPage: true });
+
+      await basket.getByTestId("map-card").tap();
+      await expect(page.getByTestId("open-map")).toContainText("The basket keeps what you put in it");
+      await expect(list(page).getByRole("region")).toHaveCount(4);
+      await expect(list(page).getByRole("region", { name: "Step 3" }).getByTestId("step-ticket")).toHaveCount(2);
+      const first = list(page).getByTestId("step-ticket").filter({ hasText: "basket, part 1" });
+      await expect(first).toContainText("Done · 1 h 4 min");
+      await expect(first.getByTestId("box-agent")).toContainText("main · opus");
+      await expect(list(page).getByTestId("map-tag")).toHaveText(["From Catalogue", "To Orders", "To Payments"]);
+      expect(await misfits(page)).toEqual(FITS);
+      expect(await axe()).toEqual([]);
+      await page.screenshot({ path: test.info().outputPath(`phone-steps-${scheme}.png`), fullPage: true });
+
+      await first.tap();
+      await expect(page.getByRole("dialog")).toContainText("basket, part 1");
+      expect((await misfits(page)).scrolls).toBe(false);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(first).toBeVisible();
+
+      await list(page).getByTestId("map-tag").filter({ hasText: "From Catalogue" }).tap();
+      await expect(page.getByTestId("open-map")).toContainText("The catalogue every shop page reads");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      // one scale for every map: the longest ticket of the run fills its row
+      const share = () => list(page).evaluate((el) => [...el.querySelectorAll('[data-testid="step-bar"]')].map((b) => Math.round((100 * b.getBoundingClientRect().width) / (b.parentElement?.clientWidth ?? NaN))));
+      await expect.poll(async () => Math.max(...(await share()))).toBeGreaterThan(90);
+      await page.getByRole("button", { name: "All maps" }).tap();
+      await expect(cards).toHaveCount(12);
+      await list(page).locator('[data-map="shop/basket"]').tap();
+      await expect.poll(async () => Math.max(...(await share()))).toBeLessThan(25);
+      await page.goBack();
+      await expect(cards).toHaveCount(12);
+      expect(errors).toEqual([]);
+    });
+  }
+});
