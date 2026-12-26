@@ -1,13 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-/** The Models tab shows an Antigravity agent's tokens: agy prints no quota share, so it is shown, never paced. */
+/** The Models button shows an Antigravity agent's tokens: agy prints no quota share, so it is shown, never paced. */
 test("an account that shows no quota has its tokens of today in place of the bars", async ({ page }) => {
   await page.goto("/next/?view=run");
-  await page.getByTestId("status-button").click();
-  await expect(page.getByTestId("status")).toBeVisible();
-  await page.getByRole("tab", { name: "Models" }).click();
+  await page.getByTestId("models-button").click();
+  await expect(page.getByTestId("models")).toBeVisible();
   // the account list shows agy's tokens in place of the 5-hour and week bars it has no reading for
-  const row = page.getByTestId("status").locator('[data-account="agy"]');
+  const row = page.getByTestId("models").locator('[data-account="agy"]');
   await expect(row.getByTestId("agy-tokens")).toBeVisible();
   await expect(row.getByTestId("agy-tokens")).toHaveText(/^Today 1\.3M tokens over 3 runs · no quota share, not paced$/);
   if (process.env.SB_E2E_SHOTS) await page.screenshot({ path: `${process.env.SB_E2E_SHOTS}/accounts-agy.png` });
@@ -23,10 +22,9 @@ test("shows the agy quota limit and reset time on the account when limited_until
     await route.fulfill({ response: res, json: body });
   });
   await page.goto("/next/?view=run");
-  await page.getByTestId("status-button").click();
-  await expect(page.getByTestId("status")).toBeVisible();
-  await page.getByRole("tab", { name: "Models" }).click();
-  const row = page.getByTestId("status").locator('[data-account="agy"]');
+  await page.getByTestId("models-button").click();
+  await expect(page.getByTestId("models")).toBeVisible();
+  const row = page.getByTestId("models").locator('[data-account="agy"]');
   await expect(row.getByTestId("account-now")).toHaveText(/^At its limit until \S+ .+$/);
   await expect(row.getByTestId("agy-tokens")).toHaveText(/^Today 1\.3M tokens over 3 runs/);
 });
@@ -48,10 +46,9 @@ test("shows agy's 5-hour and weekly quota bars when agy usage readings are prese
     await route.fulfill({ response: res, json: body });
   });
   await page.goto("/next/?view=run");
-  await page.getByTestId("status-button").click();
-  await expect(page.getByTestId("status")).toBeVisible();
-  await page.getByRole("tab", { name: "Models" }).click();
-  const row = page.getByTestId("status").locator('[data-account="agy"]');
+  await page.getByTestId("models-button").click();
+  await expect(page.getByTestId("models")).toBeVisible();
+  const row = page.getByTestId("models").locator('[data-account="agy"]');
   await expect(row.getByTestId("bar-5 hours")).toContainText("8%");
   await expect(row.getByTestId("bar-week")).toContainText("3%");
   await expect(row.getByTestId("agy-tokens")).toHaveText("Today 1.3M tokens over 3 runs");
@@ -65,10 +62,9 @@ test("a signed-out account says since when and how to sign in, in place of its o
     await route.fulfill({ response: res, json: body });
   });
   await page.goto("/next/?view=run");
-  await expect(page.getByTestId("status-button")).toHaveAccessibleName(/main signed out$/);
-  await page.getByTestId("status-button").click();
-  await page.getByRole("tab", { name: "Models" }).click();
-  const row = page.getByTestId("status").locator('[data-account="main"]');
+  await expect(page.getByTestId("models-button")).toHaveAccessibleName(/main signed out$/);
+  await page.getByTestId("models-button").click();
+  const row = page.getByTestId("models").locator('[data-account="main"]');
   await expect(row.getByTestId("account-now")).toHaveText(/^Signed out since /);
   await expect(row.getByTestId("sign-in")).toContainText("CLAUDE_CONFIG_DIR=/home/me/.claude claude");
   await expect(row.getByTestId("sign-in")).toContainText("then type /login");

@@ -1,4 +1,4 @@
-/** The one toolbar: pause, the run's status (when it should be done, what runs, accounts and usage), then restart, the command menu, settings and the theme. */
+/** The one toolbar: pause, the time the run has left, the models, the devices, then restart, the command menu, settings and the theme. */
 import { IconCommand, IconMoon, IconRefresh, IconSearch, IconSettings, IconSun } from "@tabler/icons-react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { RunIcon } from "./bits.tsx";
 import { Devices } from "./Devices.tsx";
 import { KeptFolders } from "./KeptFolders.tsx";
+import { Models } from "./Models.tsx";
 import { PhoneLink } from "./PhoneLink.tsx";
 import { Status } from "./Status.tsx";
 import { useBoard } from "./context.tsx";
@@ -36,10 +37,11 @@ export function Toolbar({ onCommand }: { onCommand: () => void }): React.JSX.Ele
         }}
       >
         <RunIcon paused={q.paused} />
-        {q.paused ? "Resume" : "Pause"}
+        <span className="max-sm:sr-only">{q.paused ? "Resume" : "Pause"}</span>
       </Button>
       <WindowFigure />
       <Status />
+      <Models />
       {!IN_WIDGET && <Devices />}
       {!IN_WIDGET && <RestartHub />}
       <Button variant="outline" size="sm" onClick={onCommand} aria-label="Commands" aria-keyshortcuts="Meta+K" className="hidden gap-1 text-muted-foreground sm:inline-flex">

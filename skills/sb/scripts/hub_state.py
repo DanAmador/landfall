@@ -4099,7 +4099,7 @@ class Hub:
                 raise ValueError("unknown agent: {}".format(", ".join(unknown)))
             hidden = [n for n in names if self._data["installed"][n].get("hidden")]
             if hidden:
-                raise ValueError("hidden: {}; show it on the Models tab first".format(", ".join(hidden)))
+                raise ValueError("hidden: {}; show it under Models first".format(", ".join(hidden)))
             q["agents"] = list(dict.fromkeys(names))
             q["agent"] = q["agents"][0]
         return self._queue_write(version, change)

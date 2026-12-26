@@ -1,137 +1,57 @@
 /**
- * The run's status, one toolbar button: the time the run has left (or what runs), and a fold-out with two tabs.
- * Run: every worker running, every ticket in its checks, and the time each map has left.
- * Models: each account's sign-in, usage and limit, and how many run at once. It replaced three toolbar chips (accounts, usage, done) and the run head's settings button.
+ * The time the run has left, one toolbar button (or what runs, when no end can be told), and its fold-out: every task
+ * still to build, how long each should take and which ones decide the end. The accounts are the Models button's.
  */
-import { IconActivity, IconChevronRight, IconClock } from "@tabler/icons-react";
+import { IconActivity, IconClock } from "@tabler/icons-react";
 import type * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { endsAt, mapEtas, mapTitle, plural, tickErrorLine, timeLeft } from "@/lib/board.ts";
-import { accountLines, liveRecord } from "@/lib/night.ts";
-import { countWords, nowNext } from "@/lib/now.ts";
-import { poolPace, signedOutOf } from "@/lib/pace.ts";
-import { cn } from "@/lib/utils";
+import { hm, itemTitle, tickErrorLine, timeLeft } from "@/lib/board.ts";
 import { useNights } from "@/lib/hub.ts";
+import { liveRecord } from "@/lib/night.ts";
+import { countWords, nowNext } from "@/lib/now.ts";
+import { runPlan } from "@/lib/plan.ts";
 import { useBoard } from "./context.tsx";
-import { RunningNow } from "./NowRunning.tsx";
-import { Models } from "./Models.tsx";
+import { endWords, longestOf, takesWords, TimeLeft } from "./TimeLeft.tsx";
 
 export function Status(): React.JSX.Element {
-  const { state, ix } = useBoard();
+  const { state, ix, tickets } = useBoard();
   const nights = useNights();
   const stopping = liveRecord(nights.data?.nights ?? [], state.queue.night)?.state === "stopping";
-  const end = state.queue.night === null ? 0 : endsAt(state, ix, stopping);
-  const n = nowNext(state.queue.items);
-  const pace = poolPace(state);
-  const low = accountLines(state).some((a) => a.inPool && ((a.five ?? 0) >= 85 || (a.week ?? 0) >= 85 || a.limitedUntil !== null));
-  const out = signedOutOf(state);
-  const warn = pace.tight || low || out.length > 0;
-  const why = out.length > 0 ? `${out.join(", ")} signed out` : "an account runs low";
-  const counts = countWords(n);
+  const plan = runPlan(state, ix);
+  // what waits for what comes with the ticket list: before it is read, every end would be wrong
+  const known = state.queue.night !== null && tickets !== null && !stopping && plan.rows.some((r) => !r.running);
+  const left = known ? timeLeft(plan.end - state.now) : null;
+  const counts = countWords(nowNext(state.queue.items));
   const failing = tickErrorLine(state.queue.tick_error);
-  const label = end > 0 ? `~${timeLeft(end - state.now)} left` : counts;
+  const longest = tickets === null ? null : longestOf(plan, state.now);
+  const label = left === null ? counts : `~${left} left`;
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          data-testid="status-button"
-          aria-label={`Status: ${label}${warn ? ` · ${why}` : ""}`}
-          title="The run's status: what runs, time left, how many at once, models and usage"
-          className={cn(warn && "border-warn/60")}
-        >
-          {end > 0 ? <IconClock aria-hidden /> : <IconActivity aria-hidden />}
+        <Button variant="outline" size="sm" data-testid="status-button" aria-label={`Time left: ${label}`} title="The tasks left, and how long each takes">
+          {left === null ? <IconActivity aria-hidden /> : <IconClock aria-hidden />}
           <span className="hidden tabular-nums md:inline">{label}</span>
-          {warn && <span className="size-2 rounded-full bg-warn" aria-hidden />}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" data-testid="status" className="flex max-h-[min(80dvh,48rem)] w-[min(40rem,calc(100vw-1rem))] flex-col gap-4 overflow-y-auto p-3">
-        <header className="flex flex-wrap items-baseline gap-x-2">
-          <p className="text-sm font-semibold">{end > 0 ? `About ${timeLeft(end - state.now)} left` : state.queue.night === null ? "No run is live" : "The run"}</p>
-          <span className="text-xs text-muted-foreground">{counts}</span>
+      <PopoverContent align="end" data-testid="status" className="flex max-h-[min(80dvh,48rem)] w-[min(44rem,calc(100vw-1rem))] flex-col gap-4 overflow-y-auto p-4">
+        <header className="flex flex-col gap-0.5">
+          <h2 className="text-base font-semibold">{left === null ? (state.queue.night === null ? "No run is live" : "The run") : `About ${left} left, until ${hm(plan.end)}`}</h2>
+          {longest !== null && (
+            <p data-testid="time-longest" className="text-sm">
+              {`Longest: ${itemTitle(longest.item, ix.byKey.get(longest.item.key))}, ${takesWords(longest, state.now)}`}
+            </p>
+          )}
+          <p className="text-sm text-muted-foreground">{left === null ? counts : endWords(plan)}</p>
         </header>
-        <Tabs defaultValue="run" className="flex flex-col gap-4">
-          <TabsList className="w-full">
-            <TabsTrigger value="run">Run</TabsTrigger>
-            <TabsTrigger value="models">
-              Models
-              {warn && (
-                <>
-                  <span className="size-2 rounded-full bg-warn" aria-hidden />
-                  <span className="sr-only">{`, ${why}`}</span>
-                </>
-              )}
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="run" className="flex flex-col gap-4">
-            <section aria-label="Running" className="flex flex-col gap-1">
-              <h3 className="text-xs font-medium text-muted-foreground uppercase">Running</h3>
-              <RunningNow all />
-            </section>
-            {failing !== null && (
-              <Fold title="Queue loop" line={failing.title} testid="tick-error-fold" open>
-                <p className="text-sm text-destructive">{failing.detail}</p>
-              </Fold>
-            )}
-            {end > 0 && (
-              <Fold title="Time left per map" testid="eta-fold">
-                <EtaList />
-              </Fold>
-            )}
-          </TabsContent>
-          <TabsContent value="models" className="flex flex-col gap-4">
-            <Models />
-          </TabsContent>
-        </Tabs>
+        {failing !== null && (
+          <div data-testid="tick-error-fold" className="rounded-lg bg-destructive-soft px-3 py-2 text-sm text-destructive">
+            <p className="font-medium">{failing.title}</p>
+            <p>{failing.detail}</p>
+          </div>
+        )}
+        {tickets === null ? <p className="text-sm text-muted-foreground">Reading the tickets.</p> : <TimeLeft plan={plan} />}
       </PopoverContent>
     </Popover>
-  );
-}
-
-function Fold({ title, line, testid, open, children }: { title: string; line?: string; testid: string; open?: boolean; children: React.ReactNode }): React.JSX.Element {
-  return (
-    <details data-testid={testid} open={open} className="group rounded-xl border bg-card">
-      <summary className="flex cursor-pointer list-none items-start gap-2 px-3 py-2 text-sm [&::-webkit-details-marker]:hidden">
-        <IconChevronRight className="mt-0.5 size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
-        <span className="flex min-w-0 flex-col">
-          <span className="font-medium">{title}</span>
-          {line !== undefined && <span className="text-xs text-muted-foreground">{line}</span>}
-        </span>
-      </summary>
-      <div className="border-t px-3 py-3">{children}</div>
-    </details>
-  );
-}
-
-/** The time each map has left and how it was worked out. */
-function EtaList(): React.JSX.Element {
-  const { state, ix, tickets } = useBoard();
-  const nameOf = (map: string): string => {
-    const t = tickets?.find((x) => x.map === map);
-    return map === "" ? "Jobs" : t === undefined ? map : mapTitle(t);
-  };
-  const slots = Object.keys(state.queue.repos ?? {}).length;
-  return (
-    <div className="flex flex-col gap-2 text-sm">
-      <ul data-testid="eta-maps" className="flex flex-col gap-1.5">
-        {mapEtas(state, ix).map((e) => (
-          <li key={e.map} data-testid="eta-map" className="flex flex-col">
-            <span className="flex items-baseline justify-between gap-2">
-              <span className="truncate font-medium">{nameOf(e.map)}</span>
-              <span className="shrink-0 tabular-nums">~{timeLeft(e.end - state.now)} left</span>
-            </span>
-            <span className="text-xs text-muted-foreground">
-              {e.queued > 0 ? `${plural(e.queued, "ticket")} queued` : "running now"} at {Math.round(e.minutes)} min each, {e.measured ? "as the finished ones took" : "no finished ticket to go by"}; {e.atOnce} at once
-            </span>
-          </li>
-        ))}
-      </ul>
-      <p className="text-xs text-muted-foreground">
-        Each ticket is reckoned at the middle time of its map's finished tickets, 90 minutes when there are none. {slots > 1 ? "Repos run side by side, so the run ends with the latest." : ""}
-      </p>
-    </div>
   );
 }

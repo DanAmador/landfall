@@ -1,15 +1,16 @@
 /**
- * The Models tab of the toolbar's Status. One card per account: whether it is signed in, what it has used, how much more
+ * The toolbar's Models button, beside Devices, and its fold-out. One card per account: whether it is signed in, what it has used, how much more
  * fits, the most workers it may run and whether it takes work. Then how many tickets each project runs at once.
  */
-import { IconCopy, IconEyeOff, IconLock, IconRobot } from "@tabler/icons-react";
+import { IconCopy, IconCpu, IconEyeOff, IconLock, IconRobot } from "@tabler/icons-react";
 import type * as React from "react";
 import type { Installed } from "@sb-hub/contract";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { hm, poolOf } from "@/lib/board.ts";
-import { poolWith, repoLines } from "@/lib/night.ts";
+import { accountLines, poolWith, repoLines } from "@/lib/night.ts";
 import { say } from "@/lib/notice.ts";
-import { accountNow, agyLine, GATE_5H, GATE_7D, poolPace, resetAt, signIn, type AccountPace, type AccountTone, type PoolPace } from "@/lib/pace.ts";
+import { accountNow, agyLine, GATE_5H, GATE_7D, poolPace, resetAt, signedOutOf, signIn, type AccountPace, type AccountTone, type PoolPace } from "@/lib/pace.ts";
 import { cn } from "@/lib/utils";
 import { SectionTitle, Toggle } from "./bits.tsx";
 import { useBoard } from "./context.tsx";
@@ -19,7 +20,29 @@ const NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 const OWN_MAX = 4;
 const pct = (x: number): string => `${String(Math.round(100 * x))}%`;
 
+/** The accounts and what they may do: an amber dot, with its reason in the name, when one runs low or is signed out. */
 export function Models(): React.JSX.Element {
+  const { state } = useBoard();
+  const out = signedOutOf(state);
+  const low = poolPace(state).tight || accountLines(state).some((a) => a.inPool && ((a.five ?? 0) >= 85 || (a.week ?? 0) >= 85 || a.limitedUntil !== null));
+  const why = out.length > 0 ? `${out.join(", ")} signed out` : low ? "an account runs low" : null;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="sm" data-testid="models-button" aria-label={why === null ? "Models" : `Models: ${why}`} title={why === null ? "The accounts, their limits and how many run at once" : `Models: ${why}`} className={cn(why !== null && "border-warn/60")}>
+          <IconCpu aria-hidden />
+          <span className="hidden lg:inline">Models</span>
+          {why !== null && <span className="size-2 rounded-full bg-warn" aria-hidden />}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" data-testid="models" className="flex max-h-[min(80dvh,48rem)] w-[min(40rem,calc(100vw-1rem))] flex-col gap-4 overflow-y-auto p-3">
+        <ModelList />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function ModelList(): React.JSX.Element {
   const { state, writes, queueWrite, down, busy } = useBoard();
   const pace = poolPace(state);
   const hidden = Object.entries(state.installed).filter(([, e]) => e.hidden === true).map(([n]) => n);

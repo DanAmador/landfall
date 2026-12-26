@@ -1527,14 +1527,15 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
   const calls = async (page: Page): Promise<Calls> => (await page.request.get("/api/__calls")).json() as Promise<Calls>;
   const noSideways = (page: Page): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
-  test("a waiting row says what it waits for; a project runs automatically or up to a number, on the Models tab", async ({ page }) => {
+  test("a waiting row says what it waits for; a project runs automatically or up to a number, on the Models button", async ({ page }) => {
     await page.goto("/next/?rt=maps");
     const row = page.locator("li[data-key='demo/board#3']");
     await expect(row.getByTestId("wait-reason")).toHaveText("waits for Run the board against the real hub: both change src/");
     await page.getByTestId("status-button").click();
-    await expect(page.getByTestId("eta-fold")).toBeVisible();
-    await expect(page.getByTestId("repo-line")).toHaveCount(0); // Run holds no limits
-    await page.getByRole("tab", { name: "Models" }).click();
+    await expect(page.getByTestId("time-rows")).toBeVisible();
+    await expect(page.getByTestId("repo-line")).toHaveCount(0); // the time left holds no limits
+    await page.keyboard.press("Escape");
+    await page.getByTestId("models-button").click();
     const line = page.getByTestId("repo-line").first();
     await expect(line.getByTestId("repo-words")).toContainText("2 running · 1 shares files with other work");
     const most = line.getByRole("combobox", { name: "Agents at once in demo" });
@@ -1547,22 +1548,24 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
     await expect(most).toHaveValue("2");
   });
 
-  test("the toolbar shows the time the run has left, with no time input; final review lives on the Models tab", async ({ page }) => {
+  test("the toolbar shows the time the run has left, with no time input; each task its own; final review lives on the Models button", async ({ page }) => {
     await page.goto("/next/?view=run");
     await expect(page.locator("input[type=time]")).toHaveCount(0);
     const chip = page.getByTestId("status-button");
     await expect(chip).toContainText(/^~.+ left$/);
     await chip.click();
     await expect(page.locator("input[type=time]")).toHaveCount(0);
-    // the Status fold-out: what runs, then each map's time left folded away
-    await expect(page.getByTestId("status").getByRole("list", { name: "Running now" })).toBeVisible();
-    await page.getByTestId("eta-fold").locator(":scope > summary").click();
-    // earlier tests may have queued more; the demo board's queued ticket is always listed
-    await expect(page.getByTestId("eta-map").first()).toBeVisible();
-    await expect(page.getByTestId("eta-maps")).toContainText("The demo board");
-    await expect(page.getByTestId("eta-maps")).toContainText("queued at 90 min each");
-    await page.screenshot({ path: "/Users/danamador/Documents/Second Brain/wayfinder/sb-workflow/runs/2026-11-19-hub-typed/183-media/eta-popover.png" });
-    await page.getByRole("tab", { name: "Models" }).click();
+    // one row a task, the running ones first; at least one of them decides the end
+    const rows = page.getByTestId("time-row");
+    await expect(rows.first()).toContainText("so far");
+    await expect(rows.filter({ hasText: /starts (next|~)/ }).first()).toBeVisible();
+    await expect(page.locator('[data-testid=time-row][data-decides="true"]').first()).toBeVisible();
+    await expect(page.getByTestId("status")).toContainText(/About .+ left, until/);
+    await expect(page.getByTestId("time-longest")).toContainText(/^Longest: .+/);
+    await expect(page.getByTestId("status").getByTestId("usage")).toHaveCount(0); // the accounts are the Models button's
+    await page.keyboard.press("Escape");
+    await expect(chip).toBeFocused();
+    await page.getByTestId("models-button").click();
     const box = page.getByRole("checkbox", { name: "Final review after the last ticket" });
     await expect(box).not.toBeChecked();
     await box.click();
@@ -1573,8 +1576,7 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
 
   test("an account's two bars, and its switch calls the agents route", async ({ page }) => {
     await page.goto("/next/?view=run");
-    await page.getByTestId("status-button").click();
-    await page.getByRole("tab", { name: "Models" }).click();
+    await page.getByTestId("models-button").click();
     const spare = page.locator("[data-testid=account-line][data-account='spare']");
     await expect(spare.getByRole("progressbar", { name: "5 hours use" })).toHaveAttribute("aria-valuenow", "90");
     await expect(spare.getByRole("progressbar", { name: "week use" })).toHaveAttribute("aria-valuenow", "70");

@@ -9,12 +9,13 @@ import { useState } from "react";
 import type * as React from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ago, sessionOf, brokenBuilds, hubLines, type HubFields, dur, endsAt, firstLine, hm, itemTitle, mapTitle, plainReason, plural, projOf, tryOf, showOf, ticketInScope, type Waits } from "@/lib/board.ts";
+import { ago, sessionOf, brokenBuilds, hubLines, type HubFields, dur, firstLine, hm, itemTitle, mapTitle, plainReason, plural, projOf, tryOf, showOf, ticketInScope, type Waits } from "@/lib/board.ts";
 import { HEALTH_TONE, HEALTH_WORDS, itemStatus, STATUS_TONE, type StatusTone } from "@/lib/status.ts";
 import { healthOf, liveRecord, liveState, MARK_WORDS, nightBlocks, nightLine, pairNight, type MapPair, type Mark, type NightBlock, type NightRow, type Pairing } from "@/lib/night.ts";
 import { helperCards, sessionCards, type SessionCard } from "@/lib/sessions.ts";
 import { RUN_TABS, setLink, useLink } from "@/lib/link.ts";
 import { nowNext } from "@/lib/now.ts";
+import { endsAt } from "@/lib/plan.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
@@ -61,13 +62,14 @@ function DueNext(): React.JSX.Element | null {
 }
 
 export function RunView({ w }: { w: Waits }): React.JSX.Element {
-  const { state, ix, scope, agents } = useBoard();
+  const { state, ix, scope, agents, tickets } = useBoard();
   const nights = useNights();
   const link = useLink();
   // the live run only: nothing from an ended one
   const night = nightBlocks(liveState(state), ix, scope, true);
   const pairing = pairNight(state, night, sessionCards(state, ix, agents), helperCards(state, ix, agents));
-  const stop = endsAt(state, ix, liveRecord(nights.data?.nights ?? [], state.queue.night)?.state === "stopping");
+  // no end before the ticket list is read: it says what waits for what
+  const stop = tickets === null ? 0 : endsAt(state, ix, liveRecord(nights.data?.nights ?? [], state.queue.night)?.state === "stopping");
   const live = state.queue.night !== null;
   const table = !(scope.map !== "" && link.mv === "table");
   const busy = runningOf(state, ix, scope);
@@ -82,7 +84,7 @@ export function RunView({ w }: { w: Waits }): React.JSX.Element {
           {line}
         </p>
       ))}
-      {hubLines(state.queue as HubFields).map((l) => (
+      {hubLines(state.queue as HubFields, state.agents).map((l) => (
         <p key={l.text} role="status" data-testid="hub-update" className={cn("flex items-center gap-2", l.bad ? "rounded-xl bg-destructive-soft px-3 py-2 text-sm text-destructive" : "text-xs text-muted-foreground")}>
           {l.bad ? <IconAlertTriangle className="size-4 shrink-0" aria-hidden /> : <IconHourglass className="size-4 shrink-0" aria-hidden />}
           {l.text}
