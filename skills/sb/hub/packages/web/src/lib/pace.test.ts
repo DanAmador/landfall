@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { State, type Installed, type QueueItem } from "@sb-hub/contract";
-import { GATE_7D, WEEK_SECONDS, accountNow, accountPace, agyLine, agyPace, costOf, poolPace, signIn, weekPace } from "./pace.ts";
+import { GATE_7D, WEEK_SECONDS, accountNow, accountPace, agyLine, agyPace, canWork, costOf, modelWords, poolPace, poolStory, shutWords, signIn, weekPace } from "./pace.ts";
 
 const NOW = 1_800_000_000;
 const NO_LINKS = { ticket: null, map: null, board: null, report: null, log: null };
@@ -92,8 +92,7 @@ describe("an account's five hours", () => {
     // agy is left out of the Claude pool's sums
     const claude = account({ usage: usage(0.3) });
     const pool = poolPace(state({ a: claude, g: gWithUsage }, [], ["a", "g"]));
-    expect(pool.inUse).toBe(1);
-    expect(pool.top).toBe(0.3);
+    expect(pool.free).toBeCloseTo(0.6); // 0.9 less the 0.3 of a alone
   });
   it("shows an agy agent's tokens of today and per ticket, and none of another day", () => {
     const d = new Date(NOW * 1000);
@@ -124,8 +123,7 @@ describe("an account's five hours", () => {
     const a = account({ usage: usage(0.3) });
     const c = account({ kind: "codex", usage: usage(0.95) });
     const p = poolPace(state({ a, c }, [], ["a", "c"]));
-    expect(p.inUse).toBe(1);
-    expect(p.top).toBe(0.3);
+    expect(p.free).toBeCloseTo(0.6); // 0.9 less the 0.3 of a alone
   });
 });
 
@@ -154,7 +152,7 @@ describe("an account's week", () => {
 });
 
 describe("tonight's accounts together", () => {
-  it("say what the line needs and what will go unused", () => {
+  it("say what the line needs and what is free", () => {
     const e = account({ usage: usage(0.2), costs: { sonnet: { avg: 0.05, n: 4 }, opus: { avg: 0.1, n: 4 } } });
     const other = account({ usage: usage(0.5, 0.2, { five_hour_resets: NOW + HOUR }) });
     const s = state({ a: e, b: other }, [item("m#1", "queued", { model: "opus" }), item("m#2", "queued"), item("m#3", "done")]);
@@ -162,10 +160,6 @@ describe("tonight's accounts together", () => {
     expect(p.queued).toBe(2);
     expect(p.need).toBeCloseTo(0.15);
     expect(p.free).toBeCloseTo(0.7); // only a is tonight's
-    expect(p.unused).toBeCloseTo(0.55);
-    expect(p.resets).toBe(NOW + 2 * HOUR);
-    expect(p.top).toBe(0.2);
-    expect(p.tight).toBe(false);
     expect(p.accounts.map((a) => [a.name, a.inPool])).toEqual([
       ["a", true],
       ["b", false],
@@ -175,21 +169,12 @@ describe("tonight's accounts together", () => {
     const idle = account({ usage: usage(0.1) });
     const busy = account({ usage: usage(0.4), costs: { sonnet: { avg: 0.1, n: 2 } } });
     const p = poolPace(state({ a: idle, b: busy }, [item("m#1", "running", { runner: "b" }), item("m#2", "queued")]));
-    expect(p.top).toBe(0.4);
     expect(p.free).toBeCloseTo(0.8 + 0.4);
     expect(p.need).toBeCloseTo(0.1); // priced on the account doing the work
   });
-  it("are tight at the gate or when a week will not last", () => {
-    const full = account({ usage: usage(0.88) });
-    expect(poolPace(state({ a: full })).tight).toBe(true);
-    const fast = account({ usage: usage(0.1, 0.6, { seven_day_resets: NOW + 0.7 * WEEK_SECONDS }) });
-    expect(poolPace(state({ a: fast })).tight).toBe(true);
-  });
   it("have nothing to say with no reading", () => {
     const p = poolPace(state({ a: account() }, [item("m#1", "queued")]));
-    expect(p.top).toBeNull();
     expect(p.free).toBe(0);
-    expect(p.resets).toBeNull();
   });
 });
 
@@ -207,5 +192,56 @@ describe("accountNow, signIn", () => {
     expect(signIn(account({ dir: "/h/.claude-x" })).command).toBe("CLAUDE_CONFIG_DIR=/h/.claude-x claude");
     expect(signIn(account({ kind: "codex", dir: "/h/.codex" })).command).toBe("CODEX_HOME=/h/.codex codex login");
     expect(signIn(account({ kind: "agy" })).command).toBe("agy");
+  });
+});
+
+describe("the accounts in words", () => {
+  const cheap = { costs: { sonnet: { avg: 0.05, n: 4 }, opus: { avg: 0.1, n: 4 } } };
+  const full = { limited_until: NOW + HOUR };
+  const line = (n: number): QueueItem[] => Array.from({ length: n }, (_, k) => item(`m#${String(k + 1)}`, "queued"));
+
+  it("say who can work and what still fits beside the line", () => {
+    const s = poolStory(state({ a: account({ usage: usage(0.4), ...cheap }), b: account({ usage: usage(0.1), ...full }) }, line(4), ["a", "b"]));
+    expect(s.title).toBe("1 of 2 accounts can work now");
+    expect(s.room).toMatch(/^The 4 tickets in line fit before .+, with room for about 6 more\.$/); // 0.5 free: 10 at 0.05
+  });
+  it("say when the line does not fit, or is empty", () => {
+    expect(poolStory(state({ a: account({ usage: usage(0.8), ...cheap }) }, line(4))).room).toMatch(/^The 4 tickets in line do not all fit before .+: the rest waits for the reset\.$/);
+    expect(poolStory(state({ a: account({ usage: usage(0.8), ...cheap }) })).room).toMatch(/^Nothing is in line\. About 2 tickets fit before /);
+  });
+  it("say that nobody can work", () => {
+    expect(poolStory(state({ a: account({ usage: usage(0.1), ...full }) }, line(1)))).toMatchObject({ title: "No account can work now", room: "The 1 ticket in line waits for an account." });
+    expect(poolStory(state({ a: account() }, [], [])).title).toBe("No account is switched on");
+  });
+  it("count an account as able only when it is on, signed in and under its limits", () => {
+    const able = (e: Installed, agents = ["a"]): boolean => { const s = state({ a: e }, [], agents); return canWork(accountPace("a", e, s), e, NOW); };
+    expect(able(account({ usage: usage(0.4) }))).toBe(true);
+    expect(able(account({ usage: usage(0.4) }), [])).toBe(false);
+    expect(able(account({ usage: usage(0.4), login: "expired" }))).toBe(false);
+    expect(able(account({ usage: usage(0.4, 0.99) }))).toBe(false);
+  });
+  it("claim nothing of an account the hub does not meter", () => {
+    const codex = account({ kind: "codex", usage: usage(0.1) });
+    expect(poolStory(state({ c: codex }, line(4), ["c"]))).toMatchObject({ title: "The account can work", room: "" });
+    expect(poolStory(state({ a: account({ usage: usage(0.9), ...cheap }), c: codex }, line(4), ["a", "c"]))).toMatchObject({ title: "1 of 2 accounts can work now", room: "" });
+  });
+  it("count one with no room left as not able, and never ask for more work then", () => {
+    const s = poolStory(state({ a: account({ usage: usage(0.9), ...cheap }) }, [item("m#1", "running", { runner: "a" })]));
+    expect(s).toMatchObject({ title: "No account can work now", room: "" });
+  });
+  it("trust an old reading for one ticket only", () => {
+    expect(poolStory(state({ a: account({ usage: usage(0.1, 0.2, { at: NOW - 2 * HOUR }), ...cheap }) })).room).toMatch(/^Nothing is in line\. About 1 ticket fits before /);
+  });
+  it("say why one takes no work, with names and days as they are written", () => {
+    const why = (e: Installed, agents = ["a"]) => shutWords(accountPace("a", e, state({ a: e }, [], agents)), e, NOW);
+    expect(why(account({ usage: usage(0.1), limited_until: NOW + 3 * 86400 }))).toMatch(/^It takes no work now: at its limit until [A-Z][a-z]{2} .+\.$/);
+    expect(why(account({ usage: usage(0.1), ...full }), [])).toBe("It is switched off, so it takes no work.");
+    expect(why(account({ usage: usage(0.1) }))).toBeNull();
+  });
+  it("name an account's models", () => {
+    expect(modelWords(account({ models: { haiku: "haiku", sonnet: "sonnet", opus: "opus" } }))).toBe("Sonnet for most tickets, Opus for hard ones, Haiku for small ones");
+    expect(modelWords(account({ models: { haiku: "x-1", sonnet: "x-2", opus: "x-2" } }))).toBe("x-2 for most tickets, x-1 for small ones");
+    expect(modelWords(account({ models: { haiku: "x-2", sonnet: "x-2", opus: "x-2" } }))).toBe("x-2 for every ticket");
+    expect(modelWords(account())).toBeNull();
   });
 });

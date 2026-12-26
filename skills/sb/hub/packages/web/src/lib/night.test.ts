@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentRow, ChatRun, QueueItem, State, TicketRow } from "@sb-hub/contract";
 import { CHAT_RUNNER, ticketIndex } from "./board.ts";
-import { accountLines, chatItems, countsLine, headLine, healthOf, liveItems, liveState, nightBlocks, nightLine, pairNight, poolWith, QUEUE_HEAD, repoLines, runItems, freshAsk, stateWords, stopAsk, stoppingWords, waitWords, withChats } from "./night.ts";
+import { chatItems, countsLine, headLine, healthOf, liveItems, liveState, nightBlocks, nightLine, pairNight, poolWith, QUEUE_HEAD, repoLines, runItems, freshAsk, stateWords, stopAsk, stoppingWords, waitWords, withChats } from "./night.ts";
 import { helperCards, sessionCards } from "./sessions.ts";
 
 const NOW = 1_800_000_000;
@@ -199,19 +199,12 @@ describe("waitWords", () => {
   });
 });
 
-describe("repoLines, accountLines, poolWith", () => {
+describe("repoLines, poolWith", () => {
   it("says what runs, what holds the rest, and whether the hub picks the limit", () => {
     const q = (key: string, kind: string) => ({ key, state: "queued", waits: { kind, with: null, text: "" } });
     const items = [q("demo#1", "after"), q("demo#2", "files"), q("demo#3", "files"), q("api#1", "account"), { key: "demo#4", state: "queued" }] as never;
     const l = repoLines({ items, repos: { "/x/demo": { at_once: 3, running: 1, side_by_side: 5, auto: true }, "/x/api": { at_once: 2, running: 2, side_by_side: 1 } } }, (i) => `/x/${i.key.split("#")[0] ?? ""}`);
     expect(l.map((r) => [r.limit, r.words])).toEqual([[2, "2 running · 1 waits for an account with room"], [null, "1 running · 2 share files with other work · 1 comes after another ticket"]]);
-  });
-  it("reads each account's two windows only while they last, and who is in the pool", () => {
-    const st = { now: NOW, queue: { agent: "main", agents: ["main"] }, installed: { main: { usage: { five_hour: 0.4, five_hour_resets: NOW + 60, seven_day: 0.2, seven_day_resets: NOW - 1, at: NOW } }, spare: {} } } as never;
-    expect(accountLines(st)).toEqual([
-      { name: "main", inPool: true, five: 40, fiveResets: NOW + 60, week: null, weekResets: null, limitedUntil: null },
-      { name: "spare", inPool: false, five: null, fiveResets: null, week: null, weekResets: null, limitedUntil: null },
-    ]);
   });
   it("will not empty the pool", () => {
     expect(poolWith(["main"], "main", false)).toBeNull();

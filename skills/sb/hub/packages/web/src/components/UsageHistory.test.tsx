@@ -11,7 +11,7 @@ const contract = join(import.meta.dirname, "../../../contract/fixtures");
 const figures = WindowUse.parse(JSON.parse(readFileSync(join(contract, "state/windows.json"), "utf8")));
 const state = (windows: unknown): unknown => {
   const fx = JSON.parse(readFileSync(join(contract, "state.json"), "utf8")) as { route: string; body: object };
-  return addLinks(fx.route as "GET /api/state", { ...fx.body, windows }, { exists: () => false, real: (p) => p, findTicket: () => null, runs: {} });
+  return addLinks(fx.route as "GET /api/state", { ...fx.body, now: Math.max(...figures.accounts.flatMap((a) => a.windows.map((w) => w.end))), windows }, { exists: () => false, real: (p) => p, findTicket: () => null, runs: {} });
 };
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -28,20 +28,31 @@ const app = (windows: unknown): void => {
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
 };
 
-describe("how much of each 5-hour window was used", () => {
-  it("shows one number on the top line, and each account's windows behind it", async () => {
+describe("how well the five-hour limits were used", () => {
+  it("is on the Models page: how busy, what was used, and each account's windows, one of them in words", async () => {
     app(figures);
-    const share = `${String(Math.round((figures.share ?? 0) * 100))}%`;
-    fireEvent.click(await screen.findByRole("button", { name: `5-hour windows: ${share} busy` }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Models/ }));
+    expect(screen.getByRole("button", { name: `${String(Math.round((figures.share ?? 0) * 100))}% busy of the time an agent worked. What this means` })).not.toBeNull();
     for (const a of figures.accounts) {
       const chart = screen.getByRole("list", { name: `Windows of ${a.name}` });
       expect(within(chart).getAllByRole("listitem")).toHaveLength(a.windows.length);
     }
-    expect(screen.getByRole("listitem", { name: /a session ran 4.5 of 4.67 h with work queued; 95% of the limit used/ })).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /95% of the limit used; an agent worked 4.5 of the 4.7 hours/ }));
+    expect(screen.getByTestId("window-words").textContent).toMatch(/^main\. From .+: 95% of the limit used/);
   });
 
-  it("shows a dash when nothing was queued", async () => {
-    app({ ...figures, share: null });
-    expect(await screen.findByRole("button", { name: "5-hour windows: – busy" })).not.toBeNull();
+  it("explains a number on a tap", async () => {
+    app(figures);
+    fireEvent.click(await screen.findByRole("button", { name: /^Models/ }));
+    fireEvent.click(screen.getByRole("button", { name: /% used of each five-hour limit/ }));
+    expect(screen.getByRole("tooltip").textContent).toMatch(/^How full a five-hour limit was/);
+    fireEvent.scroll(screen.getByTestId("models"));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("is left out while the hub has no reading", async () => {
+    app({ ...figures, share: null, accounts: [] });
+    fireEvent.click(await screen.findByRole("button", { name: /^Models/ }));
+    expect(screen.queryByTestId("usage-history")).toBeNull();
   });
 });

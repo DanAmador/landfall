@@ -34,7 +34,7 @@ export function Status(): React.JSX.Element {
           <span className="hidden tabular-nums md:inline">{label}</span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" data-testid="status" className="flex max-h-[min(80dvh,48rem)] w-[min(44rem,calc(100vw-1rem))] flex-col gap-4 overflow-y-auto p-4">
+      <PopoverContent align="end" data-testid="status" aria-label="Time left" className="flex max-h-[min(80dvh,48rem)] w-[min(44rem,calc(100vw-1rem))] flex-col gap-4 overflow-y-auto p-4">
         <header className="flex flex-col gap-0.5">
           <h2 className="text-base font-semibold">{left === null ? (state.queue.night === null ? "No run is live" : "The run") : `About ${left} left, until ${hm(plan.end)}`}</h2>
           {longest !== null && (

@@ -75,3 +75,46 @@ test("a signed-out account says since when and how to sign in, in place of its o
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   if (process.env.SB_E2E_SHOTS) await page.screenshot({ path: `${process.env.SB_E2E_SHOTS}/models-phone.png` });
 });
+
+for (const [scheme, width] of [["light", 1440], ["dark", 375]] as const) {
+  test(`the Models page explains itself: who can work, a box for each ticket that fits, the last days in words (${scheme}, ${String(width)} px)`, async ({ page, request }) => {
+    const { default: AxeBuilder } = await import("@axe-core/playwright");
+    await request.post("/api/__windows");
+    // an account with room: its tickets cost little, as the hub learns after a few
+    await page.route("**/api/state*", async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as { now: number; installed: Record<string, { costs?: unknown }>; windows?: { accounts: { windows: { end: number }[] }[] } };
+      // the recorded windows, moved so that the last one ended an hour ago
+      const ends = body.windows?.accounts.flatMap((a) => a.windows) ?? [];
+      const by = body.now - 3600 - Math.max(...ends.map((w) => w.end));
+      for (const w of ends) w.end += by;
+      if (body.installed.main !== undefined) body.installed.main.costs = { sonnet: { avg: 0.05, n: 9 }, opus: { avg: 0.1, n: 9 } };
+      await route.fulfill({ response: res, json: body });
+    });
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/next/?view=run");
+    await page.getByTestId("models-button").click();
+    const models = page.getByTestId("models");
+    await expect(models.getByTestId("pool-title")).toContainText(/accounts? can work/);
+    const five = models.locator('[data-account="main"]').getByTestId("bar-5 hours");
+    await expect(five.getByTestId("room").first()).toBeVisible();
+    await five.getByRole("button").hover();
+    await expect(page.getByRole("tooltip")).toContainText("% used");
+    await five.getByRole("button").click(); // the click leaves open what hover opened
+    await page.waitForTimeout(300);
+    await expect(page.getByRole("tooltip")).toContainText("% used");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await expect(models).toBeVisible(); // Escape closed the explanation alone
+    await models.getByRole("button", { name: /95% of the limit used/ }).click();
+    await expect(models.getByTestId("window-words")).toContainText("95% of the limit used");
+    await page.keyboard.press("ArrowLeft");
+    await expect(models.getByTestId("window-words")).toContainText("80% of the limit used");
+    expect(await models.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const bad = (await new AxeBuilder({ page }).include('[data-testid="models"]').analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+    await request.post("/api/__restore");
+  });
+}

@@ -78,6 +78,8 @@ export interface AccountPace {
     /** How many more tickets of each tier fit under the gate; a Codex account's count of its own tickets, null
      * while no cost is learned. */
     fits: Record<Tier, number> | { tickets: number | null };
+    /** The share one more ticket is taken to cost (an everyday one on a Claude account); null while none is known. */
+    each: number | null;
     /** The reading is too old for the hub to trust. */
     old: boolean;
     at: number;
@@ -155,7 +157,7 @@ export function accountPace(name: string, e: Installed, state: State): AccountPa
   const fits = unpaced
     ? { tickets: each === null ? null : Math.floor(free / each + 1e-9) }
     : { haiku: Math.floor(free / costOf(e, "haiku") + 1e-9), sonnet: Math.floor(free / costOf(e, "sonnet") + 1e-9), opus: Math.floor(free / costOf(e, "opus") + 1e-9) };
-  const five = { used, held, free, resets: live ? u.five_hour_resets : null, fits, old: now - u.at > READING_OLD, at: u.at };
+  const five = { used, held, free, resets: live ? u.five_hour_resets : null, fits, each: unpaced ? each : costOf(e, "sonnet"), old: now - u.at > READING_OLD, at: u.at };
   return { ...base, five, week: weekPace(u.seven_day, u.seven_day_resets, now) };
 }
 
@@ -204,16 +206,6 @@ export interface PoolPace {
   need: number;
   /** Free under the gate, summed over the accounts in use (tonight's, and any running work now) that have a reading. */
   free: number;
-  /** How many accounts that sum covers. */
-  inUse: number;
-  /** What stays free once the whole line has run: the part of these windows nothing will use. */
-  unused: number;
-  /** The earliest reset among tonight's accounts; null when none is known. */
-  resets: number | null;
-  /** The highest 5-hour use among tonight's accounts, for the button; null with no reading. */
-  top: number | null;
-  /** An account of tonight's is at its gate, past its week's stop, or will reach that stop before the week ends. */
-  tight: boolean;
 }
 
 export function poolPace(state: State): PoolPace {
@@ -225,16 +217,65 @@ export function poolPace(state: State): PoolPace {
   const line = state.queue.items.filter((i) => i.state === "queued");
   const need = first ? line.reduce((n, i) => n + costOf(first, tierOf(i.model)), 0) : 0;
   const free = pool.reduce((n, a) => n + (a.five?.free ?? 0), 0);
-  const resets = pool.map((a) => a.five?.resets ?? null).filter((r): r is number => r !== null);
-  return {
-    accounts,
-    queued: line.length,
-    need,
-    free,
-    inUse: pool.length,
-    unused: Math.max(0, free - need),
-    resets: resets.length > 0 ? Math.min(...resets) : null,
-    top: pool.length > 0 ? Math.max(...pool.map((a) => a.five?.used ?? 0)) : null,
-    tight: pool.some((a) => (a.five?.free ?? 1) < 0.05 || a.week?.stopped === true || (a.week?.stopsAt ?? null) !== null),
-  };
+  return { accounts, queued: line.length, need, free };
+}
+
+/** Why an account takes no work now, as a sentence; null when it does, or would with room. */
+export function shutWords(a: AccountPace, e: Installed, now: number): string | null {
+  if (!a.inPool) return "It is switched off, so it takes no work.";
+  const { tone, words } = accountNow(a, e, now);
+  return tone === "bad" || tone === "warn" ? `It takes no work now: ${words.charAt(0).toLowerCase()}${words.slice(1)}.` : null;
+}
+
+/** How many more everyday tickets the hub would start on a Claude account; null for the others, which it does not meter,
+ * and with no reading. On an old reading it starts one at a time. */
+function roomOf(a: AccountPace): number | null {
+  if (a.five === null || !("sonnet" in a.five.fits)) return null;
+  return a.five.old ? Math.min(1, a.five.fits.sonnet) : a.five.fits.sonnet;
+}
+
+/** An account that can take another ticket now. */
+export const canWork = (a: AccountPace, e: Installed, now: number): boolean => shutWords(a, e, now) === null && roomOf(a) !== 0;
+
+/** Which models an account runs, in one line: "Sonnet for most tickets, Opus for hard ones, Haiku for small ones". */
+export function modelWords(e: Installed): string | null {
+  const m = e.models;
+  if (m == null) return null;
+  const name = (x: string): string => (/^[a-z]+$/.test(x) ? x.charAt(0).toUpperCase() + x.slice(1) : x);
+  const small = m.haiku && m.haiku !== m.sonnet ? `, ${name(m.haiku)} for small ones` : "";
+  const hard = m.opus !== m.sonnet ? `, ${name(m.opus)} for hard ones` : "";
+  return `${name(m.sonnet)} for ${small === "" && hard === "" ? "every ticket" : "most tickets"}${hard}${small}`;
+}
+
+/** The accounts together, as the Models page opens: who can work, and whether the line fits. */
+export interface PoolStory {
+  readonly able: number;
+  readonly total: number;
+  readonly title: string;
+  readonly room: string;
+}
+
+export function poolStory(state: State): PoolStory {
+  const p = poolPace(state);
+  const pool = p.accounts.flatMap((a) => { const e = state.installed[a.name]; return a.inPool && e !== undefined ? [{ a, e }] : []; });
+  const able = pool.filter(({ a, e }) => canWork(a, e, state.now));
+  const [n, total] = [able.length, pool.length];
+  const title = total === 0 ? "No account is switched on" : n === 0 ? "No account can work now" : n === total ? (n === 1 ? "The account can work" : `All ${String(n)} accounts can work`) : `${String(n)} of ${String(total)} accounts can work now`;
+  const known = able.flatMap(({ a }) => { const fits = roomOf(a); return a.five === null || fits === null ? [] : [{ fits, free: a.five.old ? Math.min(a.five.free, a.five.each ?? 0) : a.five.free, resets: a.five.resets }]; });
+  const free = known.reduce((s, x) => s + x.free, 0);
+  const fits = known.reduce((s, x) => s + x.fits, 0);
+  const resets = known.map((x) => x.resets).filter((r): r is number => r !== null);
+  const until = resets.length === 0 ? "" : ` before ${resetAt(Math.min(...resets), state.now)}`;
+  const one = p.queued === 1;
+  const line = one ? "The 1 ticket in line" : `The ${String(p.queued)} tickets in line`;
+  // an able account the hub does not meter (Codex, Antigravity) or has no reading of: how much fits is not known
+  const unknown = known.length < n;
+  let room = "";
+  if (n === 0) room = p.queued === 0 ? "" : `${line} ${one ? "waits" : "wait"} for an account.`;
+  else if (p.queued === 0) room = fits === 0 ? "Nothing is in line." : `Nothing is in line. About ${String(fits)} ${fits === 1 ? "ticket fits" : "tickets fit"}${until}: queue some to use it.`;
+  else if (p.need <= free) {
+    const spare = Math.floor(fits * (1 - p.need / free) + 1e-9);
+    room = `${line} ${one ? "fits" : "fit"}${until}${spare > 0 ? `, with room for about ${String(spare)} more` : ""}.`;
+  } else if (!unknown) room = one ? `${line} does not fit${until}: it waits for the reset.` : `${line} do not all fit${until}: the rest waits for the reset.`;
+  return { able: n, total, title, room };
 }
