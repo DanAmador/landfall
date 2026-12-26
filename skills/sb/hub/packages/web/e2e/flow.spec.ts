@@ -367,10 +367,14 @@ test.describe("at 375 px the run goes from maps to steps to a ticket", () => {
       const { default: AxeBuilder } = await import("@axe-core/playwright");
       const axe = async (): Promise<string[]> => (await new AxeBuilder({ page }).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
       await request.post("/api/__many");
+      await request.post("/api/__windows"); // the hub sends these once it has sampled: the header's own figure
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
       await page.goto("/next/?view=run");
       const cards = list(page).getByTestId("map-card");
       await expect(cards).toHaveCount(12);
+      await expect(page.locator('[aria-label="5-hour windows: 75% busy"]')).toBeAttached();
+      const middle = async (name: RegExp): Promise<number> => { const b = await page.getByRole("banner").getByRole("button", { name }).boundingBox(); return Math.round((b?.y ?? NaN) + (b?.height ?? NaN) / 2); };
+      expect(await middle(/^Use the .* theme$/)).toBe(await middle(/^Pause$/)); // the header's buttons stand on one row
       const basket = list(page).locator("li").filter({ has: page.locator('[data-map="shop/basket"]') });
       await expect(basket).toContainText("1 of 5 done");
       await expect(basket.getByTestId("map-needs")).toHaveText("Needs Catalogue");

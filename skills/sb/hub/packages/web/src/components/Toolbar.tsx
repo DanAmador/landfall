@@ -25,7 +25,8 @@ export function Toolbar({ onCommand }: { onCommand: () => void }): React.JSX.Ele
   const q = state.queue;
   const off = down || busy;
   return (
-    <div className="flex items-center gap-1.5">
+    // wraps rather than widening the page, should the header's buttons not fit a narrow one
+    <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-1.5">
       <Button
         size="sm"
         variant={q.paused ? "brand" : "outline"}

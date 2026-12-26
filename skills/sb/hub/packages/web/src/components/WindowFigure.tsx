@@ -2,6 +2,8 @@
 import type { UsageWindow } from "@sb-hub/contract";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { IN_PHONE } from "@/lib/api.ts";
+import { cn } from "@/lib/utils";
 import { useBoard } from "./context.tsx";
 
 const percent = (share: number): string => `${String(Math.round(share * 100))}%`;
@@ -30,7 +32,7 @@ export function WindowFigure(): React.JSX.Element | null {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" className="gap-1 tabular-nums" aria-label={`5-hour windows: ${shown} busy`} title={words}>
+        <Button variant="ghost" size="sm" className={cn("gap-1 tabular-nums", !IN_PHONE && "max-sm:hidden")} aria-label={`5-hour windows: ${shown} busy`} title={words}>
           {shown}
           <span className="hidden text-muted-foreground sm:inline">busy</span>
         </Button>

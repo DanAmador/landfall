@@ -58,6 +58,7 @@ map's tickets by step: title, state, minutes worked, account and model, and a ba
 account's colour, the run's longest ticket filling the row. The tags to other maps sit above and below their
 ticket and open that map; a tap on a ticket opens its sheet. Everything tapped is at least 40 px high. The
 Wi-Fi phone page (below) and the Vertical setting keep one list grouped by map.
+Below 640 px the header leaves out the share of busy 5-hour windows, so that no screen scrolls sideways.
 
 **Phone page.** `python3 scripts/sbhub_lan.py serve` (port 8766, every interface; the `sb-hub-lan` entry in
 `.claude/launch.json`) serves the same page read-only to a phone on the WiFi: `sbhub_lan.py url` prints its
