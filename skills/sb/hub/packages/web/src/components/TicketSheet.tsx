@@ -161,9 +161,9 @@ export function TicketPanel({ itemKey }: { itemKey: string }): React.JSX.Element
         <TicketLinks
           itemKey={itemKey}
           itemOf={(key) => lastItem(state.queue.items, state.queue.cleared, key)}
-          badgeOf={(key, mt, status) => {
+          badgeOf={(key, item, mt, status) => {
             const closed = (mt?.status ?? status) === "resolved";
-            const known = sheetBadge(ix.byKey.get(key) ?? null, lastItem(state.queue.items, state.queue.cleared, key), ix, liveOf(state), closed);
+            const known = sheetBadge(ix.byKey.get(key) ?? null, item, ix, liveOf(state), closed);
             return known ?? (mt !== undefined ? { words: mt.state, tone: "muted" } : null);
           }}
         />

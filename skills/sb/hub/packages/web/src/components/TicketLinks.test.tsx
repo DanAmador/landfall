@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { addLinks, type LinkContext, type MapRoute, type State } from "@sb-hub/contract";
+import { addLinks, type LinkContext, type MapRoute, type Night, type State } from "@sb-hub/contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readLink, setLink } from "@/lib/link.ts";
 import { Board } from "./Board.tsx";
@@ -28,12 +28,31 @@ retitled(one, 3, "C", [blocker("repo/one", 2, "B")]);
 
 /** Seconds from B's last start to its end. */
 let span = 0;
+/** The run of B is over, and History has it open. */
+let ended = false;
+
+/** The hub's recorded run, ended, holding the night's recorded items: A, B, and the far blocker, each with what it came
+ * after when it started. */
+interface Recorded { night: Night & { items: State["queue"]["items"] } }
+const endedRun = (): Recorded => {
+  const { night } = recorded("night.json").body as Recorded;
+  const items = (addLinks("GET /api/state", recorded("night/state.json"), bare) as State).queue.items;
+  const b = items.find((i) => i.key === "repo/one#2");
+  if (b?.kind !== "ticket") throw new Error("no B recorded");
+  b.ended = (b.started ?? 0) + span;
+  b.after = ["repo/one#1", "repo/two#1"];
+  return { night: { ...night, state: "ended", ended: b.ended, maps: ["repo/one"], items: [...items, { ...b, key: "repo/two#1", title: "Far blocker", after: [] }] } };
+};
 beforeEach(() => {
   vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addEventListener: () => undefined, removeEventListener: () => undefined }));
   vi.stubGlobal("ResizeObserver", class { observe(): void { /* nothing */ } unobserve(): void { /* nothing */ } disconnect(): void { /* nothing */ } });
   vi.stubGlobal("fetch", vi.fn((input: string) => {
     if (input.startsWith("/api/state")) {
       const s = addLinks("GET /api/state", recorded("night/state.json"), bare) as State;
+      if (ended) {
+        s.queue.items = []; // an ended run's items are off the line
+        return Promise.resolve(json(s));
+      }
       const b = s.queue.items.find((i) => i.key === "repo/one#2");
       if (b === undefined) throw new Error("no B recorded");
       b.ended = (b.started ?? 0) + span;
@@ -41,6 +60,7 @@ beforeEach(() => {
       return Promise.resolve(json(s));
     }
     if (input.startsWith("/api/tickets")) return Promise.resolve(json(addLinks("GET /api/tickets", recorded("night/tickets.json"), bare)));
+    if (input.startsWith("/api/night?")) return Promise.resolve(json(addLinks("GET /api/night", endedRun(), bare)));
     if (input.startsWith("/api/nights")) return Promise.resolve(json(recorded("night/nights.json")));
     if (input.startsWith("/api/map?")) {
       const map = new URL(input, "http://x").searchParams.get("map");
@@ -52,12 +72,13 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
-  setLink({ t: "" });
+  setLink({ t: "", night: "", view: "home" });
+  ended = false;
 });
 
-const open = (seconds: number): void => {
+const open = (seconds: number, night = ""): void => {
   span = seconds;
-  setLink({ t: "repo/one#2" });
+  setLink({ t: "repo/one#2", night, view: night === "" ? "home" : "history" });
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
 };
 const rows = async (name: string, count: number): Promise<HTMLElement[]> => {
@@ -90,6 +111,17 @@ describe("a ticket's panel", () => {
     if (follower === undefined) throw new Error("no row");
     fireEvent.click(follower);
     expect(readLink(window.location.search).t).toBe("repo/two#2");
+  });
+
+  it("of an ended run takes the run from History: its tickets are in it, and its start to finish shows", async () => {
+    ended = true;
+    open(3600, "night-fixture");
+    const panel = await screen.findByRole("dialog");
+    const [a, far] = await rows("Needs", 2);
+    expect(a?.textContent).not.toContain("not in this run");
+    expect(far?.textContent).toContain("Far blocker");
+    expect(far?.textContent).not.toContain("not in this run");
+    expect(within(panel).getByTestId("work-time").textContent).toContain("1 h from start to finish, so 47 min was checks, review and waiting.");
   });
 
   it("leaves the start-to-finish line out when the work is longer than that time", async () => {
