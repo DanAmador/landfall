@@ -125,9 +125,15 @@ const MANY: readonly (readonly [map: string, title: string, tickets: readonly Ma
   ["stock/old-barcodes", "Read the old barcodes too", [["queued", []], ["queued", []]]],
 ];
 const partOf = (map: string, num: number): string => `${map.slice(map.indexOf("/") + 1).replace(/-/g, " ")}, part ${String(num)}`;
+/** Who works on each map's tickets, and the minutes on their notes (`run_minutes`): one ticket of nearly 7 hours among
+ * short ones in the catalogue, and one in colour-names that kept none. */
+const MANY_WHO = ["main", "main", "spare", "agy", "main"] as const;
+const MANY_MINUTES: Readonly<Record<string, readonly (number | null)[]>> = {
+  "shop/catalogue": [22, 411, 11, 35, 48], "shop/basket": [64], "shop/search-page": [95, 40], "shop/colour-names": [18, null], "shop/print-labels": [12, 9, 27], "stock/counting": [150],
+};
 const manyItems = (): Raw<QueueItem>[] => MANY.flatMap(([map, , tickets]) => tickets.map(([state], n) => ({
   ...item(`${map}#${String(n + 1)}`, state), title: partOf(map, n + 1),
-  ...(state === "queued" ? {} : { started: start - 3000 + n * 400, run: RUN, log: `${RUN}/m.log` }), ...(state === "done" || state === "failed" ? { ended: start - 2700 + n * 400 } : {}),
+  ...(state === "queued" ? {} : { started: start - 3000 + n * 400, run: RUN, log: `${RUN}/m.log`, runner: MANY_WHO[n % MANY_WHO.length] ?? "main", model: MANY_WHO[n % MANY_WHO.length] === "agy" ? "gemini" : "opus" }), ...(state === "done" || state === "failed" ? { ended: start - 2700 + n * 400 } : {}),
 })));
 const manyRoute = (which: string): unknown => {
   const at = MANY.find(([map]) => map === which);
@@ -137,7 +143,7 @@ const manyRoute = (which: string): unknown => {
   return MapRoute.parse(addLinks("GET /api/map", {
     map, title: `Map: ${title}`, status: "open", words: title, checks: ["pnpm test"], uri: "obsidian://open?path=%2Fvault%2Fmap.md",
     tickets: tickets.map(([, after], n) => ({
-      ...mt(n + 1, partOf(map, n + 1), [], { status: stateOf(`${map}#${String(n + 1)}`) }, map),
+      ...mt(n + 1, partOf(map, n + 1), [], { status: stateOf(`${map}#${String(n + 1)}`), run_minutes: MANY_MINUTES[map]?.[n] ?? null }, map),
       blocked_by: after.map((a) => (typeof a === "number" ? `${map}#${String(a)}` : a)).map((k) => ({ map: k.slice(0, k.indexOf("#")), num: Number(k.slice(k.indexOf("#") + 1)), title: k, status: stateOf(k) })),
     })),
   }, ctx));

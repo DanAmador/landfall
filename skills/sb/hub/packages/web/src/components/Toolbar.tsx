@@ -389,7 +389,7 @@ function RestartHub(): React.JSX.Element {
 }
 
 const LAYOUTS: readonly [GraphLayout, string, string][] = [
-  ["steps", "Steps", "A row per step: each ticket sits below what it waits for, with its times on its box."],
+  ["steps", "Steps", "A row per step: each ticket sits below what it waits for, as deep as the time worked on it, in its account's colour."],
   ["timeline", "Vertical", "Time runs down; a ticket's box is as tall as its run took."],
   ["horizontal", "Horizontal", "Time runs across; a ticket's box is as wide as its run took."],
 ];

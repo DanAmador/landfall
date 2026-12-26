@@ -1,21 +1,29 @@
 /**
  * The run's graph from above: one card per map of the run, a frame per project. An arrow runs from a map to the one
  * whose tickets wait for its tickets; two maps that wait for each other share one arrow with two heads. Maps no arrow
- * touches stand apart below. A card's bars are its tickets, step by step. Pure: no React, no DOM.
+ * touches stand apart below. A card's bars are its tickets, step by step, as tall as the minutes worked on them. Pure: no React, no DOM.
  */
+import type { QueueItem } from "@sb-hub/contract";
 import { itemMapKey } from "./board.ts";
 import { directLinks, layoutLayers, type Link } from "./layers.ts";
-import { APART, collator, groupOf, nameOf, PAD, type LayerEdge, type LayerFrame } from "./nightGraphLayers.ts";
-import { cardsOf, COL_GAP, countsLine, GAP, HEAD, JOBS, projectOf, tally, type NightFrame, type NightInput, type NightMemo } from "./nightGraph.ts";
-import { statusKind, type StatusKind } from "./status.ts";
+import { APART, collator, groupOf, nameOf, PAD, workOf, type LayerEdge, type LayerFrame, type Work, type WorkInput } from "./nightGraphLayers.ts";
+import { cardsOf, COL_GAP, countsLine, GAP, HEAD, JOBS, projectOf, tally, type NightFrame, type NightMemo } from "./nightGraph.ts";
 
 export const CARD_W = 240;
-export const CARD_H = 124;
+export const CARD_H = 140;
+/** The tallest a bar gets; and how tall a minute is, unless the run's longest ticket would not fit. */
+export const BAR_H = 40;
+const BAR_MINUTE = 0.2;
 /** The room for the line above the maps that stand apart. */
 const APART_HEAD = 28;
 /** A project whose maps wait for nothing: how many side by side. */
 const LOOSE_ACROSS = 3;
 
+export interface MapBar {
+  key: string;
+  state: QueueItem["state"];
+  work: Work;
+}
 export interface MapCard {
   /** What groupOf says of its tickets: the map, or "jobs:<project>". */
   id: string;
@@ -32,7 +40,7 @@ export interface MapCard {
   /** Tickets a worker, the checks or the review has now. */
   active: number;
   /** Its tickets, a list per step. */
-  bars: { key: string; status: StatusKind }[][];
+  bars: MapBar[][];
   /** No arrow touches it. */
   alone: boolean;
   x: number;
@@ -49,6 +57,8 @@ export interface MapCardGraph {
   notes: { id: string; text: string; x: number; y: number; w: number; h: number }[];
   cards: MapCard[];
   edges: MapEdge[];
+  /** How tall a minute is in the bars of every card. */
+  minute: number;
   line: string;
   memo: NightMemo;
 }
@@ -63,10 +73,13 @@ interface Pair {
   holds: boolean;
 }
 
-export function mapCardGraph(input: NightInput): MapCardGraph {
+export function mapCardGraph(input: WorkInput): MapCardGraph {
   const { after, scoped, mapOrder, cardOf, frames, shown } = cardsOf(input);
   const items = [...shown].sort((a, b) => collator.compare(a.key, b.key));
   const byKey = new Map(items.map((i) => [i.key, i]));
+  const now = input.now ?? Date.now() / 1000;
+  const works = new Map(items.map((i) => [i.key, workOf(i, input.kept, now)]));
+  const longest = Math.max(1, ...[...works.values()].map((w) => w.mins ?? 0));
   const groups = new Map<string, typeof items>();
   for (const i of items) groups.set(groupOf(i), [...(groups.get(groupOf(i)) ?? []), i]);
 
@@ -113,7 +126,7 @@ export function mapCardGraph(input: NightInput): MapCardGraph {
     const l = layoutLayers(keys, inside.get(group) ?? [], { w: 1, h: 1 });
     return l.rows.map((_, r) =>
       keys.filter((k) => l.at.get(k)?.layer === r).sort((a, b) => (l.at.get(a)?.x ?? 0) - (l.at.get(b)?.x ?? 0))
-        .flatMap((k) => { const i = byKey.get(k); return i === undefined ? [] : [{ key: k, status: statusKind(i) }]; }));
+        .flatMap((k) => { const [i, work] = [byKey.get(k), works.get(k)]; return i === undefined || work === undefined ? [] : [{ key: k, state: i.state, work }]; }));
   };
 
   const cols = [...new Set([...(input.prev?.cols ?? []), ...mapOrder.map((m) => m.split("/")[0] ?? m), ...items.map(projectOf)])];
@@ -167,7 +180,7 @@ export function mapCardGraph(input: NightInput): MapCardGraph {
   for (const p of [...placed, ...extra]) {
     if (!drawn.has(id(p))) edges.push({ id: id(p), from: p.from, to: p.to, both: p.back > 0, across: projects.get(p.from) !== projects.get(p.to), holds: p.holds, points: null });
   }
-  return { frames, columns, notes, cards, edges, line: countsLine(tally(scoped)), memo: { cols, lanes: new Map() } };
+  return { frames, columns, notes, cards, edges, minute: Math.min(BAR_MINUTE, BAR_H / longest), line: countsLine(tally(scoped)), memo: { cols, lanes: new Map() } };
 }
 
 /** The card pointed at and those an arrow of its own joins; null when no arrow touches it. */

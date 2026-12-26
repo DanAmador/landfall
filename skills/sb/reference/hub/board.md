@@ -32,11 +32,17 @@ byte ranges, so a phone plays the clips) and answers anything else with an empty
 
 **The run's graph.** In the Steps layout, the default, Run > Flow opens on one card per map of the run, a frame
 per project: the map's name, its title, how many tickets are done of how many, how many are active (running, or
-in checks, landing or review), and a bar per ticket, step by step, in the colour of its state. An arrow says a
+in checks, landing or review), and a bar per ticket, step by step, as tall as the minutes worked on it (one scale
+for every card) and in the colour of the account that worked; a low dashed bar has not run. An arrow says a
 ticket of one map waits for a ticket of another; two maps that wait for each other share one arrow with two
 heads; an arrow that a longer way already says is left out. Maps no arrow touches stand below the rest. The
 jobs of a project, which have no map, share a card. Pointing at a card lights its arrows and fades the rest. A
-click opens the map: its tickets by steps, alone, with **All maps** to go back up. The open map is `fm=<map>` in
+click opens the map: its tickets by steps, alone, with **All maps** to go back up. Every ticket has a title part of
+one size (title, state, minutes worked, account and model) with its top on its step's line, and below it a block as
+deep as the minutes worked: 42 px an hour in every map, no cap, in the account's colour, softer once the ticket is
+done. One that has not run has no block and a dashed edge; one that ran with no minutes kept has a thin hatched strip.
+The minutes are the note's (`run_minutes`) plus what is not on it yet (`lib/work.ts`). The legend at the bottom names
+each account's colour and shows how deep an hour is; a click on an account fades the others' tickets. The open map is `fm=<map>` in
 the page link, so a reload, Back and a shared link keep it; a link with an open ticket (`t=`) opens on that
 ticket's map. In an opened map, a ticket that waits for tickets of other maps has a dashed tag above it ("From
 Level editor"), and one they wait for has a tag below it ("To Release"), each with a short dashed arrow. With more

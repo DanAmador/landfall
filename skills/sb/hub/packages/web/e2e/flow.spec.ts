@@ -102,7 +102,7 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("the graph opens by steps: each ticket below what it waits for, its time on its box, arrows clear of the boxes; pointing at one lights its chain", async ({ page, request }) => {
+test("the graph opens by steps: each ticket below what it waits for, the time worked on its box, arrows clear of the boxes; pointing at one lights its chain", async ({ page, request }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await request.post("/api/__many"); // a map whose own tickets wait for each other
@@ -110,7 +110,7 @@ test("the graph opens by steps: each ticket below what it waits for, its time on
   const g = page.getByTestId("night-graph");
   await expect(g.getByTestId("night-step").filter({ hasText: "Step 1" }).first()).toBeAttached();
   await expect(g.locator(".react-flow__node-box")).toHaveCount(5); // the basket's tickets of the run, not the other eleven maps'
-  await expect(box(page, "basket, part 2").getByTestId("box-time")).toContainText("since ");
+  await expect(box(page, "basket, part 2")).toContainText(/Running · \d+ (min|h)/);
   // every arrow points down: its box sits lower than the one it comes from
   const edges = g.locator(".react-flow__edge");
   await expect(edges.first()).toBeAttached();
@@ -126,6 +126,61 @@ test("the graph opens by steps: each ticket below what it waits for, its time on
   await expect(g.locator(".in-chain").first()).toBeAttached();
   expect(errors).toEqual([]);
 });
+
+test("a ticket hangs from its step's line and is as deep as its work; arrows leave from its end", async ({ page, request }) => {
+  await request.post("/api/__many");
+  await page.goto("/next/?view=run&fm=shop%2Fcatalogue");
+  const g = page.getByTestId("night-graph");
+  const part = (n: number) => box(page, `catalogue, part ${String(n)}`);
+  await expect(part(2)).toContainText("Done · 6 h 51 min");
+  await expect(part(2).getByTestId("box-agent")).toContainText("main · opus");
+  const high = async (n: number): Promise<number> => (await part(n).getByTestId("box-block").boundingBox())?.height ?? NaN;
+  // the scale is the legend's: an hour there is as long as an hour here
+  await expect.poll(async () => (await high(2)) / ((await g.getByTestId("hour").boundingBox())?.height ?? NaN)).toBeCloseTo(411 / 60, 1);
+  expect((await high(2)) / (await high(3))).toBeCloseTo(411 / 11, 0);
+  expect((await part(2).boundingBox())?.y).toBeCloseTo((await part(3).boundingBox())?.y ?? NaN, 1);
+  await expect(g.getByTestId("night-step").filter({ hasText: "Step 2" })).toHaveText("Step 2");
+  // one that failed with no minutes on its note
+  await page.goto("/next/?view=run&fm=shop%2Fcolour-names");
+  await expect(box(page, "colour names, part 2").getByTestId("box-block")).toHaveAttribute("title", "Work time not kept");
+  await expect(box(page, "colour names, part 2")).toContainText("time not kept");
+  // and what waits has none
+  await page.goto("/next/?view=run&fm=shop%2Forders");
+  await expect(g.locator(".react-flow__node-box")).toHaveCount(3);
+  await expect(g.getByTestId("box-block")).toHaveCount(0);
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`the legend names each account; a click on one fades the others' tickets, in a map and on the cards (${scheme}); axe; screenshots`, async ({ page, request }) => {
+    test.slow();
+    const { default: AxeBuilder } = await import("@axe-core/playwright");
+    await request.post("/api/__many");
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    await page.goto("/next/?view=run&fm=shop%2Fcatalogue");
+    const g = page.getByTestId("night-graph");
+    const legend = g.getByRole("group", { name: "Who worked" });
+    await expect(legend.getByRole("button")).toHaveText([/^main/, /^spare/, /^agy/]);
+    const axe = async (): Promise<string[]> => (await new AxeBuilder({ page }).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: test.info().outputPath(`work-${scheme}.png`) });
+    expect(await axe()).toEqual([]);
+    const slab = (n: number) => box(page, `catalogue, part ${String(n)}`).locator("button").first();
+    await legend.getByRole("button", { name: /^main/ }).click();
+    await expect(legend.getByRole("button", { name: /^main/ })).toHaveAttribute("aria-pressed", "true");
+    for (const n of [1, 2, 5]) await expect(slab(n)).not.toHaveClass(/opacity-25/);
+    for (const n of [3, 4]) await expect(slab(n)).toHaveClass(/opacity-25/);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: test.info().outputPath(`work-main-${scheme}.png`) });
+    expect(await axe()).toEqual([]);
+    // the pick stays on the way up: a card with none of the account's work steps back, and so do the others' bars
+    await g.getByRole("button", { name: "All maps" }).click();
+    await expect(card(page, "shop/catalogue")).not.toHaveClass(/opacity-25/);
+    await expect(card(page, "stock/old-barcodes")).toHaveClass(/opacity-25/);
+    await expect(card(page, "shop/catalogue").locator('[data-testid="card-bar"].opacity-20')).toHaveCount(2);
+    await legend.getByRole("button", { name: /^main/ }).click();
+    await expect(card(page, "stock/old-barcodes")).not.toHaveClass(/opacity-25/);
+  });
+}
 
 test("a browser that kept the old Vertical choice opens by steps; Settings still has the time graph", async ({ page }) => {
   await page.addInitScript(() => { if (sessionStorage.getItem("seen") === null) { sessionStorage.setItem("seen", "1"); localStorage.setItem("sbhub.graphLayout", "vertical"); } });

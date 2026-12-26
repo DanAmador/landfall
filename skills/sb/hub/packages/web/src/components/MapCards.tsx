@@ -2,28 +2,32 @@
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type * as React from "react";
 import { setLink } from "@/lib/link.ts";
-import { CARD_H, CARD_W, type MapCard } from "@/lib/mapCards.ts";
-import type { StatusKind } from "@/lib/status.ts";
+import { BAR_H, CARD_H, CARD_W, type MapBar, type MapCard } from "@/lib/mapCards.ts";
 import { cn } from "@/lib/utils";
 
-const BAR: Readonly<Record<StatusKind, string>> = {
-  done: "bg-ok",
-  landed: "bg-warn",
-  running: "bg-brand",
-  asks: "bg-warn",
-  checking: "bg-brand",
-  waiting: "bg-warn",
-  next: "border border-muted-foreground/70",
-  short: "bg-destructive",
-  stopped: "bg-muted-foreground/50",
-};
+/** A ticket's bar: as tall as its minutes at the cards' one scale, in its account's colour; a low dashed one has not run. */
+function Bar({ b, minute, colour, off }: { b: MapBar; minute: number; colour: string; off: boolean }): React.JSX.Element {
+  const { mins, lost } = b.work;
+  return (
+    <span
+      data-testid="card-bar"
+      className={cn("min-w-0 flex-1 rounded-t-[2px]", mins === null && (lost ? "hatched" : "border border-dashed border-muted-foreground/70"), off ? "opacity-20" : b.state === "done" && "opacity-60")}
+      style={mins === null ? { height: lost ? 4 : 7, "--who": colour } as React.CSSProperties : { height: Math.max(2, mins * minute), backgroundColor: colour }}
+    />
+  );
+}
 
 export interface CardData extends Record<string, unknown> {
   c: MapCard;
+  /** How tall a minute is in the bars, the same on every card. */
+  minute: number;
+  colourOf: (who: string | null) => string;
+  /** One agent's tickets: every other bar steps back. */
+  lit: ReadonlySet<string> | null;
   dim: boolean;
   hue: string;
 }
-/** A map of the run: its name, its title on one line, how far it is, and a bar per ticket with a gap between two steps. */
+/** A map of the run: its name, its title on one line, how far it is, and a bar per ticket, as tall as its work, with a gap between two steps. */
 export function Card({ data }: NodeProps<Node<CardData>>): React.JSX.Element {
   const { c } = data;
   const many = c.bars.flat().length > 40;
@@ -49,10 +53,10 @@ export function Card({ data }: NodeProps<Node<CardData>>): React.JSX.Element {
           <span className="font-semibold">{`${String(c.done)} of ${String(c.total)} done`}</span>
           {c.active > 0 && <span className="font-semibold text-brand">{`${String(c.active)} active`}</span>}
         </span>
-        <span className={cn("mt-auto flex h-6 w-full", many ? "gap-1" : "gap-1.5")} aria-hidden>
+        <span className={cn("mt-auto flex w-full items-end", many ? "gap-1" : "gap-1.5")} style={{ height: BAR_H }} aria-hidden>
           {c.bars.map((step, n) => (
-            <span key={n} className={cn("flex min-w-0", many ? "gap-px" : "gap-0.5")} style={{ flex: `${String(step.length)} 1 0`, maxWidth: step.length * 14 }}>
-              {step.map((b) => <span key={b.key} data-testid="card-bar" className={cn("min-w-0 flex-1 rounded-[2px]", BAR[b.status])} />)}
+            <span key={n} className={cn("flex min-w-0 items-end", many ? "gap-px" : "gap-0.5")} style={{ flex: `${String(step.length)} 1 0`, maxWidth: step.length * 14 }}>
+              {step.map((b) => <Bar key={b.key} b={b} minute={data.minute} colour={data.colourOf(b.work.who)} off={data.lit !== null && !data.lit.has(b.key)} />)}
             </span>
           ))}
         </span>

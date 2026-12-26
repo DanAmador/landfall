@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { addLinks, MapRoute, State, Tickets, type QueueItem } from "@sb-hub/contract";
 import { EVERYTHING } from "./board.ts";
-import { mapCardGraph, nearCards, CARD_H } from "./mapCards.ts";
+import { BAR_H, mapCardGraph, nearCards, CARD_H } from "./mapCards.ts";
+import { keptOf } from "./nightGraphLayers.ts";
 import { infoOf, type NightInput, type TicketInfo } from "./nightGraph.ts";
 import { liveItems } from "./night.ts";
 
@@ -38,6 +39,16 @@ describe("the cards of the recorded run (contract/fixtures: state.json, map.json
     }
     expect(g.cards.find((c) => c.map === "repo/one")).toMatchObject({ name: "One", title: map.title });
     expect(g.cards.filter((c) => c.map === "").reduce((n, c) => n + c.total, 0)).toBe(items.length - tickets.length);
+  });
+
+  it("a bar knows its ticket's minutes, and one scale fits the longest of every card", () => {
+    const g = mapCardGraph({ items, maps: state.queue.maps ?? [], info: infoOf([map], rows), scope: EVERYTHING, kept: keptOf([map]), now: state.now });
+    const bars = g.cards.flatMap((c) => c.bars.flat());
+    expect(bars.find((b) => b.key === "repo/one#2")?.work.mins).toBe(12.5);
+    expect(bars.filter((b) => b.work.mins !== null)).toHaveLength(1);
+    const long = mapCardGraph({ items, maps: state.queue.maps ?? [], info: infoOf([map], rows), scope: EVERYTHING, kept: new Map([["repo/one#2", 411], ["repo/two#5", 11]]), now: state.now });
+    expect(411 * long.minute).toBeCloseTo(BAR_H);
+    expect(long.minute).toBeLessThan(g.minute);
   });
 
   it("an arrow for each pair of maps whose tickets wait for each other, and none where none does", () => {

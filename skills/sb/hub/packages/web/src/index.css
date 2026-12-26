@@ -30,6 +30,17 @@
   --input: oklch(0.89 0 0);
   --ring: oklch(0.5 0.19 270);
   --radius: 0.625rem;
+  /* who worked on a ticket: a colour per account, by its place among the installed ones; grey for the owner's chats */
+  --who-1: oklch(0.6 0.12 245);
+  --who-2: oklch(0.62 0.12 175);
+  --who-3: oklch(0.68 0.12 60);
+  --who-4: oklch(0.6 0.12 305);
+  --who-5: oklch(0.62 0.12 355);
+  --who-6: oklch(0.68 0.12 135);
+  --who-7: oklch(0.6 0.12 100);
+  --who-8: oklch(0.62 0.12 210);
+  --who-chat: oklch(0.55 0 0);
+  --who-none: oklch(0.72 0 0);
 }
 
 .dark {
@@ -57,6 +68,16 @@
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.74 0.13 275);
+  --who-1: oklch(0.66 0.11 245);
+  --who-2: oklch(0.68 0.11 175);
+  --who-3: oklch(0.74 0.11 60);
+  --who-4: oklch(0.66 0.11 305);
+  --who-5: oklch(0.68 0.11 355);
+  --who-6: oklch(0.74 0.11 135);
+  --who-7: oklch(0.66 0.11 100);
+  --who-8: oklch(0.68 0.11 210);
+  --who-chat: oklch(0.68 0 0);
+  --who-none: oklch(0.48 0 0);
 }
 
 @theme inline {
@@ -129,4 +150,13 @@
 @keyframes flash {
   from { box-shadow: 0 0 0 4px var(--brand); }
   to { box-shadow: 0 0 0 0 transparent; }
+}
+
+/* a ticket that ran with no minutes kept: hatched, in its account's colour */
+.hatched {
+  background: repeating-linear-gradient(135deg, var(--who, var(--who-none)) 0 3px, transparent 3px 6px);
+}
+/* the work of a ticket that runs now: open at its end, for it still grows */
+.growing {
+  mask-image: linear-gradient(#000 60%, rgb(0 0 0 / 0.35));
 }

@@ -169,8 +169,11 @@ export interface Data extends Record<string, unknown> {
   bands?: Band[] | undefined;
   /** The down graph: the card that shows while the pointer rests on the box. */
   tip?: Tip | null | undefined;
-  /** The run's graph by steps: the ticket's map, when it ran and who built it, between its title and its state. */
+  /** The run's graph by steps: who worked on the ticket, below its state. */
   about?: React.ReactNode;
+  /** The run's graph by steps: how tall the box's title part is; the rest of the node is `block`, the work below it. */
+  slab?: number;
+  block?: React.ReactNode;
 }
 
 /** The bottom line of a run graph box while its ticket is worked on; nothing for the others. */
@@ -229,8 +232,9 @@ export function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
           dim && "opacity-25",
           data.flash === true && "motion-safe:animate-[flash_1.2s_ease-out_1]",
           data.dashed === true && "border-dashed",
+          data.block != null && "rounded-b-none",
         )}
-        style={data.hue !== undefined ? { borderLeftColor: data.hue, borderLeftWidth: 6, borderLeftStyle: "solid" } : undefined}
+        style={data.slab !== undefined ? { height: data.slab } : data.hue !== undefined ? { borderLeftColor: data.hue, borderLeftWidth: 6, borderLeftStyle: "solid" } : undefined}
       >
         {bands !== undefined && <StageStrip bands={bands} />}
             <span className="flex items-start gap-1.5">
@@ -239,14 +243,15 @@ export function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
               <span className={cn("leading-snug font-medium", live && n.h < NODE_H + 16 ? "line-clamp-1" : "line-clamp-2")}>{n.title}</span>
             </span>
             <span className={cn("flex w-full flex-col", data.about === undefined ? "gap-1" : "gap-0.5")}>
-              {data.about}
               <span className="flex items-center gap-1 text-[10px] leading-3">
                 {t !== null && <span className={cn("inline-flex shrink-0", n.state === "running" && "motion-safe:animate-pulse")}><StateGlyph s={n.state} /></span>}
                 <span className={cn("truncate", n.state === "running" && "font-semibold")}>{data.foot ?? footOf(n, mins)}</span>
                 <Place n={n} />
               </span>
+              {data.about}
               {item !== undefined && <LiveLine item={item} />}
             </span>
+        {data.block}
         {ticked && (
           <span className="absolute -top-2 -right-2 flex size-5 items-center justify-center rounded-full bg-foreground text-background">
             <IconCheck className="size-3.5" aria-hidden />
@@ -262,7 +267,7 @@ export function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
       )}
       </Popover>
       {data.report != null && (
-        <a href={data.report} title="Open the report in Obsidian" className="absolute right-2 bottom-1 inline-flex items-center gap-0.5 rounded px-1 text-[10px] text-brand underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+        <a href={data.report} title="Open the report in Obsidian" className={cn("absolute right-2 inline-flex items-center gap-0.5 rounded px-1 text-[10px] text-brand underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none", data.slab === undefined && "bottom-1", data.slab !== undefined && dim && "opacity-25")} style={data.slab === undefined ? undefined : { top: data.slab - 21 }}>
           <IconNotebook className="size-3" aria-hidden />
           Report
         </a>
