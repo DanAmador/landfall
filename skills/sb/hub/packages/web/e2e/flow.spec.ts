@@ -134,11 +134,16 @@ test("a ticket hangs from its step's line and is as deep as its work; arrows lea
   const part = (n: number) => box(page, `catalogue, part ${String(n)}`);
   await expect(part(2)).toContainText("Done · 6 h 51 min");
   await expect(part(2).getByTestId("box-agent")).toContainText("main · opus");
-  const high = async (n: number): Promise<number> => (await part(n).getByTestId("box-block").boundingBox())?.height ?? NaN;
-  // the scale is the legend's: an hour there is as long as an hour here
-  await expect.poll(async () => (await high(2)) / ((await g.getByTestId("hour").boundingBox())?.height ?? NaN)).toBeCloseTo(411 / 60, 1);
-  expect((await high(2)) / (await high(3))).toBeCloseTo(411 / 11, 0);
-  expect((await part(2).boundingBox())?.y).toBeCloseTo((await part(3).boundingBox())?.y ?? NaN, 1);
+  // the scale is the legend's: an hour there is as long as an hour here. All read at once, and again until the view stands still
+  const measured = () => g.evaluate((el) => {
+    const at = (n: number) => [...el.querySelectorAll(".react-flow__node-box")].find((b) => b.textContent.includes(`catalogue, part ${String(n)}`));
+    const high = (e: Element | null | undefined): number => e?.getBoundingClientRect().height ?? NaN;
+    const [long, short] = [at(2), at(3)];
+    const hour = high(el.querySelector('[data-testid="hour"]'));
+    const mins = (b: Element | undefined): number => Math.round((60 * high(b?.querySelector('[data-testid="box-block"]'))) / hour);
+    return { long: mins(long), short: mins(short), apart: Math.round((long?.getBoundingClientRect().y ?? NaN) - (short?.getBoundingClientRect().y ?? NaN)) };
+  });
+  await expect.poll(measured).toEqual({ long: 411, short: 11, apart: 0 });
   await expect(g.getByTestId("night-step").filter({ hasText: "Step 2" })).toHaveText("Step 2");
   // one that failed with no minutes on its note
   await page.goto("/next/?view=run&fm=shop%2Fcolour-names");
