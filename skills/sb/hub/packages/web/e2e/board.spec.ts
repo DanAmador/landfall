@@ -1519,7 +1519,7 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
     const row = page.locator("li[data-key='demo/board#3']");
     await expect(row.getByTestId("wait-reason")).toHaveText("waits for Run the board against the real hub: both change src/");
     await page.getByRole("tab", { name: /^Agents\b/ }).click();
-    const line = page.getByTestId("repo-line").first();
+    const line = page.locator('[data-testid="repo-line"][data-repo="demo"]');
     await expect(line.getByTestId("repo-words")).toContainText("2 running · 1 shares files with other work");
     const most = line.getByRole("combobox", { name: "Agents at once in demo" });
     await expect(most).toHaveValue("2");
