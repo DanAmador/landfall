@@ -164,6 +164,11 @@ const RUN = "/vault/runs/2026-11-13-board";
 const start = now();
 /** Every ticket action the page posted, for the test to read. */
 const actions: { action: string; key: string; text: string }[] = [];
+/** Each project's limit as a run starts; POST /api/__restore goes back to it. */
+function freshRepos(): Record<string, { at_once: number; running: number; side_by_side: number; auto?: boolean }> {
+  return { "/demo": { at_once: 2, running: 2, side_by_side: 1 } };
+}
+
 const queue = {
   version: 1, seeded: true, paused: false, agent: "main", agents: ["main"], night: "n-live" as string | null,
   runs: { "demo/board": `${RUN}/2026-11-13-board.md` },
@@ -183,7 +188,7 @@ const queue = {
     { ...item("other/site#4", "failed"), title: "Check the shop's checkout", ended: start - 800, note: "check failed: pnpm test", run: RUN, log: `${RUN}/s4.log` },
     { ...item("demo/board#3", "queued"), tries: 1, waits: { kind: "files", with: "demo/board#5", text: "shares src/ with demo/board#5, which is running" } },
   ] as Raw<QueueItem>[],
-  repos: { "/demo": { at_once: 2, running: 2, side_by_side: 1 } } as Record<string, { at_once: number; running: number; side_by_side: number; auto?: boolean }>,
+  repos: freshRepos(),
   // the hub's own code waiting to switch on, or a switch that went back (ticket 135): POST /api/__hub sets them
   hub_update: undefined as { changes: number; waits: string | null; since: number } | undefined,
   hub_pinned: undefined as { sha: string; to: string | null; why: string; at: number } | undefined,
@@ -878,7 +883,7 @@ createServer((req, res) => {
       return;
     }
     if (req.method === "POST" && path === "/api/__bare") { bareListed = true; send(res, 200, { ok: true }); return; }
-    if (req.method === "POST" && path === "/api/__restore") { windows = null; models = agentsModels(); bareListed = false; idle = false; answered = null; ruled.clear(); phoneInfo = { ...DEFAULT_PHONE }; devices = freshDevices(); stops.length = 0; stopCalls.length = 0; liveId = "n-live"; queue.night = "n-live"; nights = freshNights(); oldRun = oldItems(); queue.items = JSON.parse(first) as Raw<QueueItem>[]; syncMaps(); queue.version += 1; send(res, 200, { ok: true }); return; }
+    if (req.method === "POST" && path === "/api/__restore") { windows = null; models = agentsModels(); bareListed = false; idle = false; answered = null; ruled.clear(); phoneInfo = { ...DEFAULT_PHONE }; queue.repos = freshRepos(); calls.parallel.length = 0; devices = freshDevices(); stops.length = 0; stopCalls.length = 0; liveId = "n-live"; queue.night = "n-live"; nights = freshNights(); oldRun = oldItems(); queue.items = JSON.parse(first) as Raw<QueueItem>[]; syncMaps(); queue.version += 1; send(res, 200, { ok: true }); return; }
     if (req.method === "GET" && path === "/api/__actions") { send(res, 200, actions); return; }
     if (req.method === "POST" && path?.startsWith("/api/ticket/") === true) {
       const b = TicketActionBody.parse(await body(req));

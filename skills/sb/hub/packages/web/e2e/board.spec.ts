@@ -1515,6 +1515,7 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
   const noSideways = (page: Page): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
   test("a waiting row says what it waits for; a project runs automatically or up to a number, in the Agents view", async ({ page }) => {
+    await page.request.post("/api/__restore"); // other specs post limits too, and a retry starts clean
     await page.goto("/next/?rt=maps");
     const row = page.locator("li[data-key='demo/board#3']");
     await expect(row.getByTestId("wait-reason")).toHaveText("waits for Run the board against the real hub: both change src/");
