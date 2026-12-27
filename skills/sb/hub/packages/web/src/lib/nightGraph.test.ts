@@ -579,7 +579,7 @@ describe("nightGraph's layout pass (ticket 221): linked boxes side by side, y st
     const input = nightInput([...its, ...more]);
     expect(nightGraph(input).boxes).toHaveLength(150);
     // This thread's own CPU time, not the clock, which also counts the wait for a core: beside the hub's whole check
-    // the fastest of five read over 50 ms on the clock. The fastest of five leaves out the warm-up.
+    // the fastest of five read 270 ms on the clock (2026-12-24). The fastest of five leaves out the warm-up.
     let best = Infinity;
     for (let i = 0; i < 5; i++) {
       const before = process.threadCpuUsage();

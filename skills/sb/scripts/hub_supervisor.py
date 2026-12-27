@@ -3359,6 +3359,7 @@ class Supervisor:
             said = self.sbmap("new", m, "--title", new["title"], "--why", new["why"], "--question", new["question"],
                               "--done-when", new["done_when"], "--paths", ",".join(new["paths"]), "--tier", "smart",
                               "--gate", "ticket", "--fixes", ",".join(str(int(t["num"])) for t in reviewed),
+                              *(x for s in new["start"] for x in ("--start", s)),
                               *(("--layer", new["layer"]) if new["layer"] else ()), "--literal", "--not-a-duplicate",
                               "--no-sync")
             fix = self._fix_of(keys, self.hub._fresh_tickets() or [])  # read back: a slow sbmap may have written it
