@@ -90,7 +90,7 @@
       "shares": {
         "/fixture/repo": 60
       },
-      "version": 47
+      "version": 49
     }
   },
   "contentType": "application/json",

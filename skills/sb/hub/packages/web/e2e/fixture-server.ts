@@ -592,8 +592,8 @@ createServer((req, res) => {
       return;
     }
     if (req.method === "GET" && path === "/api/tickets") {
-      if (idle) { send(res, 200, []); return; }
-      send(res, 200, Tickets.parse(addLinks("GET /api/tickets", [...tickets().filter((t) => !ruled.has(`${t.map}#${String(t.num)}`)), ...steerRows(), ...bareRows()], ctx)).map((t) => ({ ...t, queued: queue.items.some((i) => i.key === `${t.map}#${String(t.num)}`) })));
+      const rows = Tickets.parse(addLinks("GET /api/tickets", [...tickets().filter((t) => !ruled.has(`${t.map}#${String(t.num)}`)), ...steerRows(), ...bareRows()], ctx));
+      send(res, 200, rows.filter((t) => !idle || t.state !== "waits for you").map((t) => ({ ...t, queued: queue.items.some((i) => i.key === `${t.map}#${String(t.num)}`) })));
       return;
     }
     if (req.method === "GET" && path === "/api/__vault") { send(res, 200, { vault }); return; }

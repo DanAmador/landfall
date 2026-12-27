@@ -85,6 +85,7 @@ const QUEUE_ROUTES = {
   "POST /api/queue/shares": post(s.QueueSharesBody, { 200: s.QueueAnswer, 409: s.QueueStale }),
   "POST /api/queue/agent": post(s.QueueAgentBody, { 200: s.QueueAnswer }),
   "POST /api/queue/agents": post(s.QueueAgentsBody, { 200: s.QueueAnswer, 409: s.QueueStale }),
+  "POST /api/queue/repo_agents": post(s.QueueRepoAgentsBody, { 200: s.QueueAnswer, 409: s.QueueStale }),
   "POST /api/queue/agent_max": post(s.QueueAgentMaxBody, { 200: s.QueueAnswer, 409: s.QueueStale }),
   "POST /api/queue/agent_hide": post(s.QueueAgentHideBody, { 200: s.QueueAnswer, 409: s.QueueStale }),
   "POST /api/queue/options": post(s.QueueOptionsBody, { 200: s.QueueAnswer, 409: s.QueueStale }),

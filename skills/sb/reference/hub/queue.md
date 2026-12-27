@@ -229,7 +229,12 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   matter (read when the ticket is queued), else none (the pool); the board's account picker, or
   `/api/queue/item_agent`, changes it afterwards. Queueing with an account that is not installed is refused with an
   error naming it, never dropped. A pin survives a stop, a queue again and a hub restart. The `sb_queue` MCP
-  tool's `agent` is not an account: it is the session in charge of the map (like the CLI's `--by`). Each Claude worker streams its account's usage (5-hour and
+  tool's `agent` is not an account: it is the session in charge of the map (like the CLI's `--by`).
+  A project can be kept to accounts of its own: `POST /api/queue/repo_agents {repo, names, version}`
+  (`queue.repo_agents` in state.json, kept over a restart; `[]` for any). Its tickets, retries too, go only to those
+  that are also in the pool and, on another device, signed in there. When none can take one it waits, and the reason
+  names each and why, also one that is gone or hidden. A pin still goes first, in the list or not, and falls back
+  inside the list. Reviews, Unity turns, merge fixes, jobs and what already runs do not read it. Each Claude worker streams its account's usage (5-hour and
   weekly window, reset times); with nothing running the hub reads it with a one-line Haiku call, every
   10 minutes while items wait, else every 30 minutes for each pool account so the board's Agents view has
   a reading (`SB_HUB_IDLE_USAGE=0` in the hub's environment turns the idle reads off). A Codex
