@@ -267,6 +267,8 @@ test("the search menu offers Ask under whatever matches, and alone when nothing 
 test("on a phone a question and its answer fit on Home", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/next/");
+  // the tickets load after the page and make the run's head taller: asked before that, the answer moved off the screen
+  await expect(page.getByTestId("time-left")).toBeVisible();
   const box = page.getByTestId("ask");
   await box.getByRole("textbox").fill("what landed today?");
   await box.getByRole("button", { name: "Send" }).click();
