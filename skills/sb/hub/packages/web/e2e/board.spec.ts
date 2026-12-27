@@ -599,7 +599,7 @@ test("the sidebar picks a map and every view narrows; the pick lives in the page
   await page.keyboard.press("1");
   await expect(page.getByRole("tab", { name: /^Home\b/ })).toHaveAttribute("aria-selected", "true");
   await runTab(page, "Maps");
-  await expect(page.locator("main li").first()).toBeVisible();
+  await expect(page.locator("main li:visible").first()).toBeVisible();
   await page.keyboard.press("j");
   await expect(page.locator("main li:focus")).toHaveCount(1);
   // on to the first ticket row (a map's fold row opens no panel)
