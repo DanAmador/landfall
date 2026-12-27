@@ -21,6 +21,7 @@ const OTHER_ROUTES = {
   "GET /api/agents/models": json({ 200: s.AgentsModelsAnswer }),
   "GET /api/devices": json({ 200: s.DevicesAnswer }),
   "GET /api/trail": json({ 200: s.Trail, 404: s.ApiError }),
+  "GET /api/thread": json({ 200: s.Thread, 404: s.ApiError }),
   "GET /api/nights": json({ 200: s.NightsAnswer }),
   "GET /api/night": json({ 200: s.NightDetail, 404: s.ApiError }),
   "GET /api/night-summary": json({ 200: s.NightSummary, 404: s.ApiError }),

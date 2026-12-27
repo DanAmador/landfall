@@ -194,6 +194,8 @@ class SlowAnswerTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         hub = sbhub.Hub(tmp.name, run=lambda: json.dumps([ONE]))
+        self.addCleanup(hub.history.close)  # left open, a later test's captured output gets Python's warning about it
+        self.addCleanup(hub.inbox.close)
 
         class Slow(sbhub.make_handler(hub)):
             def send(self, *a, **k):  # the write is applied by now: only its answer is late
