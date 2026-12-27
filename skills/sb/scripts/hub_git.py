@@ -1504,7 +1504,7 @@ def move_layer(repo: str | Path, layer: str, old: str, sha: str) -> str | None:
 MERGE_FIX = Path(__file__).resolve().parents[1] / "templates" / "merge-up.md"
 LAND_FIX = MERGE_FIX.with_name("merge-landing.md")  # the same fixer's brief for a ticket whose landing conflicts
 MERGE_FIX_MODEL = "opus"
-MERGE_FIX_MINUTES = 30
+MERGE_FIX_MINUTES = 60
 
 
 # ---- a landing that conflicts goes to the same fixer (ticket 344): main's newest commit merged into the ticket's

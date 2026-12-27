@@ -59,7 +59,7 @@ A ticket whose commits conflict with the session branch costs no try and no new 
    Codex worker in its sandbox cannot, so its conflict goes to a Claude account. With none free the ticket waits
    as `recheck`, no try spent.
 6. **When it is not settled**, the ticket fails for the owner and no worker runs again. That is when the fixer says
-   `VERDICT: stuck`, runs past its 30 minutes, or leaves anything but that merge, and when a check or the Unity
+   `VERDICT: stuck`, runs past its 60 minutes, or leaves anything but that merge, and when a check or the Unity
    stage fails on the settled merge, before or after it landed. The note names the files, the fixer's report and the
    branch that keeps the work. Merge the session branch into it there and commit, or clear what clashes, then press
    Recheck or Land again.

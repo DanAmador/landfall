@@ -434,7 +434,7 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
     without a checkout (`git merge-tree`) and its ref moved. Nothing is rebased or pushed.
   - **A conflict goes to the merge fixer** (ticket 200): the hub makes its own worktree detached at the upper
     branch's tip, starts the merge there and leaves it open, and runs an Opus fixer in it
-    (`templates/merge-up.md`, 30 minutes at most, waited for under the layer's lock). The fixer resolves the files
+    (`templates/merge-up.md`, 60 minutes at most, waited for under the layer's lock). The fixer resolves the files
     and ends the merge with one merge commit; it never moves a branch. The hub accepts it only when it is one merge
     commit of the two tips with nothing unsaved, then runs the ticket's checks (its before-landing lines) on it
     there; when they all exit 0 the upper branch moves to it as a layer does (a fast-forward in the worktree that
