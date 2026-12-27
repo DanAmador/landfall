@@ -373,7 +373,7 @@ test.describe("at 375 px the run goes from maps to steps to a ticket", () => {
       await page.goto("/next/?fs=all");
       const cards = list(page).getByTestId("map-card");
       await expect(cards).toHaveCount(12);
-      await expect(page.getByTestId("models-button")).toBeVisible();
+      await expect(page.getByRole("tab", { name: /^Agents\b/ })).toBeVisible();
       const middle = async (name: RegExp): Promise<number> => { const b = await page.getByRole("banner").getByRole("button", { name }).boundingBox(); return Math.round((b?.y ?? NaN) + (b?.height ?? NaN) / 2); };
       expect(await middle(/^Use the .* theme$/)).toBe(await middle(/^Pause$/)); // the header's buttons stand on one row
       const basket = list(page).locator("li").filter({ has: page.locator('[data-map="shop/basket"]') });

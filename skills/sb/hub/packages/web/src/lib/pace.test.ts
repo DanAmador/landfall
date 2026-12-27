@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { State, type Installed, type QueueItem } from "@sb-hub/contract";
-import { GATE_7D, WEEK_SECONDS, accountNow, accountPace, agyLine, agyPace, canWork, costOf, modelWords, poolPace, poolStory, shutWords, signIn, weekPace } from "./pace.ts";
+import { GATE_7D, WEEK_SECONDS, accountNow, accountPace, agyLine, agyPace, canWork, costOf, modelName, poolPace, poolStory, shutWords, signIn, weekPace } from "./pace.ts";
 
 const NOW = 1_800_000_000;
 const NO_LINKS = { ticket: null, map: null, board: null, report: null, log: null };
@@ -238,10 +238,7 @@ describe("the accounts in words", () => {
     expect(why(account({ usage: usage(0.1), ...full }), [])).toBe("It is switched off, so it takes no work.");
     expect(why(account({ usage: usage(0.1) }))).toBeNull();
   });
-  it("name an account's models", () => {
-    expect(modelWords(account({ models: { haiku: "haiku", sonnet: "sonnet", opus: "opus" } }))).toBe("Sonnet for most tickets, Opus for hard ones, Haiku for small ones");
-    expect(modelWords(account({ models: { haiku: "x-1", sonnet: "x-2", opus: "x-2" } }))).toBe("x-2 for most tickets, x-1 for small ones");
-    expect(modelWords(account({ models: { haiku: "x-2", sonnet: "x-2", opus: "x-2" } }))).toBe("x-2 for every ticket");
-    expect(modelWords(account())).toBeNull();
+  it("name a model: Claude's short names as words, the others as they are", () => {
+    expect(["opus", "claude-opus-5-6", "gpt-6.3-astra"].map(modelName)).toEqual(["Opus", "claude-opus-5-6", "gpt-6.3-astra"]);
   });
 });

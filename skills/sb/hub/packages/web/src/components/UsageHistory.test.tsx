@@ -28,10 +28,15 @@ const app = (windows: unknown): void => {
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
 };
 
+const openAgents = async (): Promise<void> => {
+  fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Agents/ }), { button: 0 });
+  await screen.findByTestId("agents");
+};
+
 describe("how well the five-hour limits were used", () => {
-  it("is on the Models page: how busy, what was used, and each account's windows, one of them in words", async () => {
+  it("is in the Agents view: how busy, what was used, and each account's windows, one of them in words", async () => {
     app(figures);
-    fireEvent.click(await screen.findByRole("button", { name: /^Models/ }));
+    await openAgents();
     expect(screen.getByRole("button", { name: `${String(Math.round((figures.share ?? 0) * 100))}% busy of the time an agent worked. What this means` })).not.toBeNull();
     for (const a of figures.accounts) {
       const chart = screen.getByRole("list", { name: `Windows of ${a.name}` });
@@ -43,16 +48,16 @@ describe("how well the five-hour limits were used", () => {
 
   it("explains a number on a tap", async () => {
     app(figures);
-    fireEvent.click(await screen.findByRole("button", { name: /^Models/ }));
+    await openAgents();
     fireEvent.click(screen.getByRole("button", { name: /% used of each five-hour limit/ }));
     expect(screen.getByRole("tooltip").textContent).toMatch(/^How full a five-hour limit was/);
-    fireEvent.scroll(screen.getByTestId("models"));
+    fireEvent.scroll(screen.getByTestId("agents"));
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
   it("is left out while the hub has no reading", async () => {
     app({ ...figures, share: null, accounts: [] });
-    fireEvent.click(await screen.findByRole("button", { name: /^Models/ }));
+    await openAgents();
     expect(screen.queryByTestId("usage-history")).toBeNull();
   });
 });

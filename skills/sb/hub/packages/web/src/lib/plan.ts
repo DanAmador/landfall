@@ -1,6 +1,6 @@
 /**
  * What the run still has to build, task by task: when each should start, how long it should take, what it waits for,
- * and which tasks decide the end. The toolbar's time left, its fold-out and the Run view's end all read this one plan.
+ * and which tasks decide the end. The run head's time left, its fold-out and the Queue tab's end all read this one plan.
  */
 import type { Installed, QueueItem, State } from "@sb-hub/contract";
 import { ESTIMATE, itemMapKey, itemProject, openBlockers, poolOf, type TicketIndex } from "./board.ts";
@@ -236,6 +236,13 @@ export function runPlan(state: State, ix: TicketIndex | null): Plan {
     .map((d) => ({ ...d, decides: decides.has(d.item.key) }))
     .sort((a, b) => Number(b.running) - Number(a.running) || a.start - b.start || a.end - b.end);
   return { rows, held: [...held.values()], end: last?.end ?? 0 };
+}
+
+/** When each map's last task should land, the latest map first; "" holds the jobs, which have no map. */
+export function mapEnds(plan: Plan): readonly { readonly map: string; readonly end: number }[] {
+  const ends = new Map<string, number>();
+  for (const r of plan.rows) ends.set(itemMapKey(r.item), Math.max(ends.get(itemMapKey(r.item)) ?? 0, r.end));
+  return [...ends].map(([map, end]) => ({ map, end })).sort((a, b) => b.end - a.end);
 }
 
 /**
