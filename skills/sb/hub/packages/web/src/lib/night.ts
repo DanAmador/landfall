@@ -1,7 +1,7 @@
 /** The Run tab's grouping: the night map by map. Pure: no React, no DOM. */
 import type { AgentRow, Night as NightRecord, Queue, QueueItem, State, Waits } from "@sb-hub/contract";
 import { IDLE, type SessionCard } from "./sessions.ts";
-import { STATUS_WORDS, statusKind, statusLine, tallyStatus, workerHealth, type StatusCounts, type StatusKind } from "./status.ts";
+import { STATUS_WORDS, forReview, statusKind, statusLine, tallyStatus, workerHealth, type StatusCounts, type StatusKind } from "./status.ts";
 import { agentOf, CHAT_RUNNER, dur, endedToday, itemInScope, itemMap, mapTitle, projOf, type Scope, type TicketIndex, itemProject, EVERYTHING } from "./board.ts";
 
 /** What a row's mark says. */
@@ -83,9 +83,9 @@ export function nightBlocks(state: State, ix: TicketIndex, scope: Scope = EVERYT
   const q = state.queue;
   const queued = q.items.filter((i) => i.state === "queued");
   const place = new Map(queued.map((i, n) => [i.key, n + 1] as const));
-  const live = q.items.filter((i) => ["queued", "running", "asks", "checking", "landing", "landed", "review", "recheck", "unclean", "handed"].includes(i.state));
+  const live = q.items.filter((i) => ["queued", "running", "asks", "checking", "landing", "landed", "review", "recheck", "unclean", "handed"].includes(i.state) && !forReview(i));
   // a live run keeps what it finished before midnight; the hub's old line keeps what ended today
-  const ended = wholeRun ? q.items.filter((i) => i.state === "done" || i.state === "failed" || i.state === "skipped") : endedToday(state);
+  const ended = wholeRun ? q.items.filter((i) => i.state === "done" || i.state === "failed" || i.state === "skipped" || forReview(i)) : endedToday(state);
   const all = [...live, ...ended].filter((i) => itemInScope(scope, i));
   const maps = new Map<string, QueueItem[]>();
   for (const i of all) {
@@ -274,7 +274,7 @@ export const headLine = (items: readonly QueueItem[]): string => statusLine(tall
 
 /** What Stop run asks, once. A ticket not yet started will not be reached; what runs or waits for its judging finishes. */
 export function stopAsk(items: readonly QueueItem[]): { running: number; notReached: number; text: string } {
-  const running = items.filter((i) => ["running", "checking", "landing", "landed", "review", "recheck", "unclean", "handed"].includes(i.state)).length;
+  const running = items.filter((i) => ["running", "checking", "landing", "landed", "review", "recheck", "unclean", "handed"].includes(i.state) && !forReview(i)).length;
   const notReached = items.filter((i) => i.state === "queued").length;
   const t = (n: number): string => `${String(n)} ticket${n === 1 ? "" : "s"}`;
   return { running, notReached, text: `Let the ${String(running)} running ticket${running === 1 ? "" : "s"} finish, then end the run. ${t(notReached)} will not be reached.` };
@@ -282,7 +282,7 @@ export function stopAsk(items: readonly QueueItem[]): { running: number; notReac
 
 /** What Fresh run asks before it ends the live run: the finished stay on it, the rest move to the fresh one. */
 export function freshAsk(items: readonly QueueItem[]): { finished: number; carried: number; text: string } {
-  const finished = items.filter((i) => ["done", "failed", "skipped"].includes(i.state)).length;
+  const finished = items.filter((i) => ["done", "failed", "skipped"].includes(i.state) || forReview(i)).length;
   const carried = items.length - finished;
   const t = (n: number): string => `${String(n)} item${n === 1 ? "" : "s"}`;
   return { finished, carried, text: `End this run now and open a fresh one. ${t(finished)} already finished stay on this run in History; the ${t(carried)} queued or at work move to the fresh run. Nothing stops.` };
@@ -290,7 +290,7 @@ export function freshAsk(items: readonly QueueItem[]): { finished: number; carri
 
 /** While a run stops: the titles of what still runs, 'Stopping: waiting for A, B to finish'. */
 export function stoppingWords(items: readonly QueueItem[], titleOf: (i: QueueItem) => string): string {
-  const on = items.filter((i) => ["running", "checking", "landing", "landed", "review", "recheck", "unclean", "handed"].includes(i.state)).map(titleOf);
+  const on = items.filter((i) => ["running", "checking", "landing", "landed", "review", "recheck", "unclean", "handed"].includes(i.state) && !forReview(i)).map(titleOf);
   return on.length === 0 ? "Stopping: ending the run." : `Stopping: waiting for ${on.join(", ")} to finish.`;
 }
 

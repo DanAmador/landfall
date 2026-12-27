@@ -107,9 +107,7 @@ NEED_CAP = 0.60  # no item is judged to need more of a window than this: a big l
 IDLE_FLOOR = 0.10  # an account running nothing and under this much 5-hour use always takes an eligible item
 READING_OLD = 1800  # a reading older than this counts as none (one worker; the probe is due long before)
 STOPS_MAX = 3  # an item cut off by a limit or a logout this many times ends failed
-TRIES_MAX = 3  # a ticket whose try failed is queued again, from its kept work, up to this many tries in all
-REDOS_MAX = 2  # tries the Opus review may ask for after the first: the second, then a third told the tickets around it
-OPUS_FROM = 3  # ...the first tries on the ticket's own tier, this one and later on its agent's Opus-tier model
+TRIES_MAX = 2  # a ticket whose try failed gets one retry on the same model, from its kept work, then waits for the owner
 NO_SESSION = ("codex",)  # agents that keep no resumable session: never resumed, never the integrator
 TIERS = ("haiku", "sonnet", "opus")  # what a ticket and a queue item ask for; each agent runs its own model for each
 # the model each kind of agent runs for a tier; an installed entry's `models` holds only the owner's picks over it.
@@ -228,7 +226,6 @@ def model_for(agent: Mapping[str, Any], tier: str | None) -> str:
     already and is passed as is."""
     tier = tier or "sonnet"
     return models_of(agent)[tier] if tier in TIERS else tier
-SAME_MAX = 3  # the same failure this many tries in a row with no new commit: it waits for the owner sooner
 AUTH_PATTERNS = ("authentication_failed", "failed to authenticate", "oauth session expired",
                  "access token could not be refreshed", "401 unauthorized",  # Codex
                  "unauthenticated", "not logged in", "login required",  # Antigravity

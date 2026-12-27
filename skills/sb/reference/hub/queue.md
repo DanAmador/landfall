@@ -55,8 +55,7 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   the after-landing lines, and lets go. If one fails, the landing is backed out by **one revert commit**
   that undoes only the ticket's commits and its integrator's (each named on an `Undoes:` line); anything
   else committed meanwhile is kept, and history is never rewritten, the ticket's commits are put back on
-  its branch by id, and the ticket goes back to its worker with the failure in its brief (the one Opus
-  retry), so the next ticket lands on a building main. One that exits 75 (Unity did not answer) is
+  its branch by id, and the ticket goes back to its worker with the failure in its brief (its one retry), so the next ticket lands on a building main. One that exits 75 (Unity did not answer) is
   backed out too and lands again at its recheck. A hub that stops mid-landing keeps the landing in
   the lock; the next hub backs it out, lets go of the lock and lands the ticket again without its
   worker. A ticket that ran in the checkout itself (no worktree) runs the line there like any other.
@@ -168,7 +167,7 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   `haiku` and the full names in `events.jsonl`; Codex: its list; Antigravity: `agy models`, read once an hour into
   `agy-models.json`), or an empty list with `why`. A ticket's cost and rank use the tier it asked for, never the
   model's name (`hub_usage.size_of`). A failed ticket's
-  third try and later run on its agent's Opus-tier model, whatever the agent.
+  one retry runs on the model its first try had.
 - **Order**, fixed: map by map in the maps' order; inside a map after its blockers, then the ticket that frees
   the most queued tickets (directly or through others), then priority S→F, then map order and number.
 - **Each project's share of the building time** (ticket 377): a free builder takes, first match wins: (1) what is
@@ -308,22 +307,26 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   resumes on another account with room, from where it stopped. An expired login takes that account
   out of the pool and asks the owner to sign in.
 - **Sessions**: each Claude worker runs as its own session (`--session-id`); its queue item keeps
-  `session` and `session_dir` (the account's config dir). A stop at a limit or a logout, a hub restart
-  and the review's one more try go on with that session (`claude -p --resume <id> "<what happened>"`,
+  `session` and `session_dir` (the account's config dir). A stop at a limit or a logout and a hub restart
+  go on with that session (`claude -p --resume <id> "<what happened>"`,
   same worktree, same model); on another account its file is copied into that account's `projects/`
-  first. A failed try's retry (the Opus one too) starts a new session, told every earlier try's commit
+  first. A failed try's retry starts a new session, told every earlier try's commit
   and the last report. A retry its map waits on goes before the rest of its repo while it can start; while something
   else holds it, only the tickets that share its files wait for it. No session kept, its file missing or older than a day, or a resume that ends
   with an error before any turn: the try starts afresh with the whole brief and the old log's path.
-- **The review's tries**: a ticket judged `partly` or `not met` gets one more try, first in the queue, in its
-  worker's session, told the lines not met. Judged short again, it gets a third and last try (`REDOS_MAX`): after
-  everything else queued (before the queued tickets that wait on it), on Opus, in a session of its own, told the
-  findings and the tickets around its own: what the map is for, the tickets it waits on and the open tickets that
-  wait on it, each with its files (`sbqueue.around`). It uses what a ticket before it built and leaves to a ticket
-  after it what is that ticket's work. Each review judges every try's commits together and is kept as
-  `<num>-review-<n>.md`. After the third, or once the ticket has had `TRIES_MAX` tries of any kind, it stays open
-  and waits for the owner. No verdict reverts a commit. The review also judges `not met` a change that copies code
-  the repo already has, or breaks a caller outside the ticket, naming both places.
+- **Marked down**: a ticket judged `partly` or `not met` gets no other try and is not failed. Its work stays where
+  it landed, the findings go on the ticket, and it stays open and unclaimed as `landed` with `flagged` ("landed, for
+  your review") until you close it (`sbmap resolve`, or the page's good enough) or queue it again (`queue add`).
+  What waits on it carries on, and the night can end. A marked-down member of a wave goes on with its wave and is
+  flagged once the wave lands. On a `gate=feature` map the fix ticket below comes first. No verdict reverts a commit.
+  The review also judges `not met` a change that copies code the repo already has, or breaks a caller outside the
+  ticket, naming both places.
+- **Tries**: a ticket whose try fails (checks, landing, time, no commit) gets one retry on the same model, from its
+  kept work; failing again it stays open, its work on its branch, or in the checkout for a repo that runs tickets
+  there.
+- **The hand-review list**: when a night ends the hub writes `<vault>/wayfinder/runs/<night>-hand-review.md`: each
+  ticket as landed for your review, not landed, landed, or not run, what to look out for in a sentence or two, and
+  the commands to close, reopen or back it out. The hub closes nothing from it.
 - **Review**: a ticket whose checks pass lands (`landed`, with `landed_at`) and waits for its map's Opus
   review, once per map at a time, which judges every landed ticket no review holds, each ticket once. It starts
   when the map's run ends, or sooner on a busy map: once four landed tickets wait for it, or an hour after the first
@@ -359,7 +362,7 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   its review is finished with. It is written and queued before any ticket closes. Then the met ones resolve as ever,
   and a short one resolves with `review: partly` or `not met` and a comment naming the fix ticket; its lines only the
   owner can judge go on the checklist and never into the fix ticket. When it cannot be written or queued it is taken
-  off (out of scope) and each short ticket gets the review's tries above. A ticket with no verdict, one that needs a
+  off (out of scope) and each short ticket is marked down as above. A ticket with no verdict, one that needs a
   Unity pass and no edit, and one whose review lists no open line stay out of it and go their usual way. A hub that
   restarts in the middle finds the open ticket by its `fixes` and judges the rest from the review files already
   written: no second ticket, no second review. The fix ticket is reviewed alone and has the usual tries, so it never
@@ -376,7 +379,7 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   lines and the checklist note). Each such ticket goes on the night's one checklist note for its repo,
   `wayfinder/<repo>/runs/<date>-validate.md` (one checkbox per ticket: what to do in Play and its link); the
   morning note links it under **Play these**. A look that fails: the owner reopens the ticket. A ticket with any other item
-  `not met` gets its one more try as before.
+  `not met` stays open, landed for your review.
 - **A review's time limit** (10 minutes plus 5 per ticket, twice that when it runs again because it could not run,
   then three times) leaves out its waiting for the Editor, up to an hour. A
   review stopped at its limit still judges each ticket whose file ends in a verdict; the others are reviewed again.

@@ -6,6 +6,9 @@ and In plain words saying so. Run it by hand any time (`--dry-run` lists them fi
 wiki learning below; a later learn pass over those reports does it. The steps here are for closing
 one map by hand, with its learning.
 
+A ticket the hub's review marked down is landed but open, so its map stays open: the night's
+hand-review list (`wayfinder/runs/<night>-hand-review.md`) has the command that closes it.
+
 The map's Destination is reached, or the owner is ending it. Leave two things: the map's knowledge
 compiled into the wiki, and a report the owner can review in one sitting and Semantra can place
 beside similar maps. Both follow wikibrain's *Writing a finding* ([the wiki](../reference/wiki.md)):

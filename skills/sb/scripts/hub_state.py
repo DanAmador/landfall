@@ -684,6 +684,7 @@ class Hub:
         self.sole_writer = True
         self._disk = None  # state.json as this copy last read or wrote it: (inode, mtime, size)
         self.supervisor = None  # the Supervisor running the queue, once one is made (POST /api/review/now)
+        self.hand_reviews = False  # the served hub writes each ended night's hand-review list (ticket 165)
         self._run = run  # () -> the open tickets (list or JSON); sbmap when None
         inner = launcher or hub_agents.launch  # starts one worker; tests hand in their own
         # every brief the hub sends ends with the rule to unhook Editor update callbacks (ticket 294)
@@ -2253,7 +2254,8 @@ class Hub:
             for i in old + past + items:  # the newest wins
                 if i["state"] != "queued":
                     ran[i["key"]] = {"state": i["state"], "note": i.get("note") or "", "ended": i.get("ended"),
-                                     "landed_at": i.get("landed_at")}
+                                     "landed_at": i.get("landed_at"),
+                                     **({"flagged": True} if i.get("flagged") else {})}
         out = []
         for t in got["tickets"]:
             key = "{}#{}".format(got["map"], t["num"])
@@ -2315,7 +2317,7 @@ class Hub:
         keys = self._only_ready(keys, set(before) | at_work, rows, left_out, self._live_keys())
         want = set(keys)
         again = lambda i: i["kind"] == "ticket" and (
-            i["state"] == "queued" or i["state"] in ("failed", "skipped") and i["key"] in want)
+            i["state"] == "queued" or (i["state"] in ("failed", "skipped") or sbqueue.flagged(i)) and i["key"] in want)
         keep = [i for i in q["items"] if not again(i)]
         taken = {k for i in keep if i["kind"] == "ticket" for k in sbqueue.item_keys(i)}
         keys = [k for k in dict.fromkeys(keys) if k not in taken]
@@ -2402,8 +2404,8 @@ class Hub:
         kept = Hub._kept_by_stop(item)
         for f in ("retry", "digested", "runner", "pid", "pid_start", "result", "base_sha", "first_base", "resume", "stops",
                   "log_start", "fell", "checked", "verdict", "review", "redo", "stop_asked", "fails", "look", "unreviewed",
-                  "done_when_lock", "done_when_changed", "review_hold", "land_n", "finish",
-                  "wave_held", "wave_clean", "wave_look", "wave_after"):  # `wave` stays: it is built on the one before again
+                  "done_when_lock", "done_when_changed", "review_hold", "land_n", "finish", "flagged",
+                  "wave_held", "wave_clean", "wave_look", "wave_after", "wave_flag"):  # `wave` stays: it is built on the one before again
             item.pop(f, None)
         item.update(state="queued", note="", ended=None, tries=0, started=None, commit=None, **kept)
         return item
@@ -2528,9 +2530,11 @@ class Hub:
         states = [i.get("state") for i in items]
         return {"items": len(items), "queued": states.count("queued"), "done": states.count("done"),
                 "failed": states.count("failed"), "skipped": states.count("skipped"),
-                "running": sum(1 for s in states if s not in ("queued", "done", "failed", "skipped")),
+                "running": sum(1 for i in items if i.get("state") not in ("queued", "done", "failed", "skipped")
+                               and not sbqueue.flagged(i)),
                 "not_reached": len(not_reached), "unreviewed": sum(1 for i in items if i.get("unreviewed")),
-                "landed": sum(1 for i in items if i.get("state") == "failed" and i.get("landed_at"))}
+                "landed": sum(1 for i in items if i.get("state") == "failed" and i.get("landed_at")
+                              or sbqueue.flagged(i))}
 
     def _night_view(self, night: Night, with_items: bool = False) -> NightView:
         items = night.get("items")
@@ -2609,7 +2613,7 @@ class Hub:
                 raise ValueError("the night is stopping: start a fresh one once it has ended")
             q = self._data["queue"]
             mine = [i for i in q["items"] if i.get("night") == old["id"]]
-            ended = [i for i in mine if i.get("state") in self.NIGHT_ENDED]
+            ended = [i for i in mine if i.get("state") in self.NIGHT_ENDED or sbqueue.flagged(i)]
             carried = [i for i in mine if i not in ended]
             # the old run ends the way _night_settle ends one, its graph frozen for History (ticket 169)
             mine_maps = {sbqueue.map_of(i["key"]) for i in mine if i.get("kind") == "ticket"}
@@ -2619,6 +2623,7 @@ class Hub:
                        maps=order + sorted(mine_maps - set(order)), repos=json.loads(json.dumps(q.get("repos") or {})))
             q["items"] = [i for i in q["items"] if i not in ended]
             q["night"] = None
+            self._hand_review(old)
             night = self._night_start(name or old["name"], by, old.get("drain", True))
             for i in carried:
                 i["night"] = night["id"]
@@ -2675,7 +2680,7 @@ class Hub:
         # A stopping night waits for its work in flight, landed and in review included: the hub judges those
         # while it stops (night-20261117-014410's #1048 landed at 18:42, was reviewed at 18:55 and the night
         # ended at 18:56); a ticket ended before its review would never be reviewed.
-        if not ending or any(i["state"] not in self.NIGHT_ENDED for i in mine) or not (stopping or mine):
+        if not ending or any(i["state"] not in self.NIGHT_ENDED and not sbqueue.flagged(i) for i in mine) or not (stopping or mine):
             return changed
         if not stopping and not night.get("drain", True) and not night.get("stop_time"):
             return changed  # a run you started stays open, drained or not, until you stop it
@@ -2692,7 +2697,15 @@ class Hub:
         q["items"] = [i for i in q["items"] if i not in mine]
         q["night"] = None
         q["version"] += 1
+        self._hand_review(night)
         return True
+
+    def _hand_review(self, night: Night) -> None:
+        """(the lock is held) Write the ended night's list from a copy of it, off the lock: it reads git and the
+        review files."""
+        if self.hand_reviews:
+            copy = json.loads(json.dumps(night))
+            threading.Thread(target=hub_run.write_hand_review, args=(copy,), daemon=True).start()
 
     def _take_charge(self, agent: str | None, maps: Iterable[str]) -> None:
         """Session `agent` is in charge of each of `maps` that no other live session is in charge of."""
@@ -3741,8 +3754,8 @@ class Hub:
     # what a try, a night or a chat left on an item that says nothing about its landing: gone once it is queued to land
     LAND_DROPS = ("retry", "digested", "pid", "pid_start", "result", "resume", "stop_asked", "unreviewed", "look",
                   "done_when_changed", "review_hold", "integrate", "integrate_only", "integrate_ask", "done_ask", "unplayed",
-                  "unclosed", "bundle", "handed", "held", "waits", "check", "asks", "by",
-                  "wave", "wave_held", "wave_clean", "wave_look", "wave_after")  # you land it: it waits for no wave
+                  "unclosed", "flagged", "bundle", "handed", "held", "waits", "check", "asks", "by",
+                  "wave", "wave_held", "wave_clean", "wave_look", "wave_after", "wave_flag")  # you land it: it waits for no wave
 
     def queue_land(self, keys: Iterable[str] | None = None) -> LandReply:
         """Land finished work that is still on its hub branch (ticket 345): the named tickets', or with none named
@@ -3839,7 +3852,7 @@ class Hub:
         "compiled", "played", "review_due")
 
     def queue_finish(self, key: str) -> FinishReply:
-        """Finish it (ticket 352): a failed ticket goes on from the work that is there, one try, on Opus, first in the
+        """Finish it (ticket 352): a failed ticket, or one landed and marked down (`flagged`), goes on from the work that is there, one try, on Opus, first in the
         queue. One the review judged partly or not met is told what that review found missing and every commit of its
         tries (`redo`, as the hub's own later tries are); one that failed a check goes on in its kept worktree, told
         that failure (`retry`). Its last run may be the live one or one that ended. `finish` on the item keeps it to
@@ -3855,7 +3868,7 @@ class Hub:
             live = self._night_live()
             if live and live["state"] == "stopping":
                 raise ValueError("the night is stopping: queue again once it has ended")
-            busy = self._land_busy()
+            busy = self._land_busy(but_flagged=True)
         if key in busy:
             raise ValueError("{} is already in the queue: {}".format(key, busy[key]))
         t = next((r for r in rows if sbqueue.key(r) == key), None)
@@ -3869,13 +3882,13 @@ class Hub:
         if not self._only_ready([key], set(busy), rows, left):
             raise ValueError("{} cannot run now: {}".format(key, left[0]["reason"]))
         last = self._ever_find(key)
-        if last is None or last.get("state") != "failed":
-            raise ValueError("{} has no failed run to go on from{}: queue it instead".format(
+        if last is None or last.get("state") != "failed" and not sbqueue.flagged(last):
+            raise ValueError("{} has no failed or marked-down run to go on from{}: queue it instead".format(
                 key, "" if last is None else " (its last one ended {})".format(last.get("state"))))
         on, fields = self._finish_plan(t, last)
 
         def change(q: Queue, rows: list[dict[str, Any]]) -> None:
-            if key in self._land_busy():
+            if key in self._land_busy(but_flagged=True):
                 raise ValueError("{} was queued meanwhile".format(key))
             item = next((i for i in q["items"] if i["key"] == key), None)
             q["items"] = [i for i in q["items"] if i["key"] != key]
@@ -3907,6 +3920,7 @@ class Hub:
         repo, onto = str(t.get("repo") or ""), sbqueue.layer_of(t) or "HEAD"
         # the reason as the check gave it, without what the hub said about its tries
         why = re.split(r"\nIt waits for you after |\nIt was queued only to land|\nYou sent it on with Finish it", last.get("note") or "")[0]
+        why = why.removeprefix("landed, for your review: ")
         fails = list(last.get("fails") or [])
         judged = last.get("verdict") in ("partly", "not met") and bool(last.get("review"))
         if judged and why.startswith("judged "):  # its last try landed and the review found it short
@@ -3996,10 +4010,12 @@ class Hub:
             raise ValueError("its worktree could not be made again from its branch {}: {}".format(branch, hub_base.firstline(why)))
         return tree
 
-    def _land_busy(self) -> dict[str, str]:
-        """(the lock is held) Each ticket the queue holds or has yet to run -> its item's state."""
+    def _land_busy(self, but_flagged: bool = False) -> dict[str, str]:
+        """(the lock is held) Each ticket the queue holds or has yet to run -> its item's state. `but_flagged`: without
+        those the review marked down, whose run is over and which Finish it may send on."""
         return {k: i["state"] for i in self._data["queue"]["items"] if i["kind"] == "ticket"
-                and i["state"] not in self.NIGHT_ENDED for k in sbqueue.item_keys(i)}
+                and i["state"] not in self.NIGHT_ENDED and not (but_flagged and sbqueue.flagged(i))
+                for k in sbqueue.item_keys(i)}
 
     def _branch_ticket(self, r: hub_git.UnlandedBranch, rows: Sequence[TicketRow]) -> TicketRow | None:
         """The open ticket whose work a hub branch holds: the one it is named after (tree_of, with the -2 or -bundle

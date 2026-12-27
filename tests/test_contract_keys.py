@@ -535,6 +535,7 @@ SAMPLES = {
     "orphaned_from": ["chat-a"],
     "from_chat": True,
     "from_bundle": "pair",
+    "flagged": True,  # hub_supervisor._apply: landed, marked down by the review (ticket 165)
     "land_n": 1,  # hub_state.queue_land: queued only to land its finished branch (ticket 345)
     "finish": True,  # hub_state.queue_finish: the owner sent it on, one try (ticket 352)
     "chat_back": "check failed",
