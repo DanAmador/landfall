@@ -6,9 +6,9 @@ import { Store } from "./store.ts";
 /**
  * Home is the landing view and holds the live run: its flow, what waits for you and the queue, as tabs. It was two
  * views until 2026-12-27, so the old links to the Run view (?view=run, runs, queue, sessions, waits) land on Home's tab
- * that shows the same thing now.
+ * that shows the same thing now. Agents holds the accounts, their limits and their models.
  */
-export const VIEWS = ["home", "history"] as const;
+export const VIEWS = ["home", "agents", "history"] as const;
 export type View = (typeof VIEWS)[number];
 export const DEFAULT_VIEW: View = "home";
 

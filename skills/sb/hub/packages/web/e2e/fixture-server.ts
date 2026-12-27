@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { AnswerBody, DeviceAddBody, DeviceHomeBody, DeviceNameBody, DevicesAnswer, DeviceSwitchBody, PhoneAnswer, QueueAgentHideBody, QueueAgentMaxBody, QueueAgentsBody, QueueItemAgentBody, QueueOptionsBody, Quick, QuickAsked, QuickBody, QueueParallelBody, QueueMapBody, QueueFinishBody, QueueMoveBody, QueueMoveMapBody, QueueSetBody, QueueStopBody, NightFreshBody, NightRenameBody, NightStopBody, NightStartBody, NightsAnswer, NightDetail, HistoryPage, TicketActionBody, RunDetail, RunSeenBody, MapRoute, RunsPage, SendBody, State, Thread, Tickets, Trail, ItemFeed, ReviewNowBody, ReviewNowAnswer, addLinks, type FeedEvent, type LinkContext, type Message, type QueueItem, type ThreadEntry, type TicketItem, type TicketRow } from "@sb-hub/contract";
+import { AgentsModelBody, AgentsModelsAnswer, AnswerBody, DeviceAddBody, DeviceHomeBody, DeviceNameBody, DevicesAnswer, DeviceSwitchBody, PhoneAnswer, QueueAgentHideBody, QueueAgentMaxBody, QueueAgentsBody, QueueItemAgentBody, QueueOptionsBody, Quick, QuickAsked, QuickBody, QueueParallelBody, QueueMapBody, QueueFinishBody, QueueMoveBody, QueueMoveMapBody, QueueSetBody, QueueStopBody, NightFreshBody, NightRenameBody, NightStopBody, NightStartBody, NightsAnswer, NightDetail, HistoryPage, TicketActionBody, RunDetail, RunSeenBody, MapRoute, RunsPage, SendBody, State, Thread, Tickets, Trail, ItemFeed, ReviewNowBody, ReviewNowAnswer, addLinks, type FeedEvent, type LinkContext, type Message, type QueueItem, type ThreadEntry, type TicketItem, type TicketRow } from "@sb-hub/contract";
 
 /** Every file the fixtures name exists; the server's own vault lookup is covered by the server's tests. */
 const ctx: LinkContext = { exists: () => true, real: (p) => p, findTicket: (map, num) => `/vault/${map}/issues/${String(num)}.md`, runs: {} };
@@ -306,7 +306,7 @@ const advance = (): void => {
 /** Each account's own limit, set on the page. */
 const maxes = new Map<string, number>();
 const hiddenOnes = new Set<string>();
-const calls = { moveMap: 0, map: 0, parallel: [] as { repo: string; n: number | "auto" }[], agentMax: [] as { name: string; n: number | null }[], agents: [] as string[][], itemAgent: [] as Record<string, unknown>[], options: [] as Record<string, unknown>[] };
+const calls = { moveMap: 0, map: 0, parallel: [] as { repo: string; n: number | "auto" }[], agentMax: [] as { name: string; n: number | null }[], agents: [] as string[][], itemAgent: [] as Record<string, unknown>[], options: [] as Record<string, unknown>[], agentModel: [] as { name: string; tier: string; model: string | null }[] };
 /** Every Stop run the page posted. */
 const stopCalls: string[] = [];
 /** Every Stop the page posted, for the test to read. */
@@ -428,6 +428,9 @@ const quickAsk = (b: ReturnType<typeof QuickBody.parse>): unknown => {
   asks.set(id, { words: b.words, on: b.on ?? {}, reads: 0 });
   return QuickAsked.parse({ ...recorded("quick-ask"), id });
 };
+/** The models each account may run, as the hub answered them (its own recorded answer), and the picks made here. */
+const agentsModels = (): AgentsModelsAnswer => AgentsModelsAnswer.parse(recorded("agents-models"));
+let models = agentsModels();
 /** The first read still works on it, the next has the recorded answer. */
 const quickGet = (id: string): unknown => {
   const q = asks.get(id);
@@ -703,6 +706,16 @@ createServer((req, res) => {
       send(res, 200, addLinks("POST /api/queue/set", { ok: true, queue }, ctx));
       return;
     }
+    if (req.method === "GET" && path === "/api/agents/models") { send(res, 200, models); return; }
+    if (req.method === "POST" && path === "/api/agents/model") {
+      const b = AgentsModelBody.parse(await body(req));
+      calls.agentModel.push(b);
+      const size = models.accounts[b.name]?.sizes;
+      const newest = agentsModels().accounts[b.name]?.sizes[b.tier];
+      if (size !== undefined && newest !== undefined) size[b.tier] = b.model === null ? newest : { model: b.model, picked: true };
+      send(res, 200, { ok: true, installed: state().installed });
+      return;
+    }
     if (req.method === "POST" && path === "/api/queue/agents") {
       const b = QueueAgentsBody.parse(await body(req));
       queue.agents = b.names;
@@ -861,7 +874,7 @@ createServer((req, res) => {
       return;
     }
     if (req.method === "POST" && path === "/api/__bare") { bareListed = true; send(res, 200, { ok: true }); return; }
-    if (req.method === "POST" && path === "/api/__restore") { windows = null; bareListed = false; idle = false; answered = null; ruled.clear(); phoneInfo = { ...DEFAULT_PHONE }; devices = freshDevices(); stops.length = 0; stopCalls.length = 0; liveId = "n-live"; queue.night = "n-live"; nights = freshNights(); oldRun = oldItems(); queue.items = JSON.parse(first) as Raw<QueueItem>[]; syncMaps(); queue.version += 1; send(res, 200, { ok: true }); return; }
+    if (req.method === "POST" && path === "/api/__restore") { windows = null; models = agentsModels(); bareListed = false; idle = false; answered = null; ruled.clear(); phoneInfo = { ...DEFAULT_PHONE }; devices = freshDevices(); stops.length = 0; stopCalls.length = 0; liveId = "n-live"; queue.night = "n-live"; nights = freshNights(); oldRun = oldItems(); queue.items = JSON.parse(first) as Raw<QueueItem>[]; syncMaps(); queue.version += 1; send(res, 200, { ok: true }); return; }
     if (req.method === "GET" && path === "/api/__actions") { send(res, 200, actions); return; }
     if (req.method === "POST" && path?.startsWith("/api/ticket/") === true) {
       const b = TicketActionBody.parse(await body(req));
