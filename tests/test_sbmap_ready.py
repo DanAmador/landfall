@@ -104,6 +104,38 @@ class Rules(unittest.TestCase):
         self.assertEqual(sbmap.play_minutes(items("1. In Play: sixty minutes.")), ([(1, 60)], 60))
         self.assertEqual(sbmap.play_minutes(items("1. In Play: 5 minutes on Tower and Island.")), ([(1, 10)], 10))
 
+    # The In Play lines of sk4te/tall-levels 2420 and sk4te/match-library 2426, as those tickets have them.
+    REAL_2420 = ("In Play: `sk4te_bot_stalls --stage all --minutes 2` ends by itself in under 15 minutes and answers "
+                 "with one line per level.")
+    REAL_2426 = ("In Play: with the real build and the editor open, a Hard bot against an Easy bot over 20 matches "
+                 "with a 120 second clock gives the win rate with its range, the number of copies and matches an hour; "
+                 "the whole run takes 15 minutes at most.")
+
+    def test_a_limit_on_the_run_caps_its_line(self):
+        for line, minutes in (
+            (self.REAL_2420, 15),  # how many levels "all" is, the line does not say: its own limit counts
+            (self.REAL_2426, 15),
+            ("In Play: `x --minutes 4` ends by itself in under 15 minutes.", 4),
+            ("In Play: `x --minutes 2` on six levels; the whole run takes at most 15 minutes.", 12),
+            ("In Play: a run of 20 matches that stops after 8 minutes writes a table.", 8),
+            ("In Play: 20 matches, each with a 120 second clock; the run takes no more than 12 minutes.", 12),
+            ("In Play: it plays 20 matches in under 15 minutes.", 15),
+            # a limit over 15 is still too long, and one on each level is multiplied
+            ("In Play: `x --stage all --minutes 10` ends by itself in under 60 minutes.", 60),
+            ("In Play: `x --minutes 10` on six levels; the whole run takes 40 minutes at most.", 40),
+            ("In Play: on six levels, each run takes at most 5 minutes.", 30),
+            ("In Play: the run takes at most 5 minutes on each of the six levels.", 30),
+            ("In Play: `x --minutes 4` on three levels, each ends in under 5 minutes.", 12),
+            ("In Play: watch for at most 10 minutes on six levels.", 60),
+            # a limit on something in the watch does not shorten the watch
+            ("In Play: `x --minutes 10` on six levels; a walled-in bot is out within 2 minutes.", 60),
+            ("In Play: on six levels a bot is out in under 5 minutes.", 30),
+        ):
+            with self.subTest(line):
+                self.assertEqual(sbmap.play_minutes([(1, line)]), ([(1, minutes)], minutes))
+        self.assertEqual(sbmap.play_minutes([(1, "In Play: `x --minutes 2` on Tower ends by itself in under 15 minutes."),
+                                             (2, "In Play: the same on Gap and Island.")]), ([(1, 2), (2, 4)], 6))
+
 
 class Command(VaultCase):
     """`sbmap ready`, `new --not-decided`, `set not_decided=`, `rule --entry` and `tickets --json`, run as the agent runs them."""
@@ -263,6 +295,10 @@ class Command(VaultCase):
         path = self.new("Short watch", twelve.replace("\n", "\\n"), "--background", "Bots stall today.", "--wiki", "none")
         self.assertTrue(path.exists())
         self.assertEqual(self.ready("001")[0]["advice"], [])
+
+        # and the real tickets whose run is limited to 15 minutes, one alone in each
+        for title, line in (("Six levels", Rules.REAL_2420), ("Many matches", Rules.REAL_2426)):
+            self.assertTrue(self.new(title, "1. " + line, "--background", "Bots stall today.", "--wiki", "none").exists())
 
         # set warns on over-15-minute play and still saves
         r = self.sb("set", MAP, "001", "done_when=" + old_2358.replace("\n", "\\n"), "--no-sync")

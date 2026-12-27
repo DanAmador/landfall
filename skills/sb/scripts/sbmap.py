@@ -2346,7 +2346,7 @@ def cmd_set(args):
                 props.pop("names", None)
                 continue
         if k == "wiki":
-            if v.strip():
+            if v.strip():  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]  # still the text: only another k made it a list
                 props["wiki_articles"] = wiki_picks(v)
             else:
                 props.pop("wiki_articles", None)
@@ -3717,6 +3717,21 @@ _PLAY_MULT = re.compile(
 _CAP_NAME = r"(?:the\s+)?[A-Z][A-Za-z0-9-]*(?:\s+[A-Z][A-Za-z0-9-]*)*"
 _NAMED_LIST = re.compile(rf"\b(?:on|for|across|in)\s+({_CAP_NAME}(?:\s*,\s*{_CAP_NAME})*\s*(?:,\s*)?\band\s+{_CAP_NAME})\b")
 _THE_SAME = re.compile(r"^(?:the\s+)?same\b", re.I)
+# a figure that limits a time ("in under 15 minutes", "15 minutes at most") rather than asking for one
+_LIMIT_BEFORE = re.compile(r"(?:(?P<plain>\bfor\s+)?\b(?:under|within|at\s+most|(?:no|not)\s+(?:more|longer)\s+than|"
+                           r"less\s+than|up\s+to|max(?:imum)?(?:\s+of)?)|\b(?:stops?|ends?)\s+after)\s+(?:an?\s+)?$", re.I)
+_LIMIT_AFTER = re.compile(r"\s*,?\s*\(?(?:at\s+(?:the\s+)?most|or\s+less|max(?:imum)?|tops|limit|cap|budget)\b", re.I)
+# whose limit it is, the nearest one before the figure: each single level's or run's, or the line's whole run
+_WHOLE = r"\b(?:whole|entire)\s+(?:run|watch|thing|check|command|session)\b|\b(?:in\s+all|in\s+total|altogether)\b"
+_LIMIT_OF = re.compile(
+    rf"(?P<whole>{_WHOLE})|(?P<each>\b(?:each|every|per)\b(?:\s+(?:run|watch|command|check|session)\b)?)"
+    rf"|\b(?:the|a|this|one)\s+(?:run|watch|command|check|session)\b|\bby\s+itself\b"
+    rf"|`\s+(?:ends?|finish(?:es)?|stops?|takes?)\b"
+    rf"|\bplays?\s+{_NUM_PAT}\s+(?:runs|matches)\b"
+    rf"|\b{_NUM_PAT}\s+(?:runs|matches|levels|stages|maps|arenas)\s+(?:(?:all|together)\s+)?(?:in|end|finish|stop|take)\b", re.I)
+_PER_ONE_AFTER = re.compile(rf"\s*,?\s*(?:(?:on|for|across|in|at)\s+)?(?:(?:the\s+)?{_NUM_PAT}\s+(?:levels|stages|maps|arenas)"
+                            r"|each|every|per|apiece|an?\s+(?:level|stage|run|map|arena|match))\b", re.I)
+_ALL_LEVELS = re.compile(r"--[\w-]+[=\s]all\b|\b(?:all|every)\s+(?:the\s+)?(?:levels?|stages?|maps?|arenas?)\b", re.I)
 
 
 def _parse_num(token):
@@ -3751,24 +3766,59 @@ def _play_multiplier(text):
     return 1
 
 
+def _limit_kind(text, m):
+    """What the minutes `m` found in `text` are: "watch" (time asked for), or a limit on the "whole" run, on "each"
+    level or run, or on some "event" in it ("the bot is out within 2 minutes")."""
+    start = max((e.end() for e in re.finditer(r"[;.]\s", text[:m.start()])), default=0)
+    before, after = text[start:m.start()], re.split(r"[;.](?:\s|$)", text[m.end():])[0]
+    lead, tail = _LIMIT_BEFORE.search(before), _LIMIT_AFTER.match(after)
+    if m.group("flag") or not (lead or tail):
+        return "watch"
+    after = after[tail.end():] if tail else after
+    owner = max(_LIMIT_OF.finditer(before), key=lambda o: o.start(), default=None)
+    if owner and owner.group("whole") or re.match(rf"\s*(?:{_WHOLE})", after, re.I):
+        return "whole"
+    if lead and lead.group("plain"):  # "for at most 10 minutes" is how long to watch
+        return "watch"
+    if owner and owner.group("each") or _PER_ONE_AFTER.match(after):
+        return "each"
+    return "whole" if owner else "event"
+
+
+def _line_minutes(timed, body):
+    """The minutes one In Play line asks for: the figures in `timed` times the levels or runs in `body` (another text
+    only for "the same on ..."). A limit adds no time of its own next to a watch, and one on the whole run caps the
+    line and is never multiplied."""
+    found = {"watch": [], "whole": [], "each": [], "event": []}
+    for m in _PLAY_MINS.finditer(timed):
+        found[_limit_kind(timed, m)].append(_parse_num(m.group("flag") or m.group("word")))
+    base, whole = sum(found["watch"]), min(found["whole"], default=0)
+    if found["each"]:
+        base = min([base, *found["each"]]) if base else min(found["each"])
+    if not base and not whole:
+        base = max(found["event"], default=0)
+    times = _play_multiplier(body)
+    if whole and (not base or times == 1 and _ALL_LEVELS.search(timed)):  # how many levels is not said: its limit is
+        return whole
+    return min(base * times, whole) if whole else base * times
+
+
 def play_minutes(items):
     """Total minutes asked for across a ticket's `In Play:` items as ([(item_num, minutes), ...], total)."""
-    lines, total, prev_base = [], 0, 0
+    lines, total, timed = [], 0, ""
     for n, text in items:
         who = _PROVER.match(text)
         if not who or who.group(1).lower() != "in play" or _PROVER.match(text[who.end():]):
             continue
         body = asked(text)[who.end():].strip()
-        base = sum(_parse_num(m.group("flag") or m.group("word")) for m in _PLAY_MINS.finditer(body))
-        if base:
-            prev_base = base
-        elif prev_base and _THE_SAME.match(body):
-            base = prev_base
-        if not base:
+        if _PLAY_MINS.search(body):
+            timed = body
+        elif not _THE_SAME.match(body):
             continue
-        line_mins = base * _play_multiplier(body)
-        lines.append((n, line_mins))
-        total += line_mins
+        line_mins = _line_minutes(timed, body)
+        if line_mins:
+            lines.append((n, line_mins))
+            total += line_mins
     return lines, total
 
 

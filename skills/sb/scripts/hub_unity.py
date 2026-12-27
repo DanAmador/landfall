@@ -166,7 +166,7 @@ def integrator_for(sup: Supervisor, item: Mapping[str, Any]) -> tuple[str | None
         return score, why
 
     able = hub_agents.can_integrate(inst)
-    why = fit(runner)[1] if able else ""
+    why = fit(runner)[1] if able else ""  # pyright: ignore[reportArgumentType]  # an installed agent has a name: inst is empty without one
     if able and not isinstance(why, hub_usage._Hard):
         return runner, inst, ""
     others = [(score, n) for n in hub_usage.pool(data["queue"]) if n != runner
