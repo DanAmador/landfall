@@ -1,6 +1,11 @@
 <!-- Create the file with `sbmap new <map> --title "<the structural question>" --type architecture`
      (it writes the properties), then replace its body sections with these. -->
 
+## Background
+
+<how this part works today and why, two to four plain sentences; name the one or two wiki articles you read with
+`sbmap set <map> <n> wiki=<article>`, or `wiki=none`>
+
 ## Question
 
 <the structure to decide, and the tickets waiting on it, each as a wikilink>

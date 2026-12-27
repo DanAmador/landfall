@@ -84,6 +84,11 @@ Bases see the whole route. It answers what an agent should never compute or type
                             [--names parse_config,Loader]
                                         the functions and classes it changes; each is looked up with
                                         `sem find` in the map's repo, and one not found is warned about
+                            [--background "<how this part works today and why, 2-4 plain sentences>"]
+                            [--wiki <article>[,<article>]|none]
+                                        the one or two wiki articles its writer read and found right; the worker
+                                        reads them first. none: the wiki has nothing that fits. A task filed
+                                        without it is told which articles rest on its paths
                             [--said "<the owner's exact words, dated and quoted at the top>"]
                             [--not-a-duplicate] [--not-decided "<an open question>" ...]
                                         full ticket creation with properties, wikilinks & auto-sync; with
@@ -116,10 +121,11 @@ Bases see the whole route. It answers what an agent should never compute or type
     sbmap.py rule     <map> <NNN> --entry <N> --text "<the ruling>" [--replace]
                                         rules entry N of the ticket's ## Not decided: an R: line under it
                                         and an R: comment; the ticket stays open
-    sbmap.py set      <map> <NNN> key=value ... [--no-sync]   (question=, options=, done_when= and not_decided= write
+    sbmap.py set      <map> <NNN> key=value ... [--no-sync]   (question=, background=, options=, done_when= and not_decided= write
                                         those sections; options= one a line, the recommended one ➡️;
                                         not_decided= one entry a line, empty drops the section)
-                                        ticket properties (status, type, claimed_by, ...)
+                                        ticket properties (status, type, claimed_by, ...);
+                                        wiki=<article>[,<article>]|none as --wiki
     sbmap.py mapset   <map> key=value ...
                                         map properties (checks="cmd one; cmd two"; stack="base,mid,top": a
                                         stack of git branches, bottom to top, each merged into the next;
@@ -236,7 +242,7 @@ SHAPES = {  # mermaid node shape per ticket type
 TICKET_KEYS = ["wayfinder", "operonId", "number", "title", "why", "project", "aliases", "status", "type",
                "priority", "tier", "check", "ruling", "created", "filed_during", "completed", "review", "review_note",
                "map", "blocked_by", "claimed_by", "bundle", "bundle_position",
-               "paths", "paths_from", "names", "layer", "gate", "unity", "fixes", "repo", "commit", "ref", "pr", "github", "tags"]
+               "paths", "paths_from", "names", "wiki_articles", "layer", "gate", "unity", "fixes", "repo", "commit", "ref", "pr", "github", "tags"]
 MAP_KEYS = ["wayfinder", "project", "status", "aliases", "repo", "stack", "gate", "github", "tags"]
 # Operon's priorities are letters, S highest, C its default; sbmap takes either the letter or a word
 OPERON_PRIORITIES = ("S", "A", "B", "C", "D", "E", "F")
@@ -1385,7 +1391,10 @@ def cmd_show(args):
     if "--last" in args:
         failed = [e for e, words in comment_entries(sections.get("Comments", "")) if words.startswith(FAILURE_COMMENTS)]
         sections["Comments"] = failed[-1] if failed else ""
-    for sec in ["Not this ticket", "Question", "Contract", "Done when", "Answer", "Learned", "Comments"]:
+    if t.props.get("wiki_articles"):
+        picks = t.props["wiki_articles"]
+        print(f"\nwiki: {', '.join(picks) if isinstance(picks, list) else picks}")
+    for sec in ["Not this ticket", "Background", "Question", "Contract", "Done when", "Answer", "Learned", "Comments"]:
         if sec in sections and sections[sec]:
             print(f"\n## {sec}\n{sections[sec]}")
     if "--wiki" in args:
@@ -1890,6 +1899,43 @@ def file_title(title):
     return name if len(name) <= 100 else name[:100].rsplit(" ", 1)[0]
 
 
+def wiki_picks(value):
+    """`--wiki`/`wiki=` as the `wiki_articles` property: a wikilink per article its writer chose (a path under wiki/,
+    with or without `wiki/` and `.md`, or a wikilink), or "none", the writer's word that nothing fits. Exits on one
+    that is no article, so a ticket never points its worker at a file that is not there."""
+    if value.strip().lower() == "none":
+        return "none"
+    out = []
+    for ref in split_list(value):
+        target = re.sub(r"^\[\[([^\]|#]+).*\]\]$", r"\1", ref).strip("/").removesuffix(".md")
+        target = target if target.startswith("wiki/") else "wiki/" + target
+        p = VAULT / (target + ".md")
+        if target.startswith("wiki/raw/") or ".." in target or not p.is_file():
+            sys.exit(f"sbmap: --wiki '{ref}' is no wiki article; find one with `sbmap wiki find`, or say none")
+        head = re.search(r"^# (.+)$", note_text(p), re.M)  # an article's title is its H1, not a property
+        out.append(wikilink(p, re.sub(r"[\[\]|]", " ", head[1]).strip() if head else p.stem))
+    return out
+
+
+def put_background(body, text):
+    """The body with its `## Background` section set to `text` (dropped when empty), above `## Question`."""
+    body = re.sub(r"^## Background[ \t]*\n.*?(?=^## |\Z)", "", body, flags=re.M | re.S)
+    if not text.strip():
+        return body
+    at = re.search(r"^## (Question|Done when|Comments)", body, re.M)
+    block = f"## Background\n\n{text.strip()}\n\n"
+    return body[:at.start()] + block + body[at.start():] if at else body.rstrip() + "\n\n" + block
+
+
+def suggest_wiki(m, t):
+    """Tell the writer of a task filed with no `--wiki` which articles rest on its files: they judge them, not a script."""
+    block = wiki_known(m, t) if (VAULT / "wiki").is_dir() else ""
+    found = [l for l in block.splitlines() if l.startswith("- ")]
+    if found:
+        print("sbmap: no --wiki given. Articles that may fit; read them, check them against the code, then "
+              f"`sbmap set {m.rel_name} {t.id} wiki=<one or two of them>`, or wiki=none:\n" + "\n".join(found), file=sys.stderr)
+
+
 LOOKALIKE = 0.5  # cosine: on the owner's vault a rewording of an open ticket scored 0.50-0.57, unrelated notes 0.44
 
 
@@ -2075,6 +2121,8 @@ def cmd_new(args):
     names = split_list(opt(args, "--names", "") or "")
     if names:
         props["names"] = names
+    if opt(args, "--wiki"):
+        props["wiki_articles"] = wiki_picks(opt(args, "--wiki"))
 
     if opt(args, "--gate"):
         props["gate"] = one_of("gate", opt(args, "--gate"), GATES)
@@ -2094,6 +2142,8 @@ def cmd_new(args):
             props["paths"], props["paths_from"] = guessed, "sem"
     body = owner_quote(args)
     body += f"## Not this ticket\n\n{out.strip()}\n\n" if out.strip() else ""
+    background = (opt(args, "--background") or "").replace("\\n", broken).strip()
+    body += f"## Background\n\n{background}\n\n" if background else ""
     body += f"## Question\n\n{q_text}\n\n"
     body += f"## Options\n\n{options_md(options, default)}\n\n" if options else ""
     undecided = [" ".join(x.replace("\\n", " ").split()) for x in opt_all(args, "--not-decided")]
@@ -2110,6 +2160,8 @@ def cmd_new(args):
     if why_none:
         print(f"sbmap: paths not guessed: {why_none}", file=sys.stderr)
     check_names(m, names)
+    if type_ == "task" and not opt(args, "--wiki") and "--literal" not in args:  # --literal: the hub's own fix ticket
+        suggest_wiki(m, Ticket(path))
     if "--no-sync" not in args:
         cmd_diagram([args[0], "--write"])
 
@@ -2241,6 +2293,9 @@ def cmd_set(args):
         if k == "not_decided":  # the open questions a ruling has to settle first, one a line (ticket 245)
             body = put_not_decided(body if body is not None else t.body, not_decided_md(v.replace("\\n", "\n")))
             continue
+        if k == "background":  # how this part works today and why
+            body = put_background(body if body is not None else t.body, v.replace("\\n", "\n"))
+            continue
         if k == "contract":  # the names, shapes and files an architecture ticket decided (ticket 272)
             text = v.replace("\\n", "\n").strip()
             body = replace_section(body if body is not None else t.body, "Contract", text)
@@ -2290,6 +2345,12 @@ def cmd_set(args):
             if not v:
                 props.pop("names", None)
                 continue
+        if k == "wiki":
+            if v.strip():
+                props["wiki_articles"] = wiki_picks(v)
+            else:
+                props.pop("wiki_articles", None)
+            continue
         if k == "tier":
             v = parse_tier(v)
         if k == "check":
@@ -3732,6 +3793,25 @@ def done_when_advice(body):
     return advice
 
 
+BACKGROUND_MAX = 120  # words: a longer brief does not land better
+
+
+def context_advice(t):
+    """What a task ticket lacks for a worker who has never seen this part of the project. Advice only: a ticket
+    written before the rule, or by the hub, still runs."""
+    if t.type != "task":
+        return []
+    said, advice = sections(t.body).get("Background", ""), []
+    if not said:
+        advice.append("no Background: say in two to four plain sentences how this part works today and why "
+                      "(sbmap set <map> <NNN> background=...)")
+    elif len(said.split()) > BACKGROUND_MAX:
+        advice.append(f"its Background is {len(said.split())} words; two to four sentences do")
+    if not t.props.get("wiki_articles"):
+        advice.append("no wiki article named: give the one or two you read, or none (sbmap set <map> <NNN> wiki=...)")
+    return advice
+
+
 def done_when_form(done):
     """Why a `## Done when` text is not the form a ticket is ready in (no numbered list, a line with no prover, two
     provers): one sentence a reason, each naming its line. [] for an empty text and for a good one."""
@@ -3820,7 +3900,7 @@ def cmd_ready(args):
         text = t.path.read_text(encoding="utf-8")  # the file as it is now, never a cached body
         reasons = not_ready(text) + names_no_paths(t)
         rows.append({"map": m.rel_name, "num": t.num, "title": t.title, "status": t.status, "ready": not reasons,
-                     "not_ready": reasons, "advice": done_when_advice(text), "file": str(t.path)})
+                     "not_ready": reasons, "advice": done_when_advice(text) + context_advice(t), "file": str(t.path)})
     if "--json" in args:
         print(json.dumps(rows, indent=1))
         return

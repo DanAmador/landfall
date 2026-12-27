@@ -817,11 +817,24 @@ def _wiki(t, deadline):
     return r.stdout.strip()
 
 
+def _background(t):
+    """The ticket's `## Background` (how this part works today and why) as the brief's block; "" when it has none.
+    Read from the ticket file, not its row: a row's shape is the hub's contract, and a hub on older code refuses a new key."""
+    try:
+        text = Path(str(t.get("file") or "")).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    m = re.search(r"^## Background[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    said = m.group(1).strip() if m else ""
+    return ("## Background\nHow this part works today, by the ticket's writer; the code wins where they disagree.\n"
+            + said + "\n") if said else ""
+
+
 def _with_wiki(text, t, deadline):
-    """A ticket's filled brief with what the wiki already knows for it, before its `Files you own` line (at the
+    """A ticket's filled brief with its Background and what the wiki already knows for it, before its `Files you own` line (at the
     end when it has none). The block is put in here, not through a {name} of the template: a hub still running
     older code reads the same template file and cannot fill a name it does not know."""
-    block = _wiki(t, deadline)
+    block = "\n".join(b for b in (_background(t), _wiki(t, deadline)) if b)
     if not block:
         return text
     i = text.find("\nFiles you own:")

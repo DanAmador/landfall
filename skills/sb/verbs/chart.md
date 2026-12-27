@@ -19,7 +19,7 @@ later run alone. This replaces the wayfinder skill's *Chart the map*: load no ot
    on the one you recommend. Say in one line which choices were challenged and which rung won.
 4. **Initialize the map:** `sbmap init <repo>/<effort> --title "<title>" --why "<why, in the owner's words>" --said "<owner's dictation, verbatim>" --destination "<dest>" --done-when "<dw>"`. Its `--why` becomes the map's `## In plain words`.
 5. **Author tickets:**
-   `sbmap new <map> --title "<title>" --why "<problem → what changes, plain words>" --type <type> --question "<question>" --done-when "<done-when>" [--out "<what it leaves alone>"] [--said "<owner's words>"] [--blocked-by 624,625] [--paths a,b] [--names a,b] [--tier smart] [--check owner] [--not-decided "<open question>"]`
+   `sbmap new <map> --title "<title>" --why "<problem → what changes, plain words>" --type <type> --background "<how it works today, and why>" --wiki <article>[,<article>]|none --question "<question>" --done-when "<done-when>" [--out "<what it leaves alone>"] [--said "<owner's words>"] [--blocked-by 624,625] [--paths a,b] [--names a,b] [--tier smart] [--check owner] [--not-decided "<open question>"]`
    - **Title**: one sentence on what is true once it is done, about 60 characters; the rest goes in `--why`.
    - `--why`, `--said` and `--out` follow [SKILL.md](../SKILL.md#every-ticket-and-map-says-why-in-the-owners-words).
    - Refused because an open ticket reads the same: open it. The same problem goes on that ticket
@@ -31,7 +31,16 @@ later run alone. This replaces the wayfinder skill's *Chart the map*: load no ot
      it changes, and `sem impact <name>` for what reaches it. `sbmap lanes` runs tickets side by
      side only when their paths share nothing, so a file left off is a conflict at landing; a
      ticket without paths runs alone. The paths also pick the wiki articles its worker starts
-     with (`sbmap show <map> <NNN> --wiki`): without them only the title's words do.
+     with, after the ones `--wiki` names (`sbmap show <map> <NNN> --wiki`).
+   - `--background`: **the problem must make sense to someone who has never seen this part.** Two to
+     four plain sentences: what this part does today, why it is built that way, and what each project
+     word in the Question means ("the status list: the effects now on a body"). What to change stays
+     in the Question; measurements and evidence links do too.
+   - `--wiki`: the one or two articles that explain this part, or `none`. Find them with
+     `sbmap wiki covers <paths> --repo-root <repo>` and `sbmap wiki find <nouns> --project <repo>`,
+     read them (`sbmap wiki show`), and check what you use against the code: most articles rest on
+     files that changed since. Never name one you did not read. One that is wrong is not linked:
+     say what is wrong in the chat, for the next `/sb learn`. The worker gets these first.
    - `--names`: every function or class the ticket changes, found with `sem find`.
    - Structural decisions are `architecture` tickets.
      One resolves only with a written `## Contract` (`--contract`, or `sbmap set ... contract=...`): the
@@ -137,6 +146,8 @@ later run alone. This replaces the wayfinder skill's *Chart the map*: load no ot
    title + why (`sbmap info <map>`), nothing else, and fix what fails before step 10:
    - [ ] The owner's words are quoted (`--said`) wherever they gave a reason.
    - [ ] Each why says the problem and what the owner will see, in plain words: no class names, internal codes or bare ticket numbers (a measurement with its unit is fine).
+   - [ ] Each task has a Background a newcomer can follow, with every project word in its Question
+         explained, and names the wiki articles its writer read, or `none`.
    - [ ] Each Done-when is a numbered list of two to four items, one claim each; every `Command:`
          item names a test or a command; an Editor check is its own `In Play:` item, and any other
          looking is a `--check owner` ticket of its own.

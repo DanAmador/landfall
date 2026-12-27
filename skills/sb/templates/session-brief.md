@@ -24,7 +24,7 @@ Done when: {done_when}
 These commands must all exit 0 when you finish:
 {checks}
 
-- If this brief has no "What the wiki already knows" section, run `{sbmap} show {map} {num3} --wiki` before you read code and read the articles it lists (each line gives its command; no list means the wiki has nothing for it). The code wins where they disagree: say so under `## Learned` in your report.
+- If this brief has no "What the wiki already knows" section, run `{sbmap} show {map} {num3} --wiki` before you read code and read the articles it lists (each line names its file; no list means the wiki has nothing for it). The code wins where they disagree: say so under `## Learned` in your report.
 - To find or read code: {search_rule}
 - Before you add a function, `sem find` its name and the plain word for what it does. The review fails a copy of code the repo already has: call or extend that code.
 - Verify your own change before you commit, by this repo's own rules (the verification section of its AGENTS.md or CLAUDE.md): run only the tests that cover what you changed (the test file or the one test, never a whole suite: the hub runs that when your work lands), or add one that proves the Done when where the repo allows tests; where it forbids them, use the checks it names instead. Put each command you ran and its result (counts, exit code) in your report under `## Self-checks`.
@@ -53,7 +53,7 @@ The bundle's rule: one commit per ticket, in the order above, each naming its ow
 Test in this checkout and with the editor or dev server already running for it: never open a second copy.
 To compare with a clean tree (before and after, say), never `git stash`, `checkout`, `restore`, `reset --hard`, `switch` or `rebase`: add a throwaway worktree (`git worktree add --detach /tmp/clean-tree HEAD`), run there, and `git worktree remove --force` it after.
 
-- If this brief has no "What the wiki already knows" section, run `{sbmap} show {map} <its number> --wiki` before you read code and read the articles it lists, once per ticket (each line gives its command; no list means the wiki has nothing for it). The code wins where they disagree: say so under `## Learned` in your report.
+- If this brief has no "What the wiki already knows" section, run `{sbmap} show {map} <its number> --wiki` before you read code and read the articles it lists, once per ticket (each line names its file; no list means the wiki has nothing for it). The code wins where they disagree: say so under `## Learned` in your report.
 - To find or read code: {search_rule}{reread}
 - Before you add a function, `sem find` its name and the plain word for what it does. The review fails a copy of code the repo already has: call or extend that code.
 - Verify each ticket's change before you commit it, by this repo's own rules (the verification section of its AGENTS.md or CLAUDE.md): run only the tests that cover what you changed (the test file or the one test, never a whole suite: the hub runs that when your work lands), or add one that proves the Done when where the repo allows tests; where it forbids them, use the checks it names instead. Put each command you ran and its result (counts, exit code) in that ticket's report under `## Self-checks`.

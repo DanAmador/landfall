@@ -8,6 +8,10 @@ paths>.
 
 <the ticket file's full body, or its path if the brief would exceed ~4k tokens>
 
+## Background
+
+<the ticket's `## Background`, verbatim; leave the section out when it has none>
+
 ## What the wiki already knows
 
 <the block `sbmap show <map> <NNN> --wiki` ends with, verbatim; leave the section out when it prints none>

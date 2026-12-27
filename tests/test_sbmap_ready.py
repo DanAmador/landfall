@@ -150,7 +150,7 @@ class Command(VaultCase):
         self.assertEqual([r["not_ready"] for r in self.ready()], [[why], []])
 
     def test_ready_prints_advice_and_still_counts_the_ticket_ready(self):
-        self.new("An old one", GOOD.replace("\n", "\\n"))
+        self.new("An old one", GOOD.replace("\n", "\\n"), "--background", "It is slow today.", "--wiki", "none")
         rewrite_done_when(self.vault, MAP, 1, "1. Command: it is fast enough.")  # written before sbmap refused it
         row = self.ready()[0]
         self.assertEqual((row["ready"], row["not_ready"]), (True, []))
@@ -260,7 +260,7 @@ class Command(VaultCase):
             "2. In Play: four minutes on Island.\n"
             "3. In Play: a 4-minute watch on Workshop."
         )
-        path = self.new("Short watch", twelve.replace("\n", "\\n"))
+        path = self.new("Short watch", twelve.replace("\n", "\\n"), "--background", "Bots stall today.", "--wiki", "none")
         self.assertTrue(path.exists())
         self.assertEqual(self.ready("001")[0]["advice"], [])
 

@@ -84,11 +84,13 @@ place. Every implementer brief quotes it.
 This holds for a brief the hub writes and for one written by hand:
 
 - **In.** `sbmap show <map> <NNN> --wiki` ends with "What the wiki already knows": at most five
-  articles, those resting on the ticket's `paths` first, then ones its title's words find, each with
-  its `sbmap wiki show` command and a mark when not to trust it over the code (a claim marked
+  articles, the ones the ticket's writer chose (`--wiki`) first, then those resting on the ticket's
+  `paths`, then, when the writer chose none, ones its title's words find, each with its file and a
+  mark when not to trust it over the code (a claim marked
   outdated or disputed, or its files changed since it was checked). Paste that block into the brief.
   The worker reads the articles before the code; where they disagree the code wins, and the report
-  says so. A ticket the wiki knows nothing about gets no block.
+  says so. A ticket the wiki knows nothing about, or whose writer said `--wiki none`, gets no block.
+  The ticket's `## Background` goes in the brief just above it.
 - **Out.** A report may hold `## Learned`: zero to three lines, each one thing that stays true
   after the ticket (a trap, a measurement, why the obvious way failed), never progress. Resolving
   keeps them on the ticket (`sbmap resolve … --learned-from <report>`, which the hub passes; by

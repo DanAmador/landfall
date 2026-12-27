@@ -206,7 +206,8 @@ class Bridge(VaultCase):
         self.open_ticket(8, "Follow links in a note", "src/links.py,src/deep/")
         out = self.sb("show", "semantra/plugin", "8", "--wiki").stdout
         self.assertIn("## What the wiki already knows\nRead these before the code. The code wins where they disagree", out)
-        self.assertRegex(out, r"- Links: S\. Read: `python3 \S+sbmap\.py wiki show wiki/semantra/obsidian/links`\n")
+        self.assertRegex(out, r"- Links: S\. Read: `/\S.*/wiki/semantra/obsidian/links\.md`\n")
+        self.assertTrue(Path(out.split("Read: `")[1].split("`")[0]).is_file())  # a file: the guard refuses `sbmap wiki`
         self.assertNotIn("Folders", out)   # shares only a folder, and none of the title's words
         self.assertNotIn("Elsewhere", out)
         self.assertEqual(self.sb("wiki", "known", "semantra/plugin", "8").stdout, out[out.index("## What the wiki"):])
@@ -245,9 +246,64 @@ class Bridge(VaultCase):
         self.write(path, self.read(path) + "\n> [!warning] Outdated (2026-01-02)\n> It was so.\n")
         self.open_ticket(8, "Follow links", "src/links.py,src/same.py")
         out = self.sb("wiki", "known", "semantra/plugin", "8").stdout
-        self.assertRegex(out, r"obsidian/links` \(trust the code over it: its files changed since it was checked\)\n")
-        self.assertRegex(out, r"obsidian/same`\n")
-        self.assertRegex(out, r"obsidian/old` \(trust the code over it: it has a claim marked outdated or disputed\)\n")
+        self.assertRegex(out, r"obsidian/links\.md` \(trust the code over it: its files changed since it was checked\)\n")
+        self.assertRegex(out, r"obsidian/same\.md`\n")
+        self.assertRegex(out, r"obsidian/old\.md` \(trust the code over it: it has a claim marked outdated or disputed\)\n")
+
+    def file_ticket(self, *extra, title="The zebra crossing counts stripes", ok=True):
+        return self.sb("new", "semantra/plugin", "--title", title, "--why", "w", "--question", "Q", "--paths",
+                       "src/links.py", "--done-when", "1. Command: `x`.", "--not-a-duplicate", "--no-sync", *extra, ok=ok)
+
+    def test_the_articles_a_ticket_names_come_first_and_stop_the_guess_by_title(self):
+        self.article("links", "src/links.py")
+        self.article("zebra-crossing")
+        self.article("lions")
+        r = self.file_ticket("--wiki", "semantra/obsidian/lions")
+        self.assertNotIn("no --wiki given", r.stderr)
+        self.assertIn('wiki_articles:\n  - "[[wiki/semantra/obsidian/lions|Lions]]"\n', Path(r.stdout.splitlines()[0]).read_text(encoding="utf-8"))
+        out = self.sb("wiki", "known", "semantra/plugin", "8").stdout
+        self.assertRegex(out, r"(?s)- Lions \(chosen by the ticket\): S\..*\n- Links: S\.")
+        self.assertNotIn("Zebra", out)
+        self.sb("set", "semantra/plugin", "8", "wiki=none", "--no-sync")
+        self.assertEqual(self.sb("wiki", "known", "semantra/plugin", "8").stdout, "")  # the writer said nothing fits
+        self.sb("set", "semantra/plugin", "8", "wiki=", "--no-sync")
+        self.assertIn("Zebra", self.sb("wiki", "known", "semantra/plugin", "8").stdout)
+
+    def test_a_ticket_filed_with_no_wiki_is_told_what_may_fit_and_a_wrong_name_is_refused(self):
+        self.article("links", "src/links.py")
+        r = self.file_ticket()
+        self.assertIn("no --wiki given", r.stderr)
+        self.assertIn("- Links: S.", r.stderr)
+        for bad in ("semantra/obsidian/nope", "raw/semantra/obsidian/links-raw", "../../etc/hosts"):
+            self.assertIn("is no wiki article", self.file_ticket("--wiki", bad, title="Another", ok=False).stderr)
+        self.assertEqual(len(list(self.vault.glob("wayfinder/semantra/plugin/issues/00[89]*"))), 1)  # nothing written
+
+    def test_a_background_reaches_the_ticket_the_brief_and_the_readiness_advice(self):
+        import json
+        self.article("links", "src/links.py")
+        self.file_ticket("--background", "Links are read once, at start.\\nThat keeps opening fast.", "--wiki", "semantra/obsidian/links")
+        said = "## Background\n\nLinks are read once, at start.\nThat keeps opening fast.\n\n## Question\n"
+        note = next(self.vault.glob("wayfinder/semantra/plugin/issues/008*"))
+        self.assertIn(said, note.read_text(encoding="utf-8"))
+        self.assertIn("## Background\nLinks are read once", self.sb("show", "semantra/plugin", "8").stdout)
+        sys.path.insert(0, str(SBMAP.parent))
+        self.addCleanup(sys.path.remove, str(SBMAP.parent))
+        import sbqueue
+        row = next(r for r in json.loads(self.sb("tickets", "--json").stdout) if r["num"] == 8)
+        self.assertNotIn("background", row)  # the row's shape is the hub's contract
+        with mock.patch.dict(os.environ, {"SB_VAULT": str(self.vault)}):
+            brief = sbqueue.brief(row, "bg", "/runs", "/repo", "main")
+        self.assertRegex(brief, r"(?s)## Background\n.*Links are read once.*## What the wiki already knows\n.*\nFiles you own:")
+
+        def advice():
+            return json.loads(self.sb("ready", "semantra/plugin", "8", "--json").stdout)[0]
+        self.assertEqual((advice()["advice"], advice()["ready"]), ([], True))
+        self.sb("set", "semantra/plugin", "8", "background=" + "word " * 130, "--no-sync")
+        self.assertIn("130 words", advice()["advice"][0])
+        self.sb("set", "semantra/plugin", "8", "background=", "wiki=", "--no-sync")
+        self.assertNotIn("## Background", note.read_text(encoding="utf-8"))
+        self.assertEqual([a.split(":")[0] for a in advice()["advice"]], ["no Background", "no wiki article named"])
+        self.assertTrue(advice()["ready"])  # advice never keeps a ticket off the queue
 
     def test_a_wiki_that_fails_gives_no_block_and_never_fails_the_show_or_the_brief(self):
         self.article("links", "src/links.py")
@@ -260,7 +316,7 @@ class Bridge(VaultCase):
         with mock.patch.dict(os.environ, {"SB_VAULT": str(self.vault)}):
             brief = sbqueue.brief(row, "bg", "/runs", "/repo", "main")
             self.assertIn("## What the wiki already knows\nRead these before the code.", brief)
-            self.assertIn("- Links: S. Read: `python3 ", brief)
+            self.assertIn("- Links: S. Read: `/", brief)
             self.assertIn("`## Learned`: zero to three lines", brief)
             # the template's own line, for a hub still on code from before the block: it names only what that code fills
             self.assertRegex(brief, r'- If this brief has no "What the wiki already knows" section, run `python3 \S+sbmap\.py show semantra/plugin 008 --wiki`')

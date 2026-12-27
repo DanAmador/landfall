@@ -48,7 +48,7 @@ Report once at the start and once at the end: `python3 ~/.claude/skills/sb/scrip
 working|blocked|done --note "<commit or blocker>"`; `<run name>` is the folder of your report path.
 
 When the brief has "What the wiki already knows", read those articles before the code (each line
-gives its command). The code wins where they disagree: say so under `## Learned`.
+names its file). "Background" is how this part works today, by the ticket's writer. The code wins where they disagree: say so under `## Learned`.
 
 Write the report path from the brief: the commit sha, each check run with its result and counts,
 what you could **not** verify and why, every ruling you made, files touched. Add `## Learned` when

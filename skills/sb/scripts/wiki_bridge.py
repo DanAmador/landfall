@@ -341,13 +341,19 @@ were are was not and the for but you one two all any can off out own too very ne
 
 
 def known(m, t, sb, wb):
-    """[{note, title, summary, mark}] for ticket `t` of map `m`, at most KNOWN_MAX: the articles of the map's
+    """[{note, title, summary, mark, chosen}] for ticket `t` of map `m`, at most KNOWN_MAX. First the articles its
+    writer chose (`wiki_articles`; "none" there: nothing fits, so nothing is guessed). Then the articles of the map's
     project (and `general`) that rest on the ticket's `paths` (a shared file, or a shared folder and a word of
-    the title), the closest first, then, when those are fewer than KNOWN_ENOUGH, the ones the title's words find. `mark` says when not to trust the article over the code:
+    the title), the closest first, then, when those are fewer than KNOWN_ENOUGH, the ones the title's words find (never
+    beside a writer's choice). `mark` says when not to trust the article over the code:
     it has an Outdated or Disputed claim, or the files it rests on changed in the map's repo since it was checked."""
     import contextlib
     import io
     import subprocess
+    chosen = t.props.get("wiki_articles") or []
+    if chosen == "none":
+        return []
+    chosen = [p for p in map(wb.link_path, chosen if isinstance(chosen, list) else [chosen]) if p]
     project, root = m.rel_folder.parts[0], Path(str(m.props.get("repo") or "")).expanduser()
     root = root if str(m.props.get("repo") or "") and (root / ".git").exists() else None
 
@@ -361,7 +367,7 @@ def known(m, t, sb, wb):
     words = [w for w in dict.fromkeys(re.findall(r"[A-Za-z][\w-]{3,}", t.title.lower())) if w not in SMALL][:8]
     rests, scored = {}, []
     for n in wb.articles():
-        if n.kind != "article" or not wb.in_scope(n.path, project):
+        if n.kind != "article" or not (n.path in chosen or wb.in_scope(n.path, project)):
             continue
         raws = [x for x in wb.raw_sources(n) if not repo or wb.same_repo(x, repo)]
         mine = {wb.repo_path(p) for p in wb.text_list(n, "paths") or [p for x in raws for p in wb.text_list(x, "paths")]}
@@ -373,8 +379,9 @@ def known(m, t, sb, wb):
         # a folder reaches many articles: one that shares no file with the ticket and none of its title's words is left out
         if near and (hits or any(p == a for p in given for a in mine)):
             scored.append((near, hits, str(n.props.get("updated") or ""), n.path))
-    picked = [x[-1] for x in sorted(scored, key=lambda x: x[:3], reverse=True)][:KNOWN_MAX]
-    if len(picked) < KNOWN_ENOUGH and words:
+    picked = [x[-1] for x in sorted(scored, key=lambda x: x[:3], reverse=True)]
+    picked = [*(p for p in chosen if p in rests), *(p for p in picked if p not in chosen)][:KNOWN_MAX]
+    if len(picked) < KNOWN_ENOUGH and words and not chosen:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):  # --words: plain word match, never Semantra's index inside a dispatch
             wb.cmd_find([*words, "--words", "--project", project, "--limit", str(KNOWN_MAX * 3)])
@@ -394,7 +401,7 @@ def known(m, t, sb, wb):
         if root and anchor and mine and git("diff", "--quiet", anchor, "HEAD", "--", *sorted(mine))[0] == 1:
             marks.append("its files changed since it was checked")
         rows.append({"note": sb.rel(p)[:-3], "title": n.title, "summary": " ".join(str(n.props.get("summary") or "").split()),
-                     "mark": "; ".join(marks)})
+                     "mark": "; ".join(marks), "chosen": p in chosen})
     return rows
 
 
@@ -424,6 +431,7 @@ def known_block(m, t, sb, wb, seconds=KNOWN_SECONDS):
             signal.signal(signal.SIGALRM, old)
     if not rows:
         return ""
-    lines = [f"- {r['title']}: {r['summary'][:220]} Read: `python3 {Path(sb.__file__).resolve()} wiki show {r['note']}`"
+    # the file, not `sbmap wiki show`: the worker guard refuses every `sbmap wiki` command
+    lines = [f"- {r['title']}{' (chosen by the ticket)' if r['chosen'] else ''}: {r['summary'][:220]} Read: `{sb.VAULT / r['note']}.md`"
              + (f" (trust the code over it: {r['mark']})" if r["mark"] else "") for r in rows]
     return "\n".join([KNOWN_HEAD, KNOWN_RULE, *lines]) + "\n"
