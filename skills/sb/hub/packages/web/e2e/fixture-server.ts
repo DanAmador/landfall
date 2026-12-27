@@ -591,7 +591,11 @@ createServer((req, res) => {
       res.end(svg(new URL(req.url ?? "", "http://x").searchParams.get("name") ?? ""));
       return;
     }
-    if (req.method === "GET" && path === "/api/tickets") { send(res, 200, Tickets.parse(addLinks("GET /api/tickets", [...tickets().filter((t) => !ruled.has(`${t.map}#${String(t.num)}`)), ...steerRows(), ...bareRows()], ctx)).map((t) => ({ ...t, queued: queue.items.some((i) => i.key === `${t.map}#${String(t.num)}`) }))); return; }
+    if (req.method === "GET" && path === "/api/tickets") {
+      if (idle) { send(res, 200, []); return; }
+      send(res, 200, Tickets.parse(addLinks("GET /api/tickets", [...tickets().filter((t) => !ruled.has(`${t.map}#${String(t.num)}`)), ...steerRows(), ...bareRows()], ctx)).map((t) => ({ ...t, queued: queue.items.some((i) => i.key === `${t.map}#${String(t.num)}`) })));
+      return;
+    }
     if (req.method === "GET" && path === "/api/__vault") { send(res, 200, { vault }); return; }
     if (req.method === "GET" && path === "/api/map") {
       const which = new URL(req.url ?? "", "http://x").searchParams.get("map");

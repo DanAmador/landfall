@@ -175,9 +175,10 @@ test("on a phone To do starts with its first row on the first screen", async ({ 
 
 test("with nothing running and nothing waiting Home says so and offers Start a run", async ({ page, request }) => {
   // stop the live run with nothing at work: the fixture ends it at once
+  await expect(await request.post("/api/__idle")).toBeOK();
+  const tickets = page.waitForResponse((response) => response.url().endsWith("/api/tickets") && response.ok());
   await page.goto("/next/");
-  await request.post("/api/__idle");
-  await page.reload();
+  expect(await (await tickets).json()).toEqual([]);
   await expect(page.getByTestId("run-head")).toContainText("No run is live");
   await expect(page.getByTestId("run-start")).toBeEnabled();
   await expect(page.getByLabel(/ waiting$/)).toHaveCount(0);
