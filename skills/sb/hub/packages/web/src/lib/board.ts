@@ -447,8 +447,6 @@ export function hubLines(queue: HubFields, agents: State["agents"] = {}): { text
     if (!a.agent.startsWith("unity-dialog:")) continue;
     out.push({ text: `${a.note ?? "Unity shows a window: click it"}. ${folder(a.agent.slice("unity-dialog:".length))}'s Unity work waits until then`, bad: true });
   }
-  const failing = tickErrorLine(queue.tick_error);
-  if (failing !== null) out.push({ text: `${failing.title}: ${failing.detail}`, bad: true });
   const u = queue.hub_update;
   if (u !== undefined && u.changes > 0) {
     const n = u.changes === 1 ? "1 change" : `${String(u.changes)} changes`;

@@ -19,6 +19,7 @@ import { CommandMenu, JobDialog, MessageDialog, type Dialogs } from "./CommandMe
 import { tally } from "./bits.tsx";
 import { BoardContext, type BoardData } from "./context.tsx";
 import { Breadcrumb, MenuButton, SidebarColumn, SidebarSheet, useOpenRest } from "./Sidebar.tsx";
+import { AgentsView, warning } from "./AgentsView.tsx";
 import { HistoryView } from "./HistoryView.tsx";
 import { HomeView } from "./HomeView.tsx";
 import { SessionSheet } from "./SessionPanel.tsx";
@@ -57,7 +58,7 @@ function openRow(ev: KeyboardEvent, el: HTMLElement | null): void {
   go?.click();
 }
 
-const VIEW_WORDS: Readonly<Record<View, string>> = { home: "Home", history: "History" };
+const VIEW_WORDS: Readonly<Record<View, string>> = { home: "Home", agents: "Agents", history: "History" };
 
 export function Board(): React.JSX.Element {
   const stateQ = useHubState();
@@ -91,6 +92,7 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
   const tree = sidebarTree(state, tickets, scope, openRest);
   const waits = scopeWaits(allWaits, scope, state);
   const alerts = waits.count;
+  const low = warning(state);
   // the projects with something waiting, counted before the page is narrowed, for the To do tab's project chips
   const waitProjects = tally([...allWaits.failed, ...allWaits.done].map((i) => itemProject(i, ix.byKey.get(i.key))).concat(allWaits.tickets.map((t) => projOf(t.map))));
 
@@ -227,6 +229,12 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
                       {alerts}
                     </span>
                   )}
+                  {v === "agents" && low !== null && (
+                    <>
+                      <span data-testid="agents-dot" title={low} className="size-2 rounded-full bg-warn" aria-hidden />
+                      <span className="sr-only">{`, ${low}`}</span>
+                    </>
+                  )}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -253,6 +261,9 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
           <TicketsUnread read={state.tickets_read} unread={down ? null : unread} now={state.now} />
           <TabsContent value="home" className="outline-none">
             <HomeView w={waits} projects={waitProjects} />
+          </TabsContent>
+          <TabsContent value="agents" className="outline-none">
+            <AgentsView />
           </TabsContent>
           <TabsContent value="history" className="outline-none">
             <HistoryView />

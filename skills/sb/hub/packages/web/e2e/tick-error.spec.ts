@@ -1,7 +1,6 @@
 /**
  * The queue loop failing (ticket 224), on a real hub: its queue loop runs with every pass forced to raise. The board,
- * its reads sent to that hub, shows one red line above the queue and the Status fold-out names the error, until a
- * pass ends well.
+ * its reads sent to that hub, says it once, in red, in the run's head, until a pass ends well.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -63,21 +62,16 @@ async function onRealHub(page: Page): Promise<void> {
   });
 }
 
-test("a failing queue loop shows one red line and the Status fold-out names the error; screenshots", async ({ page }) => {
+test("a failing queue loop is said once, in red, in the run's head, with the error; screenshots", async ({ page }) => {
   await onRealHub(page);
   await expect.poll(async () => ((await (await fetch(`http://127.0.0.1:${String(port)}/api/state`)).json()) as { queue: { tick_error?: unknown } }).queue.tick_error, { timeout: 30_000 }).toBeDefined();
   await page.goto("/next/?view=run");
-  const line = page.getByTestId("hub-update");
+  const line = page.getByTestId("tick-error");
   await expect(line).toHaveCount(1);
-  await expect(line).toContainText(/^queue loop failing since \d\d:\d\d.*KeyError: 'session-brief.md names tickets/);
+  await expect(line).toContainText(/^queue loop failing since \d\d:\d\d[\s\S]*KeyError: 'session-brief.md names tickets/);
   await expect(line).toHaveClass(/text-destructive/);
-  await page.getByTestId("status-button").click();
-  await expect(page.getByTestId("tick-error-fold")).toContainText("KeyError: 'session-brief.md names tickets");
-  await expect(page.getByTestId("tick-error-fold")).toBeVisible();
-  await page.waitForTimeout(400);
+  await expect(page.getByTestId("hub-update")).toHaveCount(0); // once on the page
   const dir = process.env.SB_SHOTS;
-  if (dir !== undefined) await page.screenshot({ path: `${dir}/tick-error-status.png` });
-  await page.keyboard.press("Escape");
   if (dir !== undefined) await page.screenshot({ path: `${dir}/tick-error-board.png` });
   // the hub's own log: every line starts with its time
   expect(log.length).toBeGreaterThan(0);
