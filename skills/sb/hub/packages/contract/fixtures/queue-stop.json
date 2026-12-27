@@ -191,14 +191,14 @@
       "shares": {
         "/fixture/repo": 60
       },
-      "version": 39
+      "version": 41
     }
   },
   "contentType": "application/json",
   "request": {
     "key": "repo/one#2",
     "reason": "It edits the wrong checkout.",
-    "version": 38
+    "version": 40
   },
   "route": "POST /api/queue/stop",
   "status": 200
