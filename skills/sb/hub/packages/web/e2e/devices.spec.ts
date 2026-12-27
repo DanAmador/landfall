@@ -8,8 +8,8 @@ const fits = (page: import("@playwright/test").Page): Promise<boolean> => page.e
 
 test("a device is connected, signed in, given a project and removed", async ({ page, request }) => {
   await request.post("/api/__restore", { data: {} });
-  await page.goto("/next/?view=agents");
-  await expect(page.getByTestId("devices-button")).toHaveCount(0);
+  await page.goto("/next/?view=run");
+  await page.getByTestId("devices-button").click();
   const pop = page.getByTestId("devices");
   await expect(pop.getByText("MacBook", { exact: true })).toBeVisible();
   await expect(pop.getByRole("heading", { name: "Where projects run" })).toHaveCount(0);
@@ -62,7 +62,6 @@ test("a device is connected, signed in, given a project and removed", async ({ p
   await expect(flip).toBeFocused();
   await page.setViewportSize({ width: 375, height: 800 });
   await expect.poll(() => fits(page)).toBe(true);
-  await card.scrollIntoViewIfNeeded();
   await expect(card).toBeInViewport();
   await shot(page, "devices-phone");
 

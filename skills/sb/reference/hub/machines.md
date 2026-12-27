@@ -3,10 +3,10 @@
 One hub, one queue, one vault. A project can have its tickets built on another computer on the network; the hub starts
 the worker there over SSH and brings its work back. The checks, the landing and the review stay on the hub's computer.
 
-**On the page**: Agents, under Projects and Devices. It connects a computer by its address (`you@laptop.local`), looks at it
+**On the page**: Devices, beside the run's status. It connects a computer by its address (`you@laptop.local`), looks at it
 over SSH (`hub_devices.py`: does it answer, does it take this computer's key, are Python, git and Claude there, which
 account is Claude signed in to), shows the one command that is missing, and picks which computer each project runs on.
-The account is found by itself. A look is made while the Agents view is open, at most every 5 minutes, or by its check button.
+The account is found by itself. A look is made while the popup is open, at most every 5 minutes, or by its check button.
 The phone page shows the same and changes nothing. `GET /api/devices`; `POST /api/devices/add {host}`, `remove {name}`,
 `check {name}`, `switch {name, on}`, `home {repo, name|null}`, each answering the whole list. The same from a terminal:
 

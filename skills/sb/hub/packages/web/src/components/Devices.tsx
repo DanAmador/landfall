@@ -1,24 +1,42 @@
 /**
- * The Agents view's Devices section: the computers the hub can run tickets on, what each still needs, a way to connect one
+ * The toolbar's Devices popup: the computers the hub can run tickets on, what each still needs, a way to connect one
  * more, and which computer each project runs on.
  */
-import { IconCopy, IconDeviceDesktop, IconDeviceLaptop, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
+import { IconCopy, IconDeviceDesktop, IconDeviceLaptop, IconDevices, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type * as React from "react";
 import type { Device, DeviceProject, DevicesAnswer } from "@sb-hub/contract";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { get, post, READONLY, type PostResult } from "@/lib/api.ts";
 import { plural } from "@/lib/board.ts";
 import { say } from "@/lib/notice.ts";
 import { cn } from "@/lib/utils";
 import { SectionTitle, Toggle } from "./bits.tsx";
 
-export type Change = (send: () => Promise<PostResult<"POST /api/devices/add">>, words?: string) => Promise<boolean>;
+export function Devices(): React.JSX.Element {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="sm" data-testid="devices-button" aria-label="Devices" title="The computers your projects run on">
+          <IconDevices aria-hidden />
+          <span className="hidden lg:inline">Devices</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" data-testid="devices" className="flex max-h-[min(80dvh,48rem)] w-[min(34rem,calc(100vw-1rem))] flex-col gap-4 overflow-y-auto p-3">
+        {open && <DeviceList />}
+      </PopoverContent>
+    </Popover>
+  );
+}
 
-/** Read while the Agents view is open: every second while the hub looks at a device, else every ten. */
-export function Devices({ projects }: { projects: (data: DevicesAnswer, off: boolean, change: Change) => React.ReactNode }): React.JSX.Element {
+type Change = (send: () => Promise<PostResult<"POST /api/devices/add">>, words?: string) => Promise<boolean>;
+
+/** Read while the popup is open: every second while the hub looks at a device, else every ten. */
+function DeviceList(): React.JSX.Element {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -44,8 +62,7 @@ export function Devices({ projects }: { projects: (data: DevicesAnswer, off: boo
   const off = busy || READONLY;
   const none = data.devices.length === 0;
   return (
-    <div data-testid="devices" className="flex flex-col gap-6">
-      {projects(data, off, change)}
+    <>
       <section aria-label="Devices" className="flex flex-col gap-2">
         <SectionTitle
           aside={!READONLY && !none && !adding && (
@@ -60,14 +77,15 @@ export function Devices({ projects }: { projects: (data: DevicesAnswer, off: boo
         <ul className="flex flex-col divide-y rounded-xl border bg-card">
           <li className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2.5 text-sm">
             <IconDeviceDesktop className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="min-w-0 break-words font-medium">{data.here}</span>
+            <span className="min-w-0 truncate font-medium">{data.here}</span>
             <span className="text-xs text-muted-foreground">This Mac: the hub and your notes live here</span>
           </li>
           {data.devices.map((d) => <DeviceCard key={d.name} d={d} pub={data.key} projects={data.projects.filter((p) => p.device === d.name).length} off={off} change={change} />)}
         </ul>
         {!READONLY && (none || adding) && <Connect pub={data.key} off={off} change={change} onDone={() => { setAdding(false); }} />}
       </section>
-    </div>
+      {!none && <Projects data={data} off={off} change={change} />}
+    </>
   );
 }
 
@@ -83,7 +101,7 @@ function DeviceCard({ d, pub, projects, off, change }: { d: Device; pub: string 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="inline-flex min-w-0 items-center gap-2">
           <IconDeviceLaptop className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="break-all font-medium" title={d.host}>{d.name}</span>
+          <span className="truncate font-medium" title={d.host}>{d.name}</span>
         </span>
         <span data-testid="device-state" className="inline-flex items-center gap-1.5 text-xs font-medium">
           <span className={cn("size-2 rounded-full", !d.on ? DOTS.new : d.looking ? "animate-pulse bg-brand" : DOTS[d.state])} aria-hidden />
@@ -225,11 +243,26 @@ function Connect({ pub, off, change, onDone }: { pub: string | null; off: boolea
 
 // ---- which project runs where ----
 
-export function ProjectLine({ p, data, off, change }: { p: DeviceProject; data: DevicesAnswer; off: boolean; change: Change }): React.JSX.Element {
+function Projects({ data, off, change }: { data: DevicesAnswer; off: boolean; change: Change }): React.JSX.Element {
   return (
-    <>
+    <section aria-label="Where projects run" className="flex flex-col gap-2">
+      <SectionTitle>Where projects run</SectionTitle>
+      {data.projects.length === 0 ? <p className="text-sm text-muted-foreground">No project has tickets yet.</p> : (
+        <ul className="flex flex-col divide-y rounded-xl border bg-card">
+          {data.projects.map((p) => <ProjectLine key={p.path} p={p} data={data} off={off} change={change} />)}
+        </ul>
+      )}
+      <p className="text-xs text-muted-foreground">New tickets of a project start on its device while that is switched on. Finished work comes back to this Mac by itself.</p>
+    </section>
+  );
+}
+
+function ProjectLine({ p, data, off, change }: { p: DeviceProject; data: DevicesAnswer; off: boolean; change: Change }): React.JSX.Element {
+  return (
+    <li data-testid="device-project" data-project={p.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
+      <span className="min-w-0 flex-1 truncate" title={p.path}>{p.name}</span>
       {p.why_not !== null && p.device === null ? (
-        <span className="text-xs text-muted-foreground">This Mac only: {p.why_not}</span>
+        <span className="text-xs text-muted-foreground" title={`It stays here: ${p.why_not}`}>This Mac only</span>
       ) : (
         <select
           aria-label={`Where ${p.name} runs`}
@@ -245,6 +278,6 @@ export function ProjectLine({ p, data, off, change }: { p: DeviceProject; data: 
           {data.devices.map((d) => <option key={d.name} value={d.name}>{d.on ? d.name : `${d.name} (off)`}</option>)}
         </select>
       )}
-    </>
+    </li>
   );
 }

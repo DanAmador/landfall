@@ -9,6 +9,7 @@ import { setGraphLayout, useGraphLayout, type GraphLayout } from "@/lib/layout.t
 import { setTheme, useTheme } from "@/lib/theme.ts";
 import { cn } from "@/lib/utils";
 import { RunIcon } from "./bits.tsx";
+import { Devices } from "./Devices.tsx";
 import { KeptFolders } from "./KeptFolders.tsx";
 import { PhoneLink } from "./PhoneLink.tsx";
 import { RestartHub, useRestart } from "./Restart.tsx";
@@ -32,6 +33,7 @@ export function Toolbar({ onCommand }: { onCommand: () => void }): React.JSX.Ele
         <RunIcon paused={q.paused} />
         <span className="max-sm:sr-only">{q.paused ? "Resume" : "Pause"}</span>
       </Button>
+      {!IN_WIDGET && <Devices />}
       <Button variant="outline" size="sm" onClick={onCommand} aria-label="Commands" aria-keyshortcuts="Meta+K" className="hidden gap-1 text-muted-foreground sm:inline-flex">
         <IconSearch aria-hidden />
         <kbd className="flex items-center font-sans text-xs">
