@@ -44,6 +44,6 @@ describe("who runs a ticket, from the hub's recorded state", () => {
     const night = read("night/state.json");
     const ran = night.queue.items.find((i) => i.key === "repo/one#1");
     if (ran === undefined) throw new Error("the recorded night has no repo/one#1");
-    expect(who(night.installed, ran)).toEqual({ kind: "claude", program: "Claude Code", model: "sonnet" });
+    expect(who(night.installed, ran)).toEqual({ kind: "claude", program: "Claude Code", model: "opus" });
   });
 });

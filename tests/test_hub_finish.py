@@ -57,34 +57,21 @@ class FinishCase(WorktreeCase):
 
 
 class ReviewShortTest(FinishCase):
-    """Finish it on a ticket the review marked down: landed, flagged, after its one try (ticket 165)."""
-
     def setUp(self):
         super().setUp()
-        self.verdicts = {A: ["not met", "finished"]}
-
-    def marked(self, live=False):
-        """A real run of the ticket until its review marked it down; the run has ended, unless `live`."""
-        if live:
-            self.hub.queue_set([A], self.hub.state()["queue"]["version"])
-            self.hub.night_start(drain=False)
-        else:
-            self.only(1)
-        self.until(lambda: (self.item() or {}).get("flagged"), 120)
-        self.until(lambda: bool(self.hub._night_live()) == live)
-        return self.item()
+        self.verdicts = {A: ["not met", "not met", "not met", "finished"]}
 
     def finishes(self, live):
-        was = self.marked(live)
+        was = self.failed(live)
         ran = len(self.workers())
-        self.assertEqual((ran, was["state"], was["verdict"]), (1, "landed", "not met"))  # no try of the hub's own
+        self.assertEqual((ran, was["verdict"]), (3, "not met"))  # the hub's own tries are spent
         self.assertIn("judged not met", was["note"])
         found = [l for l in Path(was["review"]).read_text().splitlines() if l.startswith("- ") and "not met" in l]
         self.assertTrue(found)
-        shas = [was["commit"]]
+        shas = [f["commit"] for f in was["fails"]] + [was["commit"]]
+        self.assertEqual(len(set(shas)), 3)
         got = self.hub.queue_finish(A)
         self.assertEqual((got["on"], got["commits"], got["waits"]), ("review", shas, not live))
-        self.assertIsNone(self.item().get("flagged"))
         self.start()
         self.until(lambda: len(self.workers()) == ran + 1)
         new = self.workers()[-1]
@@ -92,36 +79,37 @@ class ReviewShortTest(FinishCase):
             self.assertIn(line, new["brief"])
         self.assertEqual(new["model"], "opus")
         self.assertIn("The owner sent this ticket on", new["brief"])
+        self.assertNotIn("third and last try", new["brief"])
         return was
 
-    def test_a_marked_down_ticket_goes_on_from_its_review_in_the_live_run_for_one_try(self):
-        self.verdicts = {A: ["not met"] * 3}
+    def test_a_ticket_whose_tries_are_spent_goes_on_from_its_review_in_the_live_run_for_one_try(self):
+        self.verdicts = {A: ["not met"] * 5}
         was = self.finishes(live=True)
-        self.until(lambda: self.item().get("flagged"))
+        self.until(lambda: self.item()["state"] == "failed")
         now = self.item()
         for _ in range(5):
             self.sup.tick()
-        self.assertEqual(len(self.workers()), 2)  # no further try by itself
-        self.assertTrue(now["note"].startswith("landed, for your review: judged not met"), now["note"])
+        self.assertEqual(len(self.workers()), 4)  # no fifth try by itself
+        self.assertTrue(now["note"].startswith("judged not met by the Opus review after you sent it on"), now["note"])
         kept = now["redo"]["review"]  # the review it was told of is kept beside the new one
         self.assertNotEqual(kept, was["review"])
         self.assertIn("not met", Path(kept).read_text())
-        self.assertEqual(len(self.hub.queue_finish(A)["commits"]), 2)  # and it can be sent on again
+        self.assertEqual(len(self.hub.queue_finish(A)["commits"]), 4)  # and it can be sent on again
 
-    def test_a_marked_down_ticket_of_an_ended_run_goes_on_from_its_review(self):
+    def test_a_ticket_of_an_ended_run_goes_on_from_its_review(self):
         self.finishes(live=False)
         self.until(lambda: self.item()["state"] == "done")
-        self.assertEqual(len(self.workers()), 2)
+        self.assertEqual(len(self.workers()), 4)
 
     def test_no_review_file_is_refused(self):
-        was = self.marked()
+        was = self.failed()
         Path(was["review"]).unlink()
         with self.assertRaisesRegex(ValueError, "press Run again"):
             self.hub.queue_finish(A)
         self.assertEqual(self.queued(), [])
 
     def test_the_command_sends_it_on_and_says_so(self):
-        self.marked()
+        self.failed()
         server = ThreadingHTTPServer(("127.0.0.1", 0), hub_http.make_handler(self.hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -241,7 +229,7 @@ class CheckFailedTest(FinishCase):
         git(self.repo, "worktree", "remove", "--force", was["tree"])
         git(self.repo, "branch", "-D", was["branch"])
         self.refused("nothing to finish: press Run again")
-        self.refused("has no failed or marked-down run", B)  # never ran
+        self.refused("has no failed run", B)  # never ran
         self.refused("not open", "repo/one#99")
 
     def test_a_merge_conflict_is_left_to_the_hub(self):

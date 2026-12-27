@@ -5,7 +5,7 @@ import type { QueueItem, Stage } from "@sb-hub/contract";
 import { problemsOf, type FeedRow } from "./feed.ts";
 import { firstOpen, happened, runsOf, waitWords } from "./tries.ts";
 
-/** What the real hub recorded (tests/test_contract_fixtures.py): two tries that failed, then queued again and landed. */
+/** What the real hub recorded (tests/test_contract_fixtures.py): three tries that failed, then queued again and landed. */
 const recorded = (): QueueItem => {
   const raw = JSON.parse(readFileSync(join(import.meta.dirname, "../../../contract/fixtures/state/stages.json"), "utf8")) as { queue: { items: QueueItem[] } };
   const i = raw.queue.items.find((x) => x.stages !== undefined && x.stages.length > 10);
@@ -16,14 +16,14 @@ const item = (more: Partial<QueueItem>): QueueItem => ({ ...recorded(), stages: 
 const stage = (state: Stage["state"], at: number, n: number, note = "", more: Partial<Stage> = {}): Stage => ({ state, at, try: n, model: "sonnet", agent: "main", note, ...more });
 
 describe("what happened to a ticket", () => {
-  it("reads the recorded item: its newest run's try, then the two failed ones of the run before", () => {
+  it("reads the recorded item: its newest run's try, then the three failed ones of the run before", () => {
     const i = recorded();
     const tries = happened(i, null, 1794528100).filter((r) => r.k === "try");
-    expect(tries.map((t) => [t.n, t.old, t.failed, t.who.model])).toEqual([[1, false, false, "sonnet"], [2, true, true, "sonnet"], [1, true, true, "sonnet"]]);
-    expect(tries.map((t) => t.secs)).toEqual([1, 1, 1]);
-    expect(tries[2]?.end).not.toMatch(/try 1 of 2|000000000/);
-    expect(tries[2]?.end).not.toBe("");
-    expect(runsOf(i.stages ?? []).map((r) => r.length)).toEqual([7, 6]);
+    expect(tries.map((t) => [t.n, t.old, t.failed, t.who.model])).toEqual([[1, false, false, "sonnet"], [3, true, true, "opus"], [2, true, true, "sonnet"], [1, true, true, "sonnet"]]);
+    expect(tries.map((t) => t.secs)).toEqual([1, 1, 1, 1]);
+    expect(tries[3]?.end).not.toMatch(/try 1 of 3|000000000/);
+    expect(tries[3]?.end).not.toBe("");
+    expect(runsOf(i.stages ?? []).map((r) => r.length)).toEqual([10, 6]);
   });
 
   it("counts repeats of one wait on one line, between the tries it stands between", () => {

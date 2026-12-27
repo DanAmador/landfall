@@ -534,11 +534,6 @@ class FeatureFixTest(ReviewUnitCase):
         return next((Path(os.environ["SB_VAULT"]) / "wayfinder" / ONE / "issues").glob("**/{:03d} *.md".format(n))).read_text(
             encoding="utf-8")
 
-    def marked_down(self, key):
-        """Short and in no fix ticket: it stays open, landed and flagged, with no other try (ticket 165)."""
-        item = self.item(key)
-        self.assertEqual((item["state"], item.get("flagged"), "redo" in item), ("landed", True, False), item["note"])
-
     def written(self):
         return [a for a in self.said if a[0] == "new"]
 
@@ -572,7 +567,7 @@ class FeatureFixTest(ReviewUnitCase):
         self.assertEqual(self.item(ONE + "#3")["verdict"], "finished")
         self.assertNotIn("moved to #", self.note(3))
 
-    def test_a_ticket_that_cannot_be_written_or_queued_leaves_each_short_one_marked_down(self):
+    def test_a_ticket_that_cannot_be_written_or_queued_leaves_each_short_one_its_second_try(self):
         def refuse(*a, **kw):
             raise ValueError("the night is stopping: queue again once it has ended")
         for why in ("write", "queue"):
@@ -585,9 +580,9 @@ class FeatureFixTest(ReviewUnitCase):
                 self.review(self.LINES, 1, 2, 3, fit=self.FIT)
                 self.end()
                 self.assertEqual(sorted(self.open()), [1, 2, 4, 5])  # the met one alone is closed; no fix ticket is left open
-                self.assertEqual(self.queued(), [])
+                self.assertEqual(sorted(self.queued()), [1, 2])
                 for n in (1, 2):
-                    self.marked_down("{}#{}".format(ONE, n))
+                    self.assertEqual(self.item("{}#{}".format(ONE, n))["redo"]["findings"], self.LINES[n])
                     self.assertNotIn("moved to #", self.note(n))
 
     def unread_end(self):
@@ -622,9 +617,9 @@ class FeatureFixTest(ReviewUnitCase):
         self.assertEqual(sorted(self.open()), [1, 2, 118, 1180])  # #1181 alone is dropped, #118 is left as it was
         self.assertIn("status: Project.Dropped", self.note(1181))
         self.assertNotIn("Project.Dropped", self.note(118))
-        self.assertEqual(self.queued(), [])
+        self.assertEqual(sorted(self.queued()), [1, 2])
         for n in (1, 2):
-            self.marked_down("{}#{}".format(ONE, n))
+            self.assertEqual(self.item("{}#{}".format(ONE, n))["redo"]["findings"], self.LINES[n])
 
     def test_nothing_to_fix_makes_no_ticket(self):
         self.review({}, 1, 2, 3, fit=self.FINE)
@@ -674,7 +669,7 @@ class FeatureFixTest(ReviewUnitCase):
         self.sup._start_reviews()
         self.assertEqual(len(self.started), 2)
 
-    def test_a_fix_ticket_judged_short_is_marked_down_and_makes_none(self):
+    def test_a_fix_ticket_judged_short_gets_todays_second_try_and_makes_none(self):
         self.review(self.LINES, 1, 2, 3)
         self.end()
         self.claim(6)
@@ -686,16 +681,14 @@ class FeatureFixTest(ReviewUnitCase):
         self.write({6: [open_line]}, 6)
         self.end(fix)
         self.assertEqual((sorted(self.open()), len(self.written())), ([4, 5, 6], 1))
-        self.marked_down(fix)
+        self.assertEqual((self.state_of(fix), self.item(fix)["redo"]["findings"]), ("queued", [open_line]))
 
-    def test_a_map_without_the_setting_marks_each_short_one_down(self):
+    def test_a_map_without_the_setting_keeps_its_second_tries(self):
         FeatureReviewTest.sb("mapset", ONE, "gate=")
         self.hub._fresh_tickets()
         self.review(self.LINES, 1, 2, 3, fit=self.FIT)
         self.end()
-        self.assertEqual((sorted(self.open()), self.written(), self.queued()), ([1, 2, 4, 5], [], []))
-        for n in (1, 2):
-            self.marked_down("{}#{}".format(ONE, n))
+        self.assertEqual((sorted(self.open()), self.written(), sorted(self.queued())), ([1, 2, 4, 5], [], [1, 2]))
 
     def test_tickets_outside_a_bundle_on_a_stack_give_one_on_the_top_layer_of_theirs(self):
         rows = [{"num": n, "title": "T", "paths": ["a"], "layer": layer, "stack": ["low", "mid", "top"]}

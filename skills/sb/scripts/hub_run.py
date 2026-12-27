@@ -136,8 +136,6 @@ class RunResult(TypedDict):
     look: NotRequired[LookNote]
     unreviewed: NotRequired[str]  # failed: its commit landed but its review could not start (why)
     unclosed: NotRequired[bool]  # landed and judged, but every try to close the ticket timed out (see the note)
-    flagged: NotRequired[bool]  # landed, and the review marked it down: it waits for the owner's close
-    wave_flag: NotRequired[str]  # with `wave_held`: its own review marked it down; the note it is flagged with once landed
     compiled: NotRequired[dict[str, Any]]  # a Unity stage's after-landing checks passed: {sha, at} they compiled
     played: NotRequired[dict[str, Any]]  # its integrator played it (verdict works): {sha, at, by, report}
     unplayed: NotRequired[str]  # landed and compiled, but its In Play lines were not played: why; it waits for an integrator
@@ -483,149 +481,6 @@ def _vault() -> Path:
     return Path(os.environ.get("SB_VAULT") or Path.home() / "Documents" / "Second Brain")
 
 
-# ---- the run's hand-review list (ticket 165): one note per ended night, every ticket of it ----
-
-def hand_review_path(night: Mapping[str, Any]) -> Path:
-    """The ended night's list: one note for every repo the night touched."""
-    return _vault() / "wayfinder" / "runs" / "{}-hand-review.md".format(night["id"])
-
-
-def _look_out(item: Mapping[str, Any]) -> str:
-    """What to look out for on one ticket, in two sentences at most: the opening words of its review file (the
-    brief asks the reviewer for them), else its look lines, else its note's first line."""
-    try:
-        text = Path(item.get("review") or "").read_text(encoding="utf-8", errors="replace") if item.get("review") else ""
-    except OSError:
-        text = ""
-    prose: list[str] = []
-    for line in text.splitlines():
-        line = line.strip()
-        if line.startswith(("- ", "#", "Verdict:")) or prose and not line:
-            break
-        if line:
-            prose.append(line)
-    if prose:
-        return " ".join(re.split(r"(?<=[.!?])\s+", " ".join(prose))[:2])
-    look = (item.get("look") or {}).get("lines") or []
-    if look:
-        return "only you can check: " + "; ".join(re.sub(r"^-\s*", "", l) for l in look[:2])
-    return hub_base.firstline(item.get("note")) or "nothing was said about it"
-
-
-def _ticket_commits(item: Mapping[str, Any], repo: str, key: str) -> list[str]:
-    """The ticket's commits on its repo, newest first: those carrying its `Ticket:` line since its first try's
-    base, else the one commit the item names."""
-    sha = item.get("commit")
-    if not sha:
-        return []
-    base = item.get("first_base") or (item.get("redo") or {}).get("base") or item.get("base_sha")
-    if base and repo:
-        m, _, n = key.rpartition("#")
-        found = hub_git._git(repo, "log", "--format=%H", "--grep=^Ticket: {}/0*{}$".format(re.escape(m), int(n)),
-                             "{}..{}".format(base, sha)).split()
-        if found:
-            return found
-    return [sha]
-
-
-def _queue_again(key: str) -> str:
-    m, _, n = key.rpartition("#")
-    return "python3 {} queue add {} {:03d}".format(shlex.quote(str(hub_base.SBHUB)), m, int(n))
-
-
-def _hand_entry(item: Mapping[str, Any], key: str, title: str) -> tuple[str, list[str]]:
-    """(section, lines) of one ticket of the night's list."""
-    m, _, n = key.rpartition("#")
-    num, repo = "{:03d}".format(int(n)), str(item.get("repo") or "")
-    sbmap = "python3 " + shlex.quote(str(hub_base.SBMAP))
-    sbhub = "python3 " + shlex.quote(str(hub_base.SBHUB))
-    state, sha = item.get("state"), item.get("commit")
-    landed = state == "done" or sbqueue.flagged(item) or state == "failed" and item.get("landed_at")
-    commits = _ticket_commits(item, repo, key)
-    out = ["### {}#{} {}".format(m, int(n), title), "", "Look out for: " + _look_out(item)]
-    if commits:
-        out.append("Commit: " + " ".join(c[:9] for c in commits))
-
-    def command(what: str, line: str) -> None:
-        out.append("- {}: `{}`".format(what, line))
-
-    out.append("")
-    if state != "done":
-        stamp = ""
-        if landed and sha and repo and hub_git._git(repo, "remote", "get-url", "origin").strip():
-            stamp = " --commit {} --repo-root {}".format(sha, shlex.quote(repo))
-        command("Close", '{} resolve {} {} --gist "checked by hand" --answer "Checked by hand{}."{}'.format(
-            sbmap, m, num, ": commit " + sha[:9] if sha else "", stamp))
-    if state == "done":
-        command("Reopen", "{} set {} {} status=open".format(sbmap, m, num))
-    else:
-        command("Reopen (queue another try)", _queue_again(key))
-    if landed and commits and repo:
-        command("Back it out", "git -C {} revert --no-edit {}".format(shlex.quote(repo), " ".join(commits)))
-    tree, branch = item.get("tree"), item.get("branch")
-    if not landed and branch and repo:
-        command("Land its branch", "{} queue land {}#{}".format(sbhub, m, int(n)))
-        command("Drop its branch", "git -C {r} worktree remove --force {t} && git -C {r} branch -D {b}".format(
-            r=shlex.quote(repo), t=shlex.quote(str(tree or "")), b=shlex.quote(branch)))
-    elif not landed and commits and repo:  # it ran in the checkout itself: its commit stays where it was made
-        command("Back it out", "git -C {} revert --no-edit {}".format(shlex.quote(repo), " ".join(commits)))
-    section = ("review" if sbqueue.flagged(item) or state == "failed" and landed else
-               "landed" if landed else "left")
-    return section, out
-
-
-HAND_SECTIONS = (("review", "Landed, for your review"), ("left", "Not landed: left on a branch, or open"),
-                 ("landed", "Landed"), ("skipped", "Not run"))
-
-
-def write_hand_review(night: Mapping[str, Any]) -> Path | None:
-    """Write the ended night's one list: each of its tickets as landed, flagged, left on a branch or not run, with
-    what to look out for and the command to close, reopen or back it out. None when the night had no ticket. The hub
-    closes nothing from it. A note that cannot be written is said on stderr and never stops the hub."""
-    found: dict[str, list[list[str]]] = {}
-    for item in night.get("items") or []:
-        if item.get("kind") != "ticket":
-            continue
-        for key in sbqueue.item_keys(item):
-            title = str(item.get("title") or "") if key == item["key"] else ""
-            if item.get("state") == "skipped":
-                m, _, n = key.rpartition("#")
-                section, lines = "skipped", ["- {}#{} {}: {}. Queue it: `{}`".format(
-                    m, int(n), title, hub_base.firstline(item.get("note")) or "skipped", _queue_again(key))]
-            else:
-                section, lines = _hand_entry(item, key, title)
-            found.setdefault(section, []).append(lines)
-    for row in night.get("not_reached") or []:
-        found.setdefault("skipped", []).append(["- {} {}: the run stopped before it. Queue it: `{}`".format(
-            row["key"], row.get("title") or "", _queue_again(row["key"]))])
-    if not found:
-        return None
-    day = datetime.fromtimestamp(night.get("ended") or time.time()).strftime("%Y-%m-%d")
-    head = ["---", "title: {}, what to review".format(night.get("name") or night["id"]), "date: " + day, "tags:",
-            "  - wayfinder/run", "---", "", "# {}: what to review".format(night.get("name") or night["id"]), "",
-            "> [!summary] In plain words",
-            "> " + ", ".join("{} {}".format(len(found.get(k, [])), w.lower()) for k, w in HAND_SECTIONS) +
-            ". The hub closes nothing from this list: you do.", ""]
-    for k, words in HAND_SECTIONS:
-        if found.get(k):
-            head += ["## " + words, ""]
-            for lines in found[k]:
-                head += lines + ([""] if k != "skipped" else [])
-    path = hand_review_path(night)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text("\n".join(head) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError as e:
-        print("sb hub queue: hand-review list of {}: {}".format(night["id"], e), file=sys.stderr, flush=True)
-        return None
-    return path
-
-
-# ---- small words and files that notes, comments and briefs are made of ----
-
-
 def short_chat(chat: object) -> str:
     """A chat's id as a note names it: a session's uuid cut to its first eight characters."""
     chat = str(chat or "?")
@@ -904,7 +759,7 @@ def media_in(run_folder: str | Path | None, num: int | str) -> list[str]:
 # through TicketRun, so there is one way to run a ticket. Its answer is one result (the contract's
 # RunTicketResult): what happened, and what the queue does next (retry on another model, or wait for a limit) ----
 
-RESULT_STATES = ("done", "failed", "skipped", "retry", "stopped", "recheck", "handed", "chat")
+RESULT_STATES = ("done", "failed", "skipped", "retry", "stopped", "recheck", "redo", "handed", "chat")
 STOP_WHY = {"auth": "when its login expired", "limit": "at its usage limit", "machine": "when its computer failed it"}
 
 
@@ -982,10 +837,11 @@ class TicketRun:
     def result(item: Mapping[str, Any], state: str, note: str, run: Mapping[str, Any] | None = None,
                commit: str | None = None, checks: Iterable[CheckRecord] | None = None, retry: RetryAsk | None = None,
                stop: StopRecord | None = None, model: str | None = None, verdict: str | None = None,
-               review: str | None = None) -> RunResult:
+               review: str | None = None, redo: RedoAsk | None = None) -> RunResult:
         """The one answer of a ticket's run (see RESULT_STATES). `verdict` is the second pass's (finished, partly or
-        not met; None when none ran or it printed none) and `review` its file in the run folder. `redo`: the item's
-        review-driven try, as an older hub queued it (None when it had none)."""
+        not met; None when none ran or it printed none) and `review` its file in the run folder. `redo`: the
+        review-driven try, {commit, verdict, findings, review, base} of the first try; on a `redo` result it is the
+        one just asked for, else the item's (None when it had none)."""
         run = run or {}
         t = run.get("t") or {}
         folder = run.get("folder") or (str(Path(run["log"]).parent) if run.get("log") else None)
@@ -999,7 +855,7 @@ class TicketRun:
                 "report": report if report and os.path.isfile(report) else None, "run": folder,
                 "tree": run.get("tree"), "branch": run.get("branch"), "verdict": verdict,
                 "review": review if review and os.path.isfile(review) else None,
-                "redo": item.get("redo")}
+                "redo": redo if redo is not None else item.get("redo")}
 
     def rebuild_after(self, repo: str | Path, base: str | None, sha: str) -> Any:  # hub_rebuild's Rebuild.after: its thread or None, untyped until its ticket
         """A landed or resolved ticket's commit: rebuild (and restart) when it touched the hub's own code. It is asked
@@ -1229,7 +1085,7 @@ class TicketRun:
         then `landed` (its commit and checks passed and its work landed: its map's second pass judges it once that
         starts, see review_start and review_end; `checked` is the hub's reason), retried, stopped for a limit or a logout, or failed with a
         comment on the ticket. A check that exited 75 could not run: the result is `recheck`, the commit and the
-        claim stay, the worker is not run again. `recheck`: only the checks run again (no stop or retry is
+        claim stay, the worker is not run again. `recheck`: only the checks run again (no stop or opus retry is
         looked for). `to`: the joined chat it goes to (ticket 172): a worktree ticket whose checks pass is `handed`
         to it, rebased but not landed."""
         t = run["t"]
@@ -1424,8 +1280,8 @@ class TicketRun:
     def again(self, item: Mapping[str, Any], run: Mapping[str, Any], reason: str, sha: str | None,
               checks: Sequence[CheckRecord] = ()) -> RunResult:
         """A try that failed (its check, its landing, its time, no commit): `retry`, queued again at the front from
-        its kept work with every try's reason, on the same model, up to TRIES_MAX tries; `failed` for the owner after
-        the last. A stop at a limit
+        its kept work with every try's reason, up to TRIES_MAX tries, from OPUS_FROM on Opus; `failed` for the owner
+        after the last, or once the same failure came SAME_MAX tries in a row with no new commit. A stop at a limit
         or a logout never gets here: it is no try. An item queued only to land (`land_n`, Hub.queue_land) fails at
         once: no worker runs for it. So does one the owner sent on (`finish`, Hub.queue_finish)."""
         if item.get("land_n"):
@@ -1437,6 +1293,8 @@ class TicketRun:
         if item.get("finish"):  # the owner sent it on: one try, whatever the hub's own count says (ticket 352)
             return {**self.fail(item, run, reason + "\nYou sent it on with Finish it, which gives one try: it waits for "
                                 "you.", sha, checks), "fails": fails}
+        last = [(_fail_class(f["why"]) or f["why"], f["commit"]) for f in fails[-hub_usage.SAME_MAX:]]
+        same = len(last) == hub_usage.SAME_MAX and len(set(last)) == 1
         stuck = hub_git.UNDO_FAILED in reason  # its work is still in the checkout: another try would land on top of it
         setup = sbqueue.SETUP_WRONG in reason  # the check can never reach Unity from here: no try changes that (ticket 188)
         asked = reason.startswith(hub_outcomes.NEEDS_YOU)  # only the owner can get it done: no try changes that
@@ -1444,8 +1302,8 @@ class TicketRun:
         not_on = list(item.get("not_on") or [])
         if reason.startswith(UNSAVED_WORK) and run.get("agent") and run["agent"] not in not_on:
             not_on.append(run["agent"])
-        if len(fails) < hub_usage.TRIES_MAX and not stuck and not setup and not asked:
-            model = fails[-1]["model"]
+        if len(fails) < hub_usage.TRIES_MAX and not same and not stuck and not setup and not asked:
+            model = "opus" if len(fails) + 1 >= hub_usage.OPUS_FROM else fails[-1]["model"]
             self.release(item["key"])
             retry: RetryAsk = {"model": model, "reason": reason, "fails": fails, "not_on": not_on}
             return self.result(item, "retry", "try {} of {} failed, try {} {}: {}".format(
@@ -1454,6 +1312,7 @@ class TicketRun:
         why = ("its landing could not be backed out" if stuck else
                "its check is set up wrong, so another try cannot pass" if setup else
                "the worker said only you can get it done" if asked else
+               "the same failure {} tries in a row with no new commit".format(hub_usage.SAME_MAX) if same else
                "{} tries, the most it gets".format(len(fails)))
         every = "\n".join("try {} ({}): {}{}".format(n, f["model"], f["why"], ", commit " + f["commit"][:9]  # pyright: ignore[reportOptionalSubscript]  # guarded by f.get("commit") below
                                                     if f.get("commit") else "") for n, f in enumerate(fails, 1))
@@ -2626,11 +2485,11 @@ class TicketRun:
                    moved: int | None = None) -> RunResult:
         """The result once the second pass ended: `finished` resolves the ticket with its commit; `partly` and `not
         met` leave it open and claimed by nobody, with the findings as a comment and the commit where it landed
-        (result `landed`, `flagged`: it waits for the owner's close); a review that crashed, ran past its limit or wrote no verdict
+        (result `failed`, naming the verdict); a review that crashed, ran past its limit or wrote no verdict
         could not run: `recheck`, the commit and the claim stay and only the review runs again. A review stopped at its
         limit still judges each ticket whose file it had finished: the file is removed when a review starts
         (review_start) and its verdict is its last line. `moved`: the fix ticket that holds this one's open lines
-        already (Supervisor._fix_ticket): judged short it closes, its comment naming that ticket, and is not flagged."""
+        already (Supervisor._fix_ticket): judged short it closes, its comment naming that ticket, with no second try."""
         t = run["t"]
         path = ((rv or {}).get("files") or {}).get(item["key"]) or self.review_file(run, t)
         try:
@@ -2674,32 +2533,59 @@ class TicketRun:
             return self.resolve(item, run, sha, checked, checks, review=path, look=look or None,
                                 look_lines=sbqueue.look_lines(t, judged) if look else None,
                                 reviewed=(rv or {}).get("note"), moved=(verdict, moved))
-        # partly or not met: the review fails nothing and asks for no other try. The work stays, the findings go on the
-        # ticket, and it stays open for the owner's close (`flagged`). No commit is reverted.
-        held = bool(item.get("wave_held"))
-        landed = ("The worker made no commit." if not sha else
-                  "The commit {} waits, held in its wave, and lands with the rest of it.".format(sha[:9]) if held else
-                  "The commit {} is left where it landed.".format(sha[:9]))
+        # partly or not met: one more try with the findings (`redo`), then a third and last one told the tickets
+        # around it (REDOS_MAX); after that, the ticket waits for the owner. Either way the findings go on the ticket
+        # and no commit is reverted.
+        nth = hub_usage.redo_n(item.get("redo"))  # reviews that sent it back before this one
+        sent_on = bool(item.get("finish"))  # the owner's Finish it: one try, then it waits again (ticket 352)
+        first = not sent_on and nth < hub_usage.REDOS_MAX and (item.get("tries") or 0) + 1 < hub_usage.TRIES_MAX  # a redo is a try too
+        if first and path:  # the next try's review writes <num>-review.md afresh: this one is kept beside it
+            kept = Path(path).with_name("{}-review-{}.md".format(int(t["num"]), nth + 1))
+            try:
+                os.replace(path, kept)
+                path = str(kept)
+            except OSError:
+                pass
+        every = [c for c in dict.fromkeys((*hub_usage.redo_commits(item.get("redo")), sha)) if c]
+        commits = [c[:9] for c in every]
+        landed = ("The worker made no commit." if not commits else "The commit {} is left where it landed.".format(
+            commits[0]) if len(commits) == 1 else "Both tries' commits, {} and {}, are left where they landed.".format(
+            *commits) if len(commits) == 2 else "The tries' commits, {} and {}, are left where they landed.".format(
+            ", ".join(commits[:-1]), commits[-1]))
+        # the repo's kind may send it to a pass on main (the integrator plays it), no worker codes it again
+        kind = self.kinds.of(t["repo"])
+        on_main = first and not nth and kind.review_pass(t["repo"], text)
+        nth_try = ("first", "second", "third")[min(nth, 2)]
+        then = ("It goes to a {} pass: the integrator plays it on the main folder, no worker runs.".format(kind.name) if on_main
+                else "It gets one more try with these findings." if first and not nth else
+                "It gets a third and last try, after everything else queued, told these findings and the tickets "
+                "around it." if first else
+                "You sent it on with Finish it, which gives one try: it waits for you again." if sent_on else
+                "That was its {} try: it waits for the owner.".format(nth_try if nth else "second"))
         who = " {}.".format(rv["note"][:1].upper() + rv["note"][1:]) if rv and rv.get("note") else ""  # ticket 290
-        text_c = ("The sb hub's review judged this ticket {} against its Done when ({} on agent {}). {} It waits for "
-                  "your close.{}\n  {}\n  Review: {}").format(
-                      verdict, item.get("model"), run.get("agent"), landed, who,
-                      "\n  ".join(findings) or "(the review lists no item)", path)
+        text_c = "The sb hub's review judged this ticket {} against its Done when ({} on agent {}{}). {} {}{}\n  " \
+                 "{}\n  Review: {}".format(
+                     verdict, item.get("model"), run.get("agent"),
+                     ", after Finish it" if sent_on else ", {} try".format(nth_try) if nth else "" if first else ", second try", landed, then, who,
+                     "\n  ".join(findings) or "(the review lists no item)", path)
         self.sbmap("comment", t["map"], "{:03d}".format(int(t["num"])), "--text", text_c)
         self.sbmap("set", t["map"], "{:03d}".format(int(t["num"])), "review=" + verdict, "--no-sync")
-        note = "landed, for your review: judged {} by the Opus review{}".format(
-            verdict, ": " + not_met[0][2:] if not_met else "")[:2000]
-        if held:  # nothing of it has landed: it goes on with its wave, and is flagged once that lands (_wave_resolve)
-            return {**self.result(item, "landed", note, run, sha, checks, verdict=verdict, review=path),
-                    "checked": checked, "wave_held": True, "wave_clean": True, "wave_flag": note}
-        return self.marked_down(item, run, sha, checked, checks, verdict, path, note)
-
-    def marked_down(self, item: Mapping[str, Any], run: Mapping[str, Any], sha: str | None, checked: str | None,
-                    checks: Sequence[CheckRecord], verdict: str | None, review: str | None, note: str) -> RunResult:
-        """Landed work the review marked down: nobody's claim, open, waiting for the owner's close (`flagged`)."""
         self.release(item["key"])
-        return {**self.result(item, "landed", note, run, sha, checks, verdict=verdict, review=review),
-                "flagged": True, "checked": checked}
+        if first:
+            redo: RedoAsk = {"commit": sha, "verdict": verdict, "findings": not_met or findings,
+                    "review": path, "base": (item.get("redo") or {}).get("base") or item.get("base_sha") or run.get("base")}
+            if nth:
+                redo["n"], redo["commits"] = nth + 1, every
+            if on_main:
+                redo["unity_pass"] = True  # the stored key the board reads
+            note = "judged {} by the Opus review; {}{}".format(
+                verdict, "a {} pass plays it on main".format(kind.name) if on_main else "one more try with its findings" if not nth
+                else "a third and last try, after everything else queued, told the tickets around it",
+                ": " + not_met[0][2:] if not_met else "")
+            return self.result(item, "redo", note[:2000], run, sha, checks, verdict=verdict, review=path, redo=redo)
+        note = "judged {} by the Opus review after {}{}".format(
+            verdict, "you sent it on" if sent_on else "its {} try".format(nth_try if nth else "second"), ": " + not_met[0][2:] if not_met else "")
+        return self.result(item, "failed", note[:2000], run, sha, checks, verdict=verdict, review=path)
 
     def fail(self, item: Mapping[str, Any], run: Mapping[str, Any], reason: str, sha: str | None,
              checks: Sequence[CheckRecord] = ()) -> RunResult:

@@ -155,7 +155,7 @@ describe("the live run", () => {
     const short = items.find((i) => i.state === "failed");
     if (short === undefined) throw new Error("n2 has a failed run");
     const landed = { ...short, landed_at: 1, verdict: "partly" as const };
-    expect(headLine(items.map((i) => (i === short ? landed : i)))).toBe("1 done · 1 landed, for your review · 1 running · 3 next");
+    expect(headLine(items.map((i) => (i === short ? landed : i)))).toBe("1 done · 1 landed, need your look · 1 running · 3 next");
   });
   it("scopes: Everything is the whole run, a project its maps, a map its own", () => {
     const keys = (scope: { project: string; map: string }): string[] => runItems(s("n2"), scope).map((i) => i.key);

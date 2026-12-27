@@ -244,7 +244,7 @@ export function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
               <span className={cn("leading-snug font-medium", live && n.h < NODE_H + 16 ? "line-clamp-1" : "line-clamp-2")}>{n.title}</span>
             </span>
             <span className={cn("flex w-full flex-col", data.about === undefined ? "gap-1" : "gap-0.5")}>
-              <span className={cn("flex items-center gap-1 text-[10px] leading-3", data.report != null && "pr-14")}>
+              <span className="flex items-center gap-1 text-[10px] leading-3">
                 {t !== null && <span className={cn("inline-flex shrink-0", n.state === "running" && "motion-safe:animate-pulse")}><StateGlyph s={n.state} /></span>}
                 <span className={cn("truncate", n.state === "running" && "font-semibold")}>{data.foot ?? footOf(n, mins)}</span>
                 <Place n={n} />

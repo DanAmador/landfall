@@ -36,11 +36,11 @@ test("Not landed lists the failed and the waiting ticket with their reasons, com
   const failed = list.locator("li[data-key='repo/one#1']");
   // its status line says why, from the hub's outcome
   await expect(failed.locator("[data-outcome='failed']")).toHaveText("failed");
-  await expect(failed).toContainText("2 commits on sb/repo-one-001");
+  await expect(failed).toContainText("3 commits on sb/repo-one-001");
   const waiting = list.locator("li[data-key='repo/one#2']");
   await expect(waiting.getByTestId("not-landed-why")).toHaveText("waiting");
   await expect(waiting.getByText("B", { exact: true })).toBeVisible();
-  await expect(waiting).toContainText("2 commits on sb/repo-one-002");
+  await expect(waiting).toContainText("3 commits on sb/repo-one-002");
   await expect(waiting.getByRole("button", { name: "Land", exact: true })).toBeDisabled();
   // the failed run is listed once, not again under Fell short
   await expect(page.getByTestId("home-list").locator("li[data-key='repo/one#1']")).toHaveCount(1);

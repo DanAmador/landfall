@@ -25,7 +25,7 @@ export const BADGE_TONE: Readonly<Record<StatusTone, "ok" | "warn" | "bad" | "br
 
 export interface ItemStatus {
   readonly kind: StatusKind;
-  /** One item: 'landed, for your review'. */
+  /** One item: 'landed, needs your look'. */
   readonly words: string;
   readonly tone: StatusTone;
   readonly action: MainAction;
@@ -34,7 +34,7 @@ export interface ItemStatus {
 /** The words for one item. */
 export const STATUS_WORDS: Readonly<Record<StatusKind, string>> = {
   done: "done",
-  landed: "landed, for your review",
+  landed: "landed, needs your look",
   running: "running",
   asks: "waits for your answer",
   checking: "in checks",
@@ -44,8 +44,8 @@ export const STATUS_WORDS: Readonly<Record<StatusKind, string>> = {
   stopped: "stopped",
 };
 
-/** The words after a count: '2 landed, for your review'. */
-const COUNT_WORDS: Readonly<Record<StatusKind, string>> = { ...STATUS_WORDS, landed: "landed, for your review", asks: "waiting for your answer" };
+/** The words after a count: '2 landed, need your look'. */
+const COUNT_WORDS: Readonly<Record<StatusKind, string>> = { ...STATUS_WORDS, landed: "landed, need your look", asks: "waiting for your answer" };
 
 export const STATUS_TONE: Readonly<Record<StatusKind, StatusTone>> = {
   done: "ok",
@@ -91,15 +91,11 @@ export const stateOf = (o: Outcome): "done" | "failed" | "skipped" => (o === "do
 /** Its work is in the code: the hub ended it failed because the second pass said partly or not met, not because it broke. */
 export const hasLanded = (i: { readonly landed_at?: number | null | undefined }): boolean => (i.landed_at ?? 0) > 0;
 
-/** Landed and marked down by the review: state `landed`, but no check is running on it; it waits for the owner. */
-export const forReview = (i: { readonly state: string; readonly flagged?: boolean | undefined }): boolean => i.state === "landed" && i.flagged === true;
-
 /**
  * Which status an item is in, from what the hub sends: its state and whether its work landed. A map's last run
  * ({state, landed_at}) reads the same way.
  */
-export function statusKind(i: { readonly state: string; readonly landed_at?: number | null | undefined; readonly flagged?: boolean | undefined }): StatusKind {
-  if (forReview(i)) return "landed";
+export function statusKind(i: { readonly state: string; readonly landed_at?: number | null | undefined }): StatusKind {
   switch (i.state) {
     case "done": return "done";
     case "queued": return "next";
@@ -127,7 +123,6 @@ export interface StatusOf {
   readonly commit: string | null;
   readonly landed_at?: number | null | undefined;
   readonly tree?: string | null | undefined;
-  readonly flagged?: boolean | undefined;
   readonly verdict?: string | null | undefined;
   readonly unreviewed?: unknown;
   readonly checked?: string | null | undefined;
@@ -150,9 +145,7 @@ const NO_FAULT_OUTCOMES: readonly (Outcome | undefined)[] = ["interrupted", "no_
 /** Finish it applies (Hub.queue_finish): the review judged the landed work partly or not met, or a check failed and the
  * commit is there. The hub looks again when it is pressed, and says why when it cannot. */
 export function canFinish(i: StatusOf): boolean {
-  if (i.kind !== "ticket") return false;
-  if (forReview(i)) return i.verdict === "partly" || i.verdict === "not met";
-  if (i.state !== "failed") return false;
+  if (i.kind !== "ticket" || i.state !== "failed") return false;
   if (hasLanded(i)) return i.verdict === "partly" || i.verdict === "not met";
   const why = (i.note ?? "").split("\nIt waits for you after ")[0] ?? "";
   if (NO_FAULT_OUTCOMES.includes(i.outcome) || NO_FAULT.test(why.split("\n")[0] ?? "")) return false;
@@ -217,7 +210,7 @@ export function tallyStatus(items: readonly { readonly state: string; readonly l
   return c;
 }
 
-/** '5 done · 1 landed, for your review · 2 running · 1 fell short': the words for the counts, none for a zero. */
+/** '5 done · 1 landed, need your look · 2 running · 1 fell short': the words for the counts, none for a zero. */
 export function statusLine(c: Readonly<Partial<StatusCounts>>, only: readonly StatusKind[] = STATUS_KINDS): string {
   return STATUS_KINDS.filter((k) => only.includes(k) && (c[k] ?? 0) > 0).map((k) => `${String(c[k] ?? 0)} ${COUNT_WORDS[k]}`).join(" · ");
 }

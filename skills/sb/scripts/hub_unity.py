@@ -206,7 +206,8 @@ def unity_failed(res: dict[str, Any]) -> dict[str, Any]:
 
 
 def integrate_model(item: Mapping[str, Any]) -> str:
-    """The integrator's model: Sonnet, or Opus once one of the ticket's earlier Unity stages failed (ticket 196)."""
+    """The integrator's model: Sonnet, or Opus once one of the ticket's earlier Unity stages failed (ticket 196, as
+    OPUS_FROM moves a worker's retries)."""
     return INTEGRATE_RETRY_MODEL if any(f.get("unity") for f in item.get("fails") or []) else INTEGRATE_MODEL
 
 

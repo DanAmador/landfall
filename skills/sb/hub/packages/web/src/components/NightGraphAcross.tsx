@@ -152,7 +152,7 @@ function Bar({ b, d, flash, live, dim }: { b: ChunkBar; d: Drawn; flash: boolean
         style={{ borderLeftColor: b.hue, borderLeftWidth: 6, borderLeftStyle: "solid" }}
       >
         <span className="block w-full truncate leading-snug font-medium">{b.title}</span>
-        <span className={cn("flex w-full items-center gap-1 text-[10px] leading-none", b.report !== null && (d.w > 150 ? "pr-14" : "pr-5"))}>
+        <span className="flex w-full items-center gap-1 text-[10px] leading-none">
           {!held && <span className={cn("inline-flex shrink-0", b.item.state === "running" && "motion-safe:animate-pulse")}><StateGlyph s={b.state} /></span>}
           <span className={cn(held ? "line-clamp-2 leading-[1.15]" : "truncate", b.item.state === "running" && "font-semibold")}>{b.foot}</span>
         </span>

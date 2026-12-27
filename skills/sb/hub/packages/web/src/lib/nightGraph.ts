@@ -13,7 +13,7 @@ import type { MapRoute, Queue, QueueItem, TicketRow, TrailAction } from "@sb-hub
 import { accountOf, ago, CHAT_RUNNER, ESTIMATE, folder, itemInScope, landedShort, itemMapKey, itemTitle, mapTitle, projOf, SILENT, type Scope } from "./board.ts";
 import { mapState, NODE_H, NODE_W, type MapState } from "./map.ts";
 import { actionWords, newestCall } from "./sessions.ts";
-import { forReview, statusLine, tallyStatus, type StatusCounts } from "./status.ts";
+import { statusLine, tallyStatus, type StatusCounts } from "./status.ts";
 
 /** Between rows, and between boxes side by side in a column. */
 export const GAP = 24;
@@ -141,7 +141,7 @@ export function stageTip(i: QueueItem, now: number): Tip | null {
   let last: { state: string; secs: number } | null = null;
   stages.forEach((s, k) => {
     const secs = (stages[k + 1]?.at ?? i.ended ?? now) - s.at;
-    const word = k === stages.length - 1 && (i.state === "failed" || forReview(i)) && landedShort(i) ? "Landed, for your review" : BAND_WORDS[s.state];
+    const word = k === stages.length - 1 && i.state === "failed" && landedShort(i) ? "Landed, needs your look" : BAND_WORDS[s.state];
     const who = whoOf(s);
     const prev = rows[rows.length - 1];
     if (prev !== undefined && last !== null && last.state === s.state && prev.who === who && prev.failed === (failed[k] === true)) {
@@ -185,7 +185,7 @@ export function stageBands(i: QueueItem, top: number, height: number, yAt: (t: n
     const end = stages[k + 1]?.at ?? i.ended ?? now;
     const over = s.state === "done" || s.state === "failed" || s.state === "skipped";
     const y = ys[k] ?? 0;
-    const word = k === n - 1 && (i.state === "failed" || forReview(i)) && landedShort(i) ? "Landed, for your review" : BAND_WORDS[s.state];
+    const word = k === n - 1 && i.state === "failed" && landedShort(i) ? "Landed, needs your look" : BAND_WORDS[s.state];
     return {
       y, h: (ys[k + 1] ?? height) - y,
       tone: failed[k] === true ? "no checks" : boxState({ ...i, state: s.state }, null),
@@ -213,7 +213,6 @@ export function stageBands(i: QueueItem, top: number, height: number, yAt: (t: n
 
 /** The map's own state word for an item, through the map graph's one state function. */
 export function boxState(i: QueueItem, place: number | null): MapState {
-  if (forReview(i)) return mapState({ state: "waits for you", status: "open", place: null }, false);
   switch (i.state) {
     case "queued": return mapState({ state: "ready", status: "open", place }, true);
     case "done": return mapState({ state: "done", status: "resolved", place: null }, true);
@@ -223,7 +222,7 @@ export function boxState(i: QueueItem, place: number | null): MapState {
     default: return mapState({ state: "claimed", status: "claimed", place: null }, true);
   }
 }
-export const outcomeOf = (i: QueueItem): Outcome | null => (forReview(i) ? "landed" : i.state === "done" ? "done" : i.state === "failed" ? (landedShort(i) ? "landed" : "fell short") : i.state === "skipped" ? "stopped" : null);
+export const outcomeOf = (i: QueueItem): Outcome | null => (i.state === "done" ? "done" : i.state === "failed" ? (landedShort(i) ? "landed" : "fell short") : i.state === "skipped" ? "stopped" : null);
 
 /** What the run knows of a ticket besides its queue item: its title and the tickets it comes after (as map#num). */
 export interface TicketInfo {
@@ -439,7 +438,7 @@ export const dayOf = (sec: number): string => new Date(sec * 1000).toDateString(
 export const weekday = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en-GB", { weekday: "short" });
 /** The hub still has it (checks, second pass, a clean checkout, an integrator) and kept no time for it. */
 const WAITING: readonly QueueItem["state"][] = ["landed", "review", "recheck", "unclean", "handed"];
-export const timeless = (i: QueueItem): boolean => i.started == null && i.ended == null && i.landed_at == null && WAITING.includes(i.state) && !forReview(i);
+export const timeless = (i: QueueItem): boolean => i.started == null && i.ended == null && i.landed_at == null && WAITING.includes(i.state);
 export const projectOf = (i: QueueItem): string => (i.kind === "job" ? folder(i.project) : projOf(itemMapKey(i)));
 /** The rows to come by the hub's rules: queued row (0 first) and lane in its column per queued key. */
 export function queueRows(all: readonly QueueItem[], maps: readonly string[], after: (k: string) => string[], atOnce: ReadonlyMap<string, number> | undefined) {
@@ -547,7 +546,7 @@ export function footOf(i: QueueItem, p: number | null): string {
   const held = holdWords(i);
   if (held !== null) return `Held: ${held}`;
   if (p !== null) return `${STATE_WORDS[i.state]} ${String(p)}`;
-  const words = i.runner === CHAT_RUNNER ? (i.state === "running" ? chatRunning(i) : i.state === "done" ? "Done in a chat" : "A chat stopped, still open") : landedShort(i) ? "Landed, for your review" : i.kind === "ticket" && i.handed ? `To integrate · ${i.handed.to}` : STATE_WORDS[i.state];
+  const words = i.runner === CHAT_RUNNER ? (i.state === "running" ? chatRunning(i) : i.state === "done" ? "Done in a chat" : "A chat stopped, still open") : landedShort(i) ? "Landed, needs your look" : i.kind === "ticket" && i.handed ? `To integrate · ${i.handed.to}` : STATE_WORDS[i.state];
   return i.started != null && i.ended != null && i.ended > i.started ? `${words} · ${took(i.ended - i.started)}` : words;
 }
 

@@ -587,7 +587,6 @@ def serve(port: int) -> int:
         supervisor.agy_list_on = supervisor.agy_usage  # `agy models`, once an hour, for the page's list (ticket 367)
         supervisor.tidy_on = supervisor.tidy_async = True  # the hourly tidy of old work folders (ticket 251)
         if (hub_run._vault() / "wayfinder").is_dir():
-            hub.hand_reviews = True  # each ended night's list goes beside the run notes (ticket 165)
             supervisor.note_path = hub_run._vault() / "wayfinder" / "runs" / "hub-now.md"  # pyright: ignore[reportAttributeAccessIssue]  # Supervisor.note_path is None in untyped hub_supervisor
         threading.Thread(target=supervisor.run, daemon=True).start()
     hub_rebuild.crash_question(hub, home)  # three crashes in the last hour put one question on the board (ticket 254)

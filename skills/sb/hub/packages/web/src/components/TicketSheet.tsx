@@ -13,7 +13,7 @@ import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { QueueItem, TicketRow } from "@sb-hub/contract";
 import { addable, agentOf, ago, dur, firstLine, folder, itemProject, itemTitle, liveOf, mapTitle, openState, plainReason, projOf, type RowState, type TicketIndex } from "@/lib/board.ts";
-import { BADGE_TONE, canQueueAgain, forReview, hasLanded, itemStatus, statusKind, workKept, type StatusTone } from "@/lib/status.ts";
+import { BADGE_TONE, canQueueAgain, hasLanded, itemStatus, statusKind, workKept, type StatusTone } from "@/lib/status.ts";
 import { useTicketDetail } from "@/lib/hub.ts";
 import { useDocked } from "@/lib/dock.ts";
 import { setLink, useLink } from "@/lib/link.ts";
@@ -300,7 +300,7 @@ function QueueActions({ itemKey, bare }: { itemKey: string; bare?: boolean }): R
     );
   }
   // its work landed: the main button closes it as it is; Queue it would pay for finished work
-  if (i !== null && hasLanded(i) && (i.state === "failed" || forReview(i))) {
+  if (i !== null && hasLanded(i) && i.state === "failed") {
     return (
       <Wrap title="Its work landed">
         <div className="flex flex-wrap items-center gap-2">
@@ -505,7 +505,7 @@ function TicketActions({ itemKey, mapChecks, lead }: { itemKey: string; mapCheck
   const [err, setErr] = useState<string | null>(null);
   const available: TicketAction[] = t ? ["comment", "done", "drop", ...(t.status === "claimed" ? (["release"] as const) : []), ...(waitingChecks && !changed ? (["recheck"] as const) : []), ...(changed ? (["done_when_accept", "done_when_restore"] as const) : []), "tier", "checks"] : ["comment"];
   const last = lastItem(state.queue.items, state.queue.cleared, itemKey);
-  const failed = last !== null && (last.state === "failed" || last.state === "skipped" || forReview(last));
+  const failed = last !== null && (last.state === "failed" || last.state === "skipped");
   const finish = failed && t !== undefined && itemStatus(last).action === "finish it" && !qv.live.has(itemKey) && addable(t, ix);
   const out: readonly TicketAction[] = !failed ? available : available.filter((a) => a === "done_when_accept" || a === "done_when_restore");
   const menu = !failed ? [] : [...available.filter((a) => !out.includes(a) && a !== "drop"), ...available.filter((a) => a === "drop")];

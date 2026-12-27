@@ -110,18 +110,15 @@ export const clampZoom = (z: number): number => Math.min(6, Math.max(1, Math.rou
 export const sortNights = (nights: readonly Night[]): Night[] => [...nights].sort((a, b) => b.started - a.started);
 
 /**
- * A run's ended counts as the one status function names them, from the hub's counts: `landed` waits for the owner's
- * look. It holds the tickets the review marked down, which are in no other count, and the failed ones whose work
- * landed; the other failed fell short.
+ * A run's ended counts as the one status function names them, from the hub's counts: of the failed, those whose work
+ * landed (`landed`) need the owner's look; the rest fell short.
  */
 export function nightStatus(c: Night["counts"]): Pick<StatusCounts, "done" | "landed" | "short" | "stopped"> {
-  const landed = c.landed ?? 0;
-  const flagged = Math.min(landed, Math.max(0, c.items - c.queued - c.done - c.failed - c.skipped - c.running));
-  const failedLanded = Math.min(c.failed, landed - flagged);
-  return { done: c.done, landed: flagged + failedLanded, short: c.failed - failedLanded, stopped: c.skipped };
+  const landed = Math.min(c.failed, c.landed ?? 0);
+  return { done: c.done, landed, short: c.failed - landed, stopped: c.skipped };
 }
 
-/** A run's counts for its row: '5 done · 1 landed, for your review · 1 fell short · 2 not reached', no word for a zero. */
+/** A run's counts for its row: '5 done · 1 landed, need your look · 1 fell short · 2 not reached', no word for a zero. */
 export function nightWords(c: Night["counts"]): string {
   const landed = statusLine(nightStatus(c), ENDED_KINDS);
   // the unreviewed are among the landed (their review could not start): said apart, so a night cannot end quietly

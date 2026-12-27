@@ -12,16 +12,15 @@
    "file": "/tmp/sb/Vault/wayfinder/repo/one/issues/001 A.md",
    "last_run": {
     "ended": 1794528000.0,
-    "flagged": true,
     "landed_at": 1794528000.0,
-    "note": "landed, for your review: judged partly by the Opus review: It works.: not met: the fake reviewer found no test for it",
-    "state": "landed"
+    "note": "judged partly by the Opus review after its third try: It works.: not met: the fake reviewer found no test for it",
+    "state": "failed"
    },
    "num": 1,
    "place": null,
    "position": null,
    "priority": "C",
-   "run_minutes": null,
+   "run_minutes": 0,
    "state": "ready",
    "status": "open",
    "tier": "sonnet",

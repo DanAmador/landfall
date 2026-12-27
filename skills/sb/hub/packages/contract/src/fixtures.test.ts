@@ -136,7 +136,7 @@ describe("fixtures written by the hub", () => {
     const again = states.lastIndexOf("queued");
     expect(states.slice(0, again)).toContain("failed"); // the first run, kept across the restart
     expect(states.slice(again)).toEqual(["queued", "running", "checking", "landing", "landed", "review"]);
-    expect(stages.filter((s) => s.state === "running").map((s) => s.try)).toEqual([1, 2, 1]);
+    expect(stages.filter((s) => s.state === "running").map((s) => s.try)).toEqual([1, 2, 3, 1]);
     const times = stages.map((s) => s.at);
     expect(times).toEqual([...times].sort((a, b) => a - b));
     const old = structuredClone(body.queue.items) as Record<string, unknown>[];
@@ -190,10 +190,9 @@ describe("fixtures written by the hub", () => {
     const read = (name: string): unknown => JSON.parse(readFileSync(join(dir, "night", name), "utf8"));
     const state = State.parse(addLinks("GET /api/state", read("state.json"), bare()));
     const landed = state.queue.items.find((i) => i.key === "repo/one#1");
-    expect([landed?.state, landed?.verdict, (landed?.landed_at ?? 0) > 0]).toEqual(["landed", "partly", true]);
-    expect(landed?.kind === "ticket" ? landed.flagged : undefined).toBe(true);
+    expect([landed?.state, landed?.verdict, (landed?.landed_at ?? 0) > 0]).toEqual(["failed", "partly", true]);
     const nights = answerSchema("GET /api/nights", 200)?.parse(read("nights.json")) as { nights: { counts: { failed: number; landed?: number } }[] };
-    expect(nights.nights[0]?.counts).toMatchObject({ failed: 0, landed: 1 });
+    expect(nights.nights[0]?.counts).toMatchObject({ failed: 1, landed: 1 });
     expect(answerSchema("GET /api/map", 200)?.safeParse(addLinks("GET /api/map", read("map.json"), bare())).success).toBe(true);
   });
 });
