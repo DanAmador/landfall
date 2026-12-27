@@ -12,9 +12,6 @@
           "bases": {},
           "final_review": true,
           "items": [],
-          "limits": {
-            "/fixture/repo": 2
-          },
           "maps": [],
           "night": "night-fixture-2",
           "paused": false,

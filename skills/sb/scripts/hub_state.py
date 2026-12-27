@@ -240,7 +240,6 @@ class Queue(TypedDict):
     night: NotRequired[str | None]  # the live or stopping night's id
     cleared: NotRequired[list[QueueItem]]
     repos: NotRequired[dict[str, dict[str, Any]]]  # per repo: running, side_by_side, at_once; the supervisor's
-    limits: NotRequired[dict[str, int | None]]  # every known project -> at once, None: automatic; the supervisor's
     agents: NotRequired[list[str]]
     stop_at: NotRequired[float | None]
     final_review: NotRequired[bool]
@@ -4195,7 +4194,6 @@ class Hub:
             else:
                 room.pop("auto", None)
                 room["at_once"] = n
-            q.setdefault("limits", {})[os.path.realpath(repo)] = None if auto else int(n)
         return self._queue_write(version, change)
 
     def queue_agent_max(self, name: str, n: int | None, version: int | None) -> QueueReply:
