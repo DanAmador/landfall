@@ -77,3 +77,22 @@ test("the phone page shows every account's models and changes nothing", async ({
   for (const c of await agents.locator("select, [role=switch], [role=checkbox]").all()) await expect(c).toBeDisabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+
+test("sets a recorded project's device and limit in the same row", async ({ page }) => {
+  const devices = body("devices") as { projects: { path: string; name: string; device: string | null }[] };
+  await page.route("**/api/devices", (route) => route.fulfill({ json: devices }));
+  let home: unknown;
+  await page.route("**/api/devices/home", async (route) => {
+    home = route.request().postDataJSON();
+    devices.projects[0]!.device = null;
+    await route.fulfill({ json: devices });
+  });
+  await page.goto("/next/?view=agents");
+  const row = page.locator('[data-testid="repo-line"][data-repo="repo"]');
+  await row.getByLabel("Where repo runs").selectOption("");
+  expect(home).toEqual({ repo: "/fixture/repo", name: null });
+  const before = await page.request.get("/api/__calls").then((r) => r.json()) as { parallel: unknown[] };
+  await row.getByLabel("Agents at once in repo").selectOption("3");
+  await expect.poll(async () => ((await (await page.request.get("/api/__calls")).json()) as { parallel: unknown[] }).parallel.slice(before.parallel.length)).toEqual([{ repo: "/fixture/repo", n: 3 }]);
+});
