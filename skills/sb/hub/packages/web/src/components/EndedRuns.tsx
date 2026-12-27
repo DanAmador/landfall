@@ -333,7 +333,7 @@ function BehindLine({ i }: { i: QueueItem }): React.JSX.Element {
   );
 }
 
-const ITEM = "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:text-muted-foreground";
+export const ITEM = "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:text-muted-foreground";
 
 /** Everything a row can do besides its main button. Arrow keys move, Esc closes. */
 function RowMenu({ row, title, again, opens, rest, land }: { row: FailedRow; title: string; again: boolean; opens: boolean; rest?: boolean; land?: (() => void) | null | undefined }): React.JSX.Element {
@@ -400,7 +400,7 @@ function RowMenu({ row, title, again, opens, rest, land }: { row: FailedRow; tit
 type Act = (fn: () => void) => () => void;
 
 /** The three-dot menu. `children` gets `act`: it closes the menu, then does the thing. Arrow keys move, Esc closes. */
-function Menu({ title, children }: { title: string; children: (act: Act) => React.ReactNode }): React.JSX.Element {
+export function Menu({ title, words, children }: { title: string; words?: string; children: (act: Act) => React.ReactNode }): React.JSX.Element {
   const [open, setOpen] = useState(false);
   const act: Act = (fn) => () => {
     setOpen(false);
@@ -416,8 +416,9 @@ function Menu({ title, children }: { title: string; children: (act: Act) => Reac
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button size="icon-sm" variant="ghost" aria-haspopup="menu" aria-label={`More for ${title}`} title="More">
+        <Button size={words === undefined ? "icon-sm" : "xs"} variant={words === undefined ? "ghost" : "outline"} aria-haspopup="menu" aria-label={`More for ${title}`} title="More">
           <IconDots aria-hidden />
+          {words}
         </Button>
       </PopoverTrigger>
       <PopoverContent role="menu" data-row-menu aria-label={`More for ${title}`} className="w-52 p-1" onKeyDown={step}>
@@ -429,7 +430,7 @@ function Menu({ title, children }: { title: string; children: (act: Act) => Reac
 
 /** What Finish it leaves to the menu besides Run again: Good enough for landed work, landing it as it is for kept work.
  * `land`: the list's own Land (null: it cannot land now); absent, Land again. */
-function RestItems({ i, act, land }: { i: QueueItem; act: Act; land?: (() => void) | null | undefined }): React.JSX.Element | null {
+export function RestItems({ i, act, land }: { i: QueueItem; act: Act; land?: (() => void) | null | undefined }): React.JSX.Element | null {
   const { writes, down, busy } = useBoard();
   const close = useGoodEnough(i);
   if (hasLanded(i)) {
@@ -449,28 +450,7 @@ function RestItems({ i, act, land }: { i: QueueItem; act: Act; land?: (() => voi
   );
 }
 
-/** Finish it with the menu beside it, as the ticket panel shows them. */
-export function FinishActions({ i, title }: { i: QueueItem; title: string }): React.JSX.Element {
-  const { enqueue, down, busy } = useBoard();
-  return (
-    <div className="flex items-center gap-1">
-      <FinishIt itemKey={i.key} size="sm" />
-      <Menu title={title}>
-        {(act) => (
-          <>
-            <RestItems i={i} act={act} />
-            <button type="button" role="menuitem" disabled={down || busy} title={AFRESH} className={ITEM} onClick={act(() => { void enqueue(i.key); })}>
-              <IconRefresh aria-hidden />
-              Run again
-            </button>
-          </>
-        )}
-      </Menu>
-    </div>
-  );
-}
-
-const AFRESH = "Starts it as if new, with none of what the last tries were told";
+export const AFRESH = "Starts it as if new, with none of what the last tries were told";
 
 /** One more try from the work that is there, told only what the review found missing or which check failed. */
 export function FinishIt({ itemKey, size }: { itemKey: string; size: "xs" | "sm" }): React.JSX.Element {

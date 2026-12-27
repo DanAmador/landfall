@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { agentLabel, agentOf, dur, folder } from "@/lib/board.ts";
 import { say } from "@/lib/notice.ts";
 import { cn } from "@/lib/utils";
+import { Explain } from "./AskBox.tsx";
 import { ToneIcon } from "./bits.tsx";
 import { IconNotebook } from "@tabler/icons-react";
 import { useBoard } from "./context.tsx";
@@ -162,6 +163,7 @@ export function QuestionCard({ id, q }: { id: string; q: Question }): React.JSX.
         })}
       </div>
       {!decided && <AnswerBox label="Your own answer" off={off} onSend={type} />}
+      {!decided && <Explain what={`the question “${q.q}”, options: ${q.options.join(" / ")}; default: ${q.default}`} on={ticket ? { ticket: `${ticket.map}#${String(ticket.num)}` } : {}} />}
       {decided && q.options.every((o) => o !== q.answer) && <p className="text-sm">You wrote: {q.answer}</p>}
     </article>
   );

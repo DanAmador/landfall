@@ -7,11 +7,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type * as React from "react";
 import type { MapRoute } from "@sb-hub/contract";
-import { mapTake, plural } from "@/lib/board.ts";
+import { mapTake, plural, projOf } from "@/lib/board.ts";
 import { say } from "@/lib/notice.ts";
 import { countsLine, landedAgain, ranToday, ranTodayWords, runChecks, type MapState } from "@/lib/map.ts";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
+import { ChatLink } from "./AskBox.tsx";
 import { useBoard } from "./context.tsx";
 import { MapReview } from "./RunControls.tsx";
 
@@ -72,6 +73,8 @@ export function MapHead({ map, route, counts }: { map: string; route: MapRoute; 
   const fromRepo = route.checks.length === 0 && checks.length > 0;
   const noChecks = checks.length === 0;
   const can = mapTake(map, tickets ?? [], ix).length;
+  // every ticket ended (resolved or out of scope) and the map is still open: closing it is what is left
+  const closable = route.status === "open" && route.tickets.every((t) => t.status !== "open" && t.status !== "claimed");
   // open tickets not in line or at work: with none, nothing is left; else the hub would skip each one
   const waiting = counts["can run"] + counts.stuck + counts.decision + counts["no checks"] + counts["no done when"] + counts["not ready"];
   const again = landedAgain(route.tickets);
@@ -146,6 +149,7 @@ export function MapHead({ map, route, counts }: { map: string; route: MapRoute; 
           <IconListNumbers aria-hidden />
           Queue this map
         </Button>
+        {closable && <ChatLink label="Close the map" words={`close ${map}`} project={projOf(map)} title="Writes its report and archives it." />}
         {can === 0 && tickets !== null && (
           <span className="text-xs text-muted-foreground">{waiting === 0 ? "Nothing is left to queue." : "No ticket here can be queued now."}</span>
         )}
