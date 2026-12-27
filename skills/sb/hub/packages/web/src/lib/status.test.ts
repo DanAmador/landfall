@@ -93,6 +93,14 @@ describe("the one status function", () => {
     expect(act({ tree: null, note: "check failed: pnpm test" })).toBe("finish it"); // its commit is in the checkout
     expect(act({ note: "could not land: its commits conflict with main in a.ts" })).toBe("land again");
     expect(act({ note: "check failed: x", unreviewed: "no agent" })).toBe("land again");
+    // no check of the work failed: the hub refuses these, so another button leads
+    const gaveUp = "could not land: merging main into sb/a-1 conflicts in a.ts; the merge fixer ran past 30 minutes and was stopped. No worker runs again for it";
+    expect(act({ note: gaveUp })).toBe("land again");
+    expect(act({ note: gaveUp, outcome: "broken_checkout" })).toBe("land again");
+    expect(act({ note: "could not land: the checkout kept gaining commits (3 tries)" })).toBe("land again");
+    expect(act({ note: "the Unity pass: no integrator played it: the integrator could not start; nothing was played, so it waits for you", outcome: "failed" })).toBe("land again");
+    expect(act({ note: "stopped 3 times at a usage limit", outcome: "interrupted" })).toBe("land again");
+    expect(act({ note: "check failed: pnpm test\ncould not land a plane", outcome: "failed" })).toBe("finish it");
     expect(act({ commit: null, note: "no commit after abc" })).toBe("queue it");
   });
 

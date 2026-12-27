@@ -137,12 +137,18 @@ export const workKept = (i: StatusOf): boolean => i.kind === "ticket" && statusK
  * and hub_run's for a settled conflict): Hub.queue_finish refuses these, so the page does not offer it. */
 const NOT_TO_FINISH = ["its commits conflict with", "its conflict with main waits for the merge fixer", "was settled by the merge fixer", "could NOT be backed out"];
 
+/** First lines that say no check of the work failed, so a worker has nothing to fix: it could not land (a conflict the
+ * merge fixer gave up on too), or nobody played it in Unity. The hub's `no_fault` (hub_outcomes.py) refuses the same. */
+const NO_FAULT = /could not land|no integrator played it|nothing was played/;
+const NO_FAULT_OUTCOMES: readonly (Outcome | undefined)[] = ["interrupted", "no_check", "needs_you"];
+
 /** Finish it applies (Hub.queue_finish): the review judged the landed work partly or not met, or a check failed and the
  * commit is there. The hub looks again when it is pressed, and says why when it cannot. */
 export function canFinish(i: StatusOf): boolean {
   if (i.kind !== "ticket" || i.state !== "failed") return false;
   if (hasLanded(i)) return i.verdict === "partly" || i.verdict === "not met";
   const why = (i.note ?? "").split("\nIt waits for you after ")[0] ?? "";
+  if (NO_FAULT_OUTCOMES.includes(i.outcome) || NO_FAULT.test(why.split("\n")[0] ?? "")) return false;
   return Boolean(i.commit) && !i.unreviewed && !i.checked && !why.includes("press Recheck") && !NOT_TO_FINISH.some((w) => why.includes(w));
 }
 

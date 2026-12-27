@@ -8,11 +8,14 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 import threading
 import unittest
+from unittest import mock
 
 from test_hub_runner import TEMPLATES, git
-from test_hub_worktrees import WorktreeCase
+from test_hub_worktrees import WorktreeCase, add_commit
 import hub_cli
+import hub_git
 import hub_http
+import hub_unity
 
 A, B = "repo/one#1", "repo/one#2"
 
@@ -119,6 +122,62 @@ class ReviewShortTest(FinishCase):
         self.assertEqual((code, again), (0, 1), err.getvalue())
         self.assertIn("queued repo/one#1: one try on Opus, told what its review found missing", out.getvalue())
         self.assertIn("already in the queue", err.getvalue())
+
+
+class NoFaultTest(FinishCase):
+    """Kept work that failed no check: a worker has nothing to fix, so it is refused. The notes are the hub's own."""
+
+    def refused(self, words):
+        ran = len(self.workers())
+        with self.assertRaisesRegex(ValueError, words):
+            self.hub.queue_finish(A)
+        self.assertEqual((self.queued(), len(self.workers())), ([], ran))
+
+    def test_a_conflict_the_merge_fixer_gave_up_on_is_refused(self):
+        launch, moved = self.hub.launcher, []
+
+        def launcher(*a, **kw):
+            if not moved:
+                moved.append(add_commit(self.repo, "one/done.txt", "the owner's line\n", "owner's change"))
+            return launch(*a, **kw)
+        self.hub.launcher = launcher
+        was = self.failed()
+        self.assertRegex(was["note"], r"^could not land: merging main into \S+ conflicts in one/done.txt; ")
+        self.assertIn("No worker runs again for it", was["note"])
+        self.assertTrue(hub_git.landing_failed(was))  # its work is kept: Land takes it
+        self.refused("its work conflicts with main.*press Land")
+
+    def test_a_landing_that_lost_the_race_for_the_checkout_is_refused(self):
+        with mock.patch.object(hub_git, "land", lambda *a, **kw: hub_git.MOVED):
+            was = self.failed()
+        self.assertTrue(was["note"].startswith("could not land: the checkout kept gaining commits"), was["note"])
+        self.refused("could not land, and no check of it failed: press Land")
+        # the review of an earlier try is what it goes on from only when the last one left nothing
+        t = next(t for t in self.hub._fresh_tickets() if t["map"] == "repo/one" and t["num"] == 1)
+        review = self.root / "review.md"
+        review.write_text("- done.txt says so: not met. It does not.\n\nVerdict: partly\n")
+        judged = {**was, "verdict": "partly", "review": str(review)}
+        with self.assertRaisesRegex(ValueError, "press Land"):
+            self.hub._finish_plan(t, judged)
+        git(self.repo, "worktree", "remove", "--force", was["tree"])
+        git(self.repo, "branch", "-D", was["branch"])
+        self.assertEqual(self.hub._finish_plan(t, judged)[0], "review")
+        self.refused("press Good enough if its work landed, else Run again")
+
+    def test_a_unity_pass_nobody_played_is_refused(self):
+        self.sb("mapset", "repo/one", "checks=false")
+        was = self.failed()
+        t = next(t for t in self.hub._fresh_tickets() if t["map"] == "repo/one" and t["num"] == 1)
+        why = hub_unity.no_integrator_reason(OSError("no such file: claude"))
+        for why in (why, "the integrator ended with no verdict"):
+            what, note = hub_unity.unplayed_outcome(why, only=True, play=True, compiled=was["commit"])
+            self.assertEqual(what, "owner")
+            with self.assertRaisesRegex(ValueError, "nobody played it in Unity yet: press Recheck"):
+                self.hub._finish_plan(t, {**was, "note": note})
+        # Unity's own verdict on the work, and a try that ran out of time, are still there to finish
+        for note in ("the Unity pass: the integrator could not make it work in Unity; its fixes were backed out.",
+                     "ran past 90 minutes"):
+            self.assertEqual(self.hub._finish_plan(t, {**was, "note": note})[0], "work")
 
 
 class CheckFailedTest(FinishCase):

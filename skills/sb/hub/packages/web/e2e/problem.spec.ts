@@ -55,6 +55,30 @@ for (const [name, width, height] of [["375", 375, 812], ["1440", 1440, 900]] as 
   });
 }
 
+// a conflict the merge fixer gave up on fails no check: the hub refuses Finish it there, so Land again leads
+test("a ticket that could not land leads with Land again, never Finish it", async ({ page }) => {
+  await page.request.post("/api/__restore");
+  await page.request.post("/api/__fell");
+  try {
+    await page.route(/\/api\/state/, async (route) => {
+      const real = await route.fetch();
+      if (!real.ok()) { await route.fulfill({ response: real }); return; }
+      const s = (await real.json()) as { queue: { items: { key: string }[] } };
+      const note = "could not land: merging main into sb/demo-board-2 conflicts in web/list.ts; the merge fixer ran past 30 minutes and was stopped. No worker runs again for it: its work stays on branch sb/demo-board-2.";
+      s.queue.items = s.queue.items.map((i) => (i.key === "demo/board#2" ? { ...i, note, commit: "85bfcc87b", tree: "/tmp/demo-board-2", outcome: "broken_checkout" } : i));
+      await route.fulfill({ response: real, json: s });
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/next/?view=run&t=demo%2Fboard%232");
+    const panel = page.getByTestId("docked-ticket");
+    await expect(panel.getByRole("button", { name: "Land again" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Finish it" })).toHaveCount(0);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "conflict-panel-1440.png"), animations: "disabled" });
+  } finally {
+    await page.request.post("/api/__restore");
+  }
+});
+
 // a failed ticket's panel (ticket 338): the reason in words, the raw line under Details, one main button and one menu
 for (const [name, width, height] of [["1440", 1440, 900], ["375", 375, 812]] as const) {
   test(`a failed ticket opened from the graph says why and Run again queues it, at ${name} px`, async ({ page }) => {

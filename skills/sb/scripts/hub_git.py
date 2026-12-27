@@ -38,6 +38,8 @@ HELD_EVERY = 5 * 60
 CONFLICT = "its commits conflict with"  # rebase_tree's words for a conflict, the one failure the merge fixer settles
 # a landing's conflict that waits for an account that can run the merge fixer: no try, and it uses up no recheck
 MERGE_WAITS = "its conflict with main waits for the merge fixer"
+# a landing whose conflict the merge fixer could not settle (hub_run._settle, in merge_fixed's words)
+MERGE_CLASH = re.compile(r"could not land(?: yet)?: merging \S+ into \S+ conflicts in ")
 
 
 def _git(repo: str | Path, *args: str | Path) -> str:

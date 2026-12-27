@@ -316,7 +316,7 @@ function QueueActions({ itemKey, bare }: { itemKey: string; bare?: boolean }): R
   const fell = i !== null && statusKind(i) === "short" && !hasLanded(i);
   // Queue it only for a ticket that never ran or ended without landed work: never one in checks or waiting for them
   // a run that asked for the owner is queued from here once they have answered
-  if (!queued && (qv.live.has(itemKey) || !addable(t, ix) || !(canQueueAgain(i) || i?.outcome === "needs_you"))) return null;
+  if (!queued && (qv.live.has(itemKey) || !addable(t, ix) || !(again || canQueueAgain(i) || i?.outcome === "needs_you"))) return null;
   return (
     <Wrap title="Queue">
       <div className="flex flex-wrap items-center gap-2">
@@ -339,10 +339,12 @@ function QueueActions({ itemKey, bare }: { itemKey: string; bare?: boolean }): R
         ) : (
           <>
             {again && <LandAgain itemKey={itemKey} size="sm" />}
-            <Button size="sm" variant={again ? "outline" : "brand"} disabled={off} onClick={() => void enqueue(itemKey)}>
-              {fell ? <IconRefresh aria-hidden /> : <IconListNumbers aria-hidden />}
-              {fell ? "Run again" : "Queue it"}
-            </Button>
+            {(canQueueAgain(i) || i?.outcome === "needs_you") && (
+              <Button size="sm" variant={again ? "outline" : "brand"} disabled={off} onClick={() => void enqueue(itemKey)}>
+                {fell ? <IconRefresh aria-hidden /> : <IconListNumbers aria-hidden />}
+                {fell ? "Run again" : "Queue it"}
+              </Button>
+            )}
           </>
         )}
       </div>

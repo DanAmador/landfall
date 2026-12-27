@@ -28,6 +28,9 @@ NO_CHECK = re.compile(r"rechecked \d+ times|the hub could not check it|check cou
 INTERRUPTED = re.compile(r"stopped \d+ times at a usage limit|the hub stopped|the hub restarted|ended after a hub restart|"
                          r"could not start the worker|sbmap run failed|the worker was hung|wrote nothing for \d+ minutes|"
                          r"the worker exited \d+|the hub hit an error")
+UNPLAYED = re.compile(r"no integrator played it|nothing was played")  # its checks passed; hub_unity.unplayed_outcome
+# Unity's own check of the work failed: the landing went back because of what the ticket did
+PLAYED_BROKEN = re.compile(r"the integrator (could not make it work|ran past)")
 
 
 def finished_outcome(item: Mapping[str, Any]) -> str | None:
@@ -76,6 +79,19 @@ def why(note: str) -> str:
     if first.startswith("could not start: the work of the ticket before it"):
         return "not_run"
     return "failed"
+
+
+def no_fault(note: str) -> str | None:
+    """Why a failed run's kept work has nothing in it for a worker to fix (Finish it, ticket 352), as an outcome:
+    `unproven` (nobody played it), `needs_you`, `no_check`, `interrupted` or `broken_checkout`. None for a failure that
+    is the work's own: a check, a Unity play, a missing commit, a try that ran out of time."""
+    first = note.split("\n", 1)[0]
+    if UNPLAYED.search(first):
+        return "unproven"
+    if PLAYED_BROKEN.search(first):
+        return None
+    got = why(note)
+    return got if got in ("needs_you", "no_check", "interrupted", "broken_checkout") else None
 
 
 def stamp(item: dict[str, Any]) -> None:

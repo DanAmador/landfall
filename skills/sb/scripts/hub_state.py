@@ -3883,6 +3883,13 @@ class Hub:
         return {"ok": True, "key": key, "on": on, "commits": hub_usage.redo_commits(fields.get("redo")) or
                 [c for c in [fields.get("commit")] if c], "waits": waits}
 
+    # why Finish it leaves kept work alone, by hub_outcomes.no_fault
+    NO_FAULT = {"unproven": "its checks passed and nobody played it in Unity yet: press Recheck",
+                "no_check": "it did not fail a check, the hub could not judge it: press Recheck",
+                "interrupted": "its run was cut off before its work was checked: press Land",
+                "broken_checkout": "its work could not land, and no check of it failed: press Land",
+                "needs_you": "it waits for you, not for a worker: answer it, or press Land"}
+
     def _finish_plan(self, t: TicketRow, last: QueueItem) -> tuple[str, dict[str, Any]]:
         """("review" or "work", the item's fields) for queue_finish: what the ticket's one more try goes on from. A
         ValueError says why there is nothing. Runs git and may make its worktree again, so outside the lock."""
@@ -3897,11 +3904,23 @@ class Hub:
             raise ValueError("it did not fail a check, the hub could not judge it: press Recheck")
         if hub_git.UNDO_FAILED in why:
             raise ValueError("its landing could not be backed out: settle that in the checkout first")
-        if hub_git.CONFLICT in why or hub_git.MERGE_WAITS in why or "was settled by the merge fixer" in why:
+        if (hub_git.CONFLICT in why or hub_git.MERGE_WAITS in why or "was settled by the merge fixer" in why
+                or hub_git.MERGE_CLASH.search(hub_base.firstline(why))):
             raise ValueError("its work conflicts with main, and the hub settles that: press Land")
         tree, branch, commit = last.get("tree"), last.get("branch"), last.get("commit")
-        if branch and not (tree and Path(tree).is_dir()) and hub_git.commits_ahead(repo, branch, onto):
-            tree = self._finish_tree(t, str(tree or ""), branch)
+        gone = bool(branch) and not (tree and Path(tree).is_dir()) and bool(hub_git.commits_ahead(repo, str(branch), onto))
+        fault = hub_outcomes.no_fault(why)
+        if fault:  # no check of its work failed: a worker would have nothing to fix
+            if gone or hub_git.worktree_commit(tree or "", repo, onto) or (
+                    fault in ("unproven", "no_check") and hub_git.landing_failed(last)):  # Recheck takes it
+                raise ValueError(self.NO_FAULT[fault])
+            if judged:  # and that try left nothing: from the review again
+                return "review", self._finish_review(t, last, why, fails)
+            raise ValueError("no check of its work failed and none of its work waits to land, so there is nothing to "
+                             "finish: press Good enough if its work landed{}, else Run again".format(
+                                 " and it plays right" if fault == "unproven" else ""))
+        if gone:
+            tree = self._finish_tree(t, str(tree or ""), str(branch))
         head = hub_git.worktree_commit(tree, repo, onto) if tree else None
         kept = bool(tree) and Path(str(tree)).is_dir() and bool(head or hub_git.tree_unsaved(str(tree)))
         # a ticket that ran in the checkout itself: its commit is there

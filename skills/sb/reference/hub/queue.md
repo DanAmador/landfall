@@ -147,7 +147,8 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   when it is gone) with the failed check as the reason. After that try it waits for the owner again; the tries the hub
   makes by itself are not touched. Queueing the ticket (Run again) still starts it as new. Refused, with nothing queued:
   no review and no kept work, a merge conflict (the hub settles it: Land), a run the hub could not judge (Recheck), a
-  landing it could not back out, a ticket that is claimed, blocked or already in the queue. On Home and in the ticket
+  landing it could not back out, a failure that is not the work's own (`hub_outcomes.no_fault`: it could not land or was
+  cut off: Land; nobody played it in Unity: Recheck), a ticket that is claimed, blocked or already in the queue. On Home and in the ticket
   panel it is such a row's main button, with Good enough, Land and Run again in the menu. Tests: `test_hub_finish.py`.
 - **Tier**: `sbmap set <map> <NNN> tier=opus` on a complex ticket; Sonnet when absent. Each agent runs
   its own model for a tier (`agents`): Claude `sonnet`/`opus`, Antigravity `gemini-4-neon-medium`/
