@@ -66,11 +66,11 @@ address, `http://<the machine's WiFi address>:8766/v/<token>/`. The token (32 ch
 is in every path; without it every path answers an empty 404. It forwards reads under `/api/` and
 `POST /api/restart` to the hub. Every other write answers 403, and the page turns its other controls off.
 
-**Restarting the hub.** The toolbar's **Restart** button (available on both the board and the LAN phone page)
+**Restarting the hub.** The **Restart** button in Settings (on both the board and the LAN phone page)
 calls `POST /api/restart {force?}`: it saves state, answers `{ok: true, items, running}`, and ends the hub
 process without ending its workers (`os._exit(1)`), so the service (`com.sb.hub`) starts a new hub that adopts
 running workers and keeps the queue intact. While a landing holds a repo's lock, `POST /api/restart` answers
-`409 {ok: false, error: "landing in progress", landings: [...]}` unless `{force: true}` is sent; the toolbar
+`409 {ok: false, error: "landing in progress", landings: [...]}` unless `{force: true}` is sent; Settings
 offers to wait for the landing or confirm a second time to restart anyway. Once `/api/state` answers again, the
 page shows one line comparing the queue item and running worker counts before and after.
 

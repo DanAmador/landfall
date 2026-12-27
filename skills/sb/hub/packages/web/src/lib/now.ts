@@ -31,12 +31,6 @@ export const nowNext = (items: readonly QueueItem[]): NowNext => ({
   closeOff: items.find(waitingCloseOff) ?? null,
 });
 
-/** The queue in one line: "2 running · 1 in checks · 3 queued". */
-export function countWords(n: NowNext): string {
-  const parts = ([[n.running, "running"], [n.checks, "in checks"], [n.queued, "queued"]] as const).filter(([l]) => l.length > 0).map(([l, w]) => `${String(l.length)} ${w}`);
-  return parts.length === 0 ? "nothing running or queued" : parts.join(" · ");
-}
-
 type TicketItem = Extract<QueueItem, { kind: "ticket" }>;
 /** The queued tickets in the order they start: a queue move's place counts these alone, never the jobs. */
 export const queuedTickets = (items: readonly QueueItem[]): TicketItem[] => items.filter((i): i is TicketItem => i.kind === "ticket" && i.state === "queued");

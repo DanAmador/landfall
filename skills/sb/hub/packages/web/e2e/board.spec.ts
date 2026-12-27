@@ -18,7 +18,7 @@ const homeTab = (page: Page, name: "Flow" | "To do" | "Queue"): Locator => page.
 /** Opens one of them; Maps is the Queue tab, map by map. */
 const runTab = async (page: Page, name: "Flow" | "To do" | "Maps" | "Queue"): Promise<void> => {
   await homeTab(page, name === "Maps" ? "Queue" : name).click();
-  if (name === "Maps" || name === "Queue") await page.getByRole("button", { name: name === "Maps" ? "By map" : "In order" }).click();
+  if (name === "Maps" || name === "Queue") await page.getByRole("button", { name: name === "Maps" ? "By map" : "In order", exact: true }).click();
 };
 /** The tickets at work, each once under its agent beside the graph. */
 const working = (page: Page): Locator => page.getByTestId("crew").locator("ul[aria-label$=' works on'] > li");
@@ -1538,6 +1538,7 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
     await expect(page.locator("input[type=time]")).toHaveCount(0);
     const chip = page.getByTestId("status-button");
     await expect(chip).toContainText(/^~.+ left$/);
+    await expect(page.getByRole("banner")).not.toContainText(/\d+ running/); // the counts are the run head's alone
     await chip.click();
     await expect(page.locator("input[type=time]")).toHaveCount(0);
     // one row a task, the running ones first; at least one of them decides the end
@@ -1634,6 +1635,27 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
       expect(bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
     });
   }
+});
+
+test("Restart is in Settings, not in the top bar, asks once, and Settings fits a phone", async ({ page }) => {
+  await page.goto("/next/");
+  await expect(page.getByTestId("run-head")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Restart/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const hub = page.getByTestId("restart");
+  await hub.getByRole("button", { name: "Restart" }).click();
+  await expect(hub.getByRole("group", { name: "Restart the hub?" })).toContainText("3 workers keep running.");
+  await page.screenshot({ path: test.info().outputPath("settings-1440.png") });
+  await hub.getByRole("button", { name: "Cancel" }).click();
+  await expect(hub.getByRole("group")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.getByRole("button", { name: "Settings" }).click();
+  await hub.getByRole("button", { name: "Restart" }).click();
+  const box = await page.getByRole("dialog", { name: "Settings" }).boundingBox();
+  expect(box === null ? 9999 : box.x + box.width).toBeLessThanOrEqual(375);
+  expect(box === null ? 9999 : box.y + box.height).toBeLessThanOrEqual(700);
+  await page.screenshot({ path: test.info().outputPath("settings-375.png") });
 });
 
 test("Review finished now: not there while no ticket waits for a review, on with the count once one has landed, and says when a map's review comes", async ({ page, request }) => {
@@ -1819,7 +1841,7 @@ test.describe("Run: what needs you first", () => {
     await expect(page.getByTestId("run-head")).toHaveAttribute("data-stopping", "true");
     await expect(line).not.toContainText("ends about");
     const chip = page.getByTestId("status-button");
-    await expect(chip).not.toContainText(/ left$/);
+    await expect(chip).toHaveText("Time left");
     await chip.click();
     await expect(page.getByTestId("status")).not.toContainText(/About .+ left/);
   });

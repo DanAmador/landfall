@@ -53,7 +53,13 @@ function renderBoard(): void {
   );
 }
 
-describe("the toolbar Restart button", () => {
+/** Restart is in Settings, the one place for it. */
+const openSettings = async (): Promise<void> => {
+  // the first board render in this file is cold: on a loaded machine it outruns the 1 s default
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }, { timeout: 5000 }));
+};
+
+describe("Settings' Restart button", () => {
   it("asks once with the running worker count, shows Restarting… until /api/state answers again, then shows the before/after line", async () => {
     const before = stateWith({ running: 2 });
     const after = stateWith({ running: 2 });
@@ -84,17 +90,18 @@ describe("the toolbar Restart button", () => {
     );
 
     renderBoard();
-    // The first board render in this file is cold: on a loaded machine it outruns the 1 s default.
-    const trigger = await screen.findByRole("button", { name: "Restart" }, { timeout: 5000 });
-    fireEvent.click(trigger);
+    await screen.findByRole("button", { name: "Settings" }, { timeout: 5000 });
+    expect(screen.queryByRole("button", { name: "Restart" })).toBeNull(); // not in the toolbar
+    await openSettings();
+    fireEvent.click(await screen.findByRole("button", { name: "Restart" }));
 
-    // Confirm popover asks once with the worker count.
+    // It asks once with the worker count.
     expect(await screen.findByText("Restart the hub?")).not.toBeNull();
     expect(screen.getByText("2 workers keep running.")).not.toBeNull();
 
     // Confirming posts to /api/restart and shows Restarting…
     fireEvent.click(screen.getByRole("button", { name: "Restart hub" }));
-    expect(await screen.findByRole("button", { name: "Restarting…" })).not.toBeNull();
+    expect(await screen.findByRole("button", { name: "Settings: Restarting…" })).not.toBeNull();
     expect(posts).toEqual([{ url: "/api/restart", body: {} }]);
 
     // Once /api/state answers again, shows the one-line before/after summary.
@@ -104,7 +111,7 @@ describe("the toolbar Restart button", () => {
       undefined,
       { timeout: 5000 },
     );
-    expect(await screen.findByRole("button", { name: "Restart" })).not.toBeNull();
+    expect(await screen.findByRole("button", { name: "Settings" })).not.toBeNull();
   }, 15000);
 
   it("during a landing lock, says so and lets the owner confirm a second time to force restart", async () => {
@@ -127,6 +134,7 @@ describe("the toolbar Restart button", () => {
     );
 
     renderBoard();
+    await openSettings();
     fireEvent.click(await screen.findByRole("button", { name: "Restart" }));
 
     expect(await screen.findByText("Landing in progress")).not.toBeNull();
@@ -163,6 +171,7 @@ describe("the toolbar Restart button", () => {
     );
 
     renderBoard();
+    await openSettings();
     fireEvent.click(await screen.findByRole("button", { name: "Restart" }));
     fireEvent.click(await screen.findByRole("button", { name: "Restart hub" }));
 
@@ -176,6 +185,33 @@ describe("the toolbar Restart button", () => {
       ]);
     });
   });
+
+  it("Wait and restart goes on with Settings closed: the hub restarts once the landing ends", async () => {
+    const locked = stateWith({ running: 1, landingLock: "land:repo" });
+    const posts: unknown[] = [];
+    let landing = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (init?.method === "POST" && input === "/api/restart") {
+          posts.push(JSON.parse(typeof init.body === "string" ? init.body : "{}"));
+          return Promise.resolve(json({ ok: true, items: locked.queue.items.length, running: 1 }));
+        }
+        if (input.startsWith("/api/state")) return Promise.resolve(json(landing ? locked : stateWith({ running: 1 })));
+        return Promise.resolve(json({ ok: false }, 404));
+      }),
+    );
+    renderBoard();
+    await openSettings();
+    fireEvent.click(await screen.findByRole("button", { name: "Restart" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Wait and restart" }));
+    fireEvent.keyDown(screen.getByTestId("restart"), { key: "Escape" });
+    await waitFor(() => { expect(screen.queryByTestId("restart")).toBeNull(); });
+    expect(screen.getByRole("button", { name: "Settings: Waiting…" })).not.toBeNull();
+    expect(posts).toEqual([]);
+    landing = false;
+    await waitFor(() => { expect(posts).toEqual([{}]); }, { timeout: 8000 });
+  }, 20000);
 
   it("on the service's hub, says what the restart waits for and reports the restart once a new hub holds the queue", async () => {
     const withHolder = (holder: string, waits: string | null): State => {
@@ -204,16 +240,18 @@ describe("the toolbar Restart button", () => {
     );
 
     renderBoard();
+    await openSettings();
     fireEvent.click(await screen.findByRole("button", { name: "Restart" }));
     fireEvent.click(await screen.findByRole("button", { name: "Restart hub" }));
     await screen.findByText("Restart asked: the hub restarts once the Unity stage of r/m#7 ends. Workers keep running.");
     expect(posts).toEqual([{}]);
 
     // The button stays open to a forced restart while it waits, and names the wait.
-    fireEvent.click(await screen.findByRole("button", { name: "Restart asked" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Settings: Restart asked" }));
     expect(await screen.findByText("It waits for the Unity stage of r/m#7 to end, so nothing is cut. Workers keep running.")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Restart now" })).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.keyDown(screen.getByTestId("restart"), { key: "Escape" });
+    await waitFor(() => { expect(screen.queryByTestId("restart")).toBeNull(); });
 
     restarted = true; // a new hub process holds the queue lock
     const n = stateWith().queue.items.length; // an earlier test's notice may still be up: match this one's numbers
@@ -222,6 +260,6 @@ describe("the toolbar Restart button", () => {
       undefined,
       { timeout: 8000 },
     );
-    expect(await screen.findByRole("button", { name: "Restart" })).not.toBeNull();
+    expect(await screen.findByRole("button", { name: "Settings" })).not.toBeNull();
   }, 20000);
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { QueueItem, Run } from "@sb-hub/contract";
-import { countWords, dayBlocks, long, nowNext } from "./now.ts";
+import { dayBlocks, long, nowNext } from "./now.ts";
 
 const item = (key: string, state: QueueItem["state"], more: Record<string, unknown> = {}): QueueItem =>
   ({ key, kind: "ticket", agent: null, state, note: "", commit: null, tries: 0, started: null, ended: null, ...more }) as unknown as QueueItem;
@@ -16,8 +16,6 @@ describe("nowNext", () => {
     const n = nowNext(items);
     expect(n.running.map((i) => i.key)).toEqual(["p/a#2"]);
     expect(n.checks.map((i) => i.key)).toEqual(["p/a#3", "p/a#4"]);
-    expect(countWords(n)).toBe("1 running · 2 in checks · 2 queued");
-    expect(countWords(nowNext([item("p/a#1", "done")]))).toBe("nothing running or queued");
     expect(n.queued.map((i) => i.key)).toEqual(["job:hub", "p/a#5"]);
     expect(n.closeOff?.key).toBe("job:close-off");
     expect(nowNext([item("job:close-off", "running", { kind: "job", close_off: true })]).running).toHaveLength(1);
