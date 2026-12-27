@@ -56,6 +56,9 @@
           "tries": 0
         }
       ],
+      "limits": {
+        "/fixture/repo": 1
+      },
       "maps": [
         "repo/one"
       ],

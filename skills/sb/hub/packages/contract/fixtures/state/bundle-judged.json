@@ -187,6 +187,9 @@
     "tries": 0
    }
   ],
+  "limits": {
+   "/tmp/sb/repoA": 1
+  },
   "maps": [
    "repo/one"
   ],

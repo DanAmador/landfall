@@ -270,6 +270,9 @@
     "verdict": null
    }
   ],
+  "limits": {
+   "/tmp/sb/repoA": 2
+  },
   "maps": [
    "repo/one"
   ],
