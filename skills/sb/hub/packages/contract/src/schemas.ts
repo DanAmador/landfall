@@ -698,6 +698,8 @@ export const Queue = z.strictObject({
     .optional(),
   /** Repo -> its load, for each repo with anything queued or running. */
   repos: z.record(z.string(), RepoLoad).optional(),
+  /** Every known project -> how many of its tickets may run at once (git config sb.parallel); null: automatic. */
+  limits: z.record(z.string(), z.number().int().nullable()).optional(),
   /** Repo -> what the hub knows of its build from the after-landing checks. */
   builds: z.record(z.string(), Build).optional(),
   /** Queue key -> the landing whose after-landing checks run now (sbhub TicketRun.checking, ticket 185): with only

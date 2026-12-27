@@ -4176,7 +4176,8 @@ class Supervisor:
         """{repo: parallel_of} for these repos and the queue's, read before the hub's lock is taken: git config is a
         git command, and none runs under the lock api/state needs (ticket 241)."""
         with self.hub._lock:
-            wanted = set(repos) | {i.get("repo") for i in self.hub._data["queue"]["items"]}
+            q = self.hub._data["queue"]
+            wanted = set(repos) | {i.get("repo") for i in q["items"]} | set(q.get("limits") or {})  # a picked one stays
         return {r: hub_git.parallel_of(r) if hub_providers.usable_project(r) else 1 for r in wanted if r}
 
     def _fell_of(self, item: Item) -> dict[str, str]:
@@ -4186,7 +4187,8 @@ class Supervisor:
         return {"fell": why} if why else {}
 
     def _set_waits(self) -> None:
-        """Say on each queued item what it waits for (item["waits"] = {kind, with, text}, gone once it does not) and
+        """Say on each queued item what it waits for (item["waits"] = {kind, with, text}, gone once it does not), keep
+        queue["limits"] (every known project's own number, None: automatic; an idle one too) and
         keep queue["repos"]: per repo with anything queued or running, how many run at once, run now, and the most
         queued tickets that could run side by side. Read from the cached ticket list; never starts anything."""
         now = self.hub.now()
@@ -4325,6 +4327,9 @@ class Supervisor:
             self.idle_unsaid = idle
             if q.get("repos") != out:
                 q["repos"], changed = out, True
+            limits = {os.path.realpath(r): None if r in autos else n for r, n in known.items()}
+            if q.get("limits") != limits:
+                q["limits"], changed = limits, True
             if changed:
                 self.hub._save()
 

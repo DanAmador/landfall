@@ -402,6 +402,7 @@ function AtOnce({ data, off, change }: { data: DevicesAnswer; off: boolean; chan
           <Explain label="How many agents run at once in a project">
             <p>One square is one place for an agent. A filled one is working now.</p>
             <p>Automatic opens a place for every ticket that does not need another one first and shares no files with it, as far as the accounts have room.</p>
+            <p>The words under a project give each ticket's first reason to wait. The line that says what holds the queue follows it to the end of its chain.</p>
           </Explain>
         </span>
       </SectionTitle>
@@ -424,7 +425,7 @@ function AtOnce({ data, off, change }: { data: DevicesAnswer; off: boolean; chan
               <ProjectLine p={p} data={data} off={off || !can} change={change} />
               <Pick
                 label={`Agents at once in ${p.name}`}
-                value={r?.limit ?? null}
+                value={state.queue.limits?.[p.path]}
                 auto="Automatic"
                 disabled={!can}
                 onPick={(n) => { void queueWrite("POST /api/queue/parallel", { repo: p.path, n: n ?? "auto", version: state.queue.version }, n === null ? `${p.name} runs as many as it can.` : `${p.name} runs up to ${String(n)} at once.`); }}
@@ -458,16 +459,17 @@ function AtOnce({ data, off, change }: { data: DevicesAnswer; off: boolean; chan
 }
 
 /** Automatic (null), or a number from 1 to 8. */
-function Pick({ label, value, auto, disabled, onPick }: { label: string; value: number | null; auto: string; disabled: boolean; onPick: (n: number | null) => void }): React.JSX.Element {
+function Pick({ label, value, auto, disabled, onPick }: { label: string; value: number | null | undefined; auto: string; disabled: boolean; onPick: (n: number | null) => void }): React.JSX.Element {
   return (
     <select
       aria-label={label}
       title={label}
-      value={value ?? ""}
+      value={value === undefined ? "unread" : value ?? ""}
       disabled={disabled}
       onChange={(ev) => { onPick(ev.currentTarget.value === "" ? null : Number(ev.currentTarget.value)); }}
       className="h-8 shrink-0 rounded-md border bg-background px-2 text-xs disabled:opacity-50"
     >
+      {value === undefined && <option value="unread" disabled>Not read yet</option>}
       <option value="">{auto}</option>
       {NUMBERS.map((n) => <option key={n} value={n}>{`Up to ${String(n)}`}</option>)}
     </select>
