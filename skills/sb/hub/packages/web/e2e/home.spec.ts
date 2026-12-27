@@ -177,7 +177,10 @@ test("with nothing running and nothing waiting Home says so and offers Start a r
   // stop the live run with nothing at work: the fixture ends it at once
   await page.goto("/next/");
   await request.post("/api/__idle");
+  const ticketsRead = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/tickets" && response.ok());
   await page.reload();
+  await ticketsRead;
+  await expect(page.getByRole("button", { name: /demo \d+ can run now/ })).toBeVisible();
   await expect(page.getByTestId("run-head")).toContainText("No run is live");
   await expect(page.getByTestId("run-start")).toBeEnabled();
   await expect(page.getByLabel(/ waiting$/)).toHaveCount(0);
