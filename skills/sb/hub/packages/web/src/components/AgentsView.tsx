@@ -6,7 +6,7 @@
 import { IconCopy, IconEyeOff, IconLock, IconRobot } from "@tabler/icons-react";
 import { useState } from "react";
 import type * as React from "react";
-import type { AgentsModelsAnswer, Installed, State } from "@sb-hub/contract";
+import type { AgentsModelsAnswer, DevicesAnswer, Installed, State } from "@sb-hub/contract";
 import { Button } from "@/components/ui/button";
 import { Explain } from "@/components/ui/explain";
 import { READONLY } from "@/lib/api.ts";
@@ -18,6 +18,7 @@ import { accountNow, agyLine, GATE_5H, GATE_7D, modelName, poolPace, poolStory, 
 import { cn } from "@/lib/utils";
 import { SectionTitle, Toggle } from "./bits.tsx";
 import { useBoard } from "./context.tsx";
+import { Devices, ProjectLine, type Change } from "./Devices.tsx";
 import { UsageHistory } from "./UsageHistory.tsx";
 
 const NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
@@ -84,7 +85,7 @@ export function AgentsView(): React.JSX.Element {
         </div>
       </section>
       <UsageHistory />
-      <AtOnce />
+      <Devices projects={(data, off, change) => <AtOnce data={data} off={off} change={change} />} />
     </div>
   );
 }
@@ -131,7 +132,7 @@ function Account({ a, e, models }: { a: AccountPace; e: Installed; models: Accou
     <li data-testid="account-line" data-account={a.name} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-3 text-sm">
       <div className="flex items-start gap-2">
         {now.tone === "bad" ? <IconLock className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden /> : <IconRobot className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-40 flex-1">
           <p className="flex flex-wrap items-baseline gap-x-2">
             <span className="truncate font-medium">{a.name}</span>
             <span className="text-xs text-muted-foreground">{KINDS[e.kind]}</span>
@@ -366,41 +367,46 @@ function Bar({ label, words, used, held, room, gate, warn, today, children }: {
 // ---- how many run at once ----
 
 /** Each project's limit: automatic (what files, ticket order and the accounts let run), or a number of yours. */
-function AtOnce(): React.JSX.Element {
+function AtOnce({ data, off, change }: { data: DevicesAnswer; off: boolean; change: Change }): React.JSX.Element {
   const { state, ix, queueWrite, down, busy } = useBoard();
   const repos = repoLines(state.queue, (i) => i.repo ?? ix.byKey.get(i.key)?.repo);
-  const can = !down && !busy;
+  const can = !down && !busy && !READONLY;
+  const projects = [...data.projects, ...repos.filter((r) => !data.projects.some((p) => p.path === r.repo)).map((r) => ({ path: r.repo, name: r.name, device: null, why_not: null }))];
   return (
-    <section aria-label="At once" className="flex flex-col gap-2">
+    <section aria-label="Projects" className="flex flex-col gap-2">
       <SectionTitle>
         <span className="inline-flex items-center gap-1">
-          Agents at once in each project
+          Projects
           <Explain label="How many agents run at once in a project">
             <p>One square is one place for an agent. A filled one is working now.</p>
             <p>Automatic opens a place for every ticket that does not need another one first and shares no files with it, as far as the accounts have room.</p>
           </Explain>
         </span>
       </SectionTitle>
-      {repos.length > 0 && (
+      {projects.length > 0 && (
         <ul className="flex flex-col divide-y rounded-xl border bg-card">
-          {repos.map((r) => (
-            <li key={r.repo} data-testid="repo-line" data-repo={r.name} className="flex items-center gap-3 px-3 py-2 text-sm">
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-medium">{r.name}</p>
-                <p data-testid="repo-words" className="text-xs text-muted-foreground">{r.words}</p>
+          {projects.map((p) => {
+            const r = repos.find((line) => line.repo === p.path);
+            const waiting = state.queue.items.filter((i) => i.state === "queued" && (i.repo ?? ix.byKey.get(i.key)?.repo) === p.path).length;
+            return (
+            <li key={p.path} data-testid="repo-line" data-repo={p.name} data-project={p.name} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
+              <div className="min-w-40 flex-1">
+                <p className="break-words font-medium">{p.name}</p>
+                <p data-testid="repo-words" className="text-xs text-muted-foreground">{r?.words ?? "0 running"} · {waiting} waiting</p>
               </div>
+              <ProjectLine p={p} data={data} off={off || !can} change={change} />
               <span aria-hidden data-testid="repo-places" className="flex max-w-24 flex-wrap justify-end gap-1">
-                {Array.from({ length: Math.max(r.most, r.running) }, (_, n) => <span key={n} className={cn("size-2.5 rounded-xs", n < r.running ? "bg-brand" : "border border-muted-foreground/60")} />)}
+                {Array.from({ length: Math.max(r?.most ?? 0, r?.running ?? 0) }, (_, n) => <span key={n} className={cn("size-2.5 rounded-xs", n < (r?.running ?? 0) ? "bg-brand" : "border border-muted-foreground/60")} />)}
               </span>
               <Pick
-                label={`Agents at once in ${r.name}`}
-                value={r.limit}
+                label={`Agents at once in ${p.name}`}
+                value={r?.limit ?? null}
                 auto="Automatic"
                 disabled={!can}
-                onPick={(n) => { void queueWrite("POST /api/queue/parallel", { repo: r.repo, n: n ?? "auto", version: state.queue.version }, n === null ? `${r.name} runs as many as it can.` : `${r.name} runs up to ${String(n)} at once.`); }}
+                onPick={(n) => { void queueWrite("POST /api/queue/parallel", { repo: p.path, n: n ?? "auto", version: state.queue.version }, n === null ? `${p.name} runs as many as it can.` : `${p.name} runs up to ${String(n)} at once.`); }}
               />
             </li>
-          ))}
+          ); })}
         </ul>
       )}
       <div className="flex items-center gap-1 text-sm">
