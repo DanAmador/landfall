@@ -2215,6 +2215,27 @@ class Hub:
 
     MAP_NAME = re.compile(r"[\w.\- ]+(?:/[\w.\- ]+)*")
 
+    def map_close(self, name: str) -> Ok:
+        """Close a finished map through `sbmap close`: writes its report and moves it to the archive. Refuses
+        before calling sbmap when anything of the map is queued, running, checking, landing, rechecking or in
+        review; otherwise returns ok or raises ValueError with sbmap's refusal."""
+        if not isinstance(name, str) or not name or ".." in name or not self.MAP_NAME.fullmatch(name):
+            raise ValueError("map must be a map's name")
+        with self._lock:
+            active = [i for i in self._data["queue"]["items"]
+                      if i.get("state") in ("queued", "recheck", "review") + hub_base.BUSY
+                      and any(sbqueue.map_of(k) == name for k in sbqueue.item_keys(i))]
+        if active:
+            sample = active[0]
+            raise ValueError("cannot close {}: {} is {}".format(name, sample["key"], sample["state"]))
+        rc, out, err = hub_base.sbmap_call("close", name, "--outcome", "Closed from the hub.", home=self.home)
+        if rc != 0:
+            raise ValueError((err or out or "sbmap failed").strip())
+        with self._lock:
+            self._mcache = {k: v for k, v in self._mcache.items() if k != name and not k.startswith(name + "#")}
+        self._fresh_tickets()
+        return {"ok": True}
+
     def map_tickets(self, name: str) -> dict[str, Any]:  # sbmap's `tickets --map` answer, its tickets with the hub's words
         """One map and every ticket of it, resolved and out of scope too (sbmap `tickets --map`, cached like the
         ticket list), each with the hub's state word, its place in the queue and its last run's outcome.
@@ -4485,5 +4506,6 @@ EVENT_KINDS: dict[str, Callable[[Hub, dict[str, Any]], Mapping[str, Any]]] = {
     "run/integrate": lambda h, d: h.integrate(d["key"], d["agent"], d["action"], d.get("note") or ""),
     "run/take": lambda h, d: h.take_ticket(d["agent"], d["key"]),
     "run/done": lambda h, d: h.ticket_done(d["agent"], d["key"], d.get("note") or ""),
+    "map/close": lambda h, d: h.map_close(d["map"]),
     **{"ticket/" + a: _ticket_event(a) for a in hub_base.TICKET_ACTIONS},
 }

@@ -1,19 +1,26 @@
 /** The sidebar: Everything, then each project with maps that have work, and one line to open the rest with their reasons. On a phone it is a sheet. */
-import { IconAlertTriangle, IconChevronDown, IconChevronRight, IconMenu2, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArchive, IconChevronDown, IconChevronRight, IconDots, IconEye, IconEyeOff, IconMenu2, IconX } from "@tabler/icons-react";
 import type { QueueItem } from "@sb-hub/contract";
 import { useState, useSyncExternalStore } from "react";
 import type * as React from "react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { isScoped, itemInScope, type Scope } from "@/lib/board.ts";
 import type { Counts, Sidebar as Tree, SidebarMap } from "@/lib/sidebar.ts";
 import { setLink } from "@/lib/link.ts";
+import { say } from "@/lib/notice.ts";
 import { Store } from "@/lib/store.ts";
 import { cn } from "@/lib/utils";
+import { useBoard } from "./context.tsx";
 
 const REST_KEY = "sbhub.sidebarRest";
-function readOpenRest(): ReadonlySet<string> {
+const HIDDEN_KEY = "sbhub.hiddenMaps";
+
+function readStringSet(key: string): ReadonlySet<string> {
   try {
-    const raw = localStorage.getItem(REST_KEY);
+    const raw = localStorage.getItem(key);
     if (raw === null) return new Set();
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();
@@ -22,10 +29,54 @@ function readOpenRest(): ReadonlySet<string> {
     return new Set();
   }
 }
-const openRestStore = new Store<ReadonlySet<string>>(typeof window === "undefined" ? new Set() : readOpenRest());
+
+const openRestStore = new Store<ReadonlySet<string>>(typeof window === "undefined" ? new Set() : readStringSet(REST_KEY));
+const hiddenMapsStore = new Store<ReadonlySet<string>>(typeof window === "undefined" ? new Set() : readStringSet(HIDDEN_KEY));
+const showAllStore = new Store<boolean>(false);
+
+let hiddenSubs = 0;
+function subscribeHidden(listener: () => void): () => void {
+  if (hiddenSubs === 0 && typeof window !== "undefined") {
+    hiddenMapsStore.set(readStringSet(HIDDEN_KEY));
+  }
+  hiddenSubs++;
+  const unsub = hiddenMapsStore.subscribe(listener);
+  return () => {
+    unsub();
+    hiddenSubs--;
+  };
+}
 
 export function useOpenRest(): ReadonlySet<string> {
   return useSyncExternalStore(openRestStore.subscribe, openRestStore.get, openRestStore.get);
+}
+
+export function useHiddenMaps(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribeHidden, hiddenMapsStore.get, hiddenMapsStore.get);
+}
+
+export function useShowAll(): boolean {
+  return useSyncExternalStore(showAllStore.subscribe, showAllStore.get, showAllStore.get);
+}
+
+export function setShowAll(on: boolean): void {
+  showAllStore.set(on);
+}
+
+function toggleShowAll(): void {
+  showAllStore.set(!showAllStore.get());
+}
+
+export function setMapHidden(map: string, hide: boolean): void {
+  const next = new Set(hiddenMapsStore.get());
+  if (hide) next.add(map);
+  else next.delete(map);
+  hiddenMapsStore.set(next);
+  try {
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...next]));
+  } catch {
+    // a private window: the hidden state lasts until reload
+  }
 }
 
 function toggleOpenRest(project: string): void {
@@ -74,27 +125,104 @@ function Dot({ on }: { on: boolean }): React.JSX.Element | null {
   return on ? <span role="img" aria-label="running" title="a worker is running" className="size-2 shrink-0 rounded-full bg-ok" /> : null;
 }
 
-function MapRow({ m, project, on, pick }: { m: SidebarMap; project: string; on: boolean; pick: (p: string, m: string) => void }): React.JSX.Element {
+const MENU_ITEM = "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0";
+
+function MapMenu({ m, disabled, onCloseAsk }: { m: SidebarMap; disabled: boolean; onCloseAsk: (m: SidebarMap) => void }): React.JSX.Element {
+  const [open, setOpen] = useState(false);
+  const step = (ev: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+    ev.preventDefault();
+    const all = [...ev.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]:not([disabled])")];
+    const at = all.findIndex((x) => x === document.activeElement);
+    all[(at + (ev.key === "ArrowDown" ? 1 : -1) + all.length) % all.length]?.focus();
+  };
   return (
-    <div className="flex pl-6">
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-label={`More for ${m.title}`}
+          title={`More for ${m.title}`}
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <IconDots className="size-3.5" aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent role="menu" data-row-menu aria-label={`More for ${m.title}`} className="w-44 p-1" align="end" onKeyDown={step}>
+        <button
+          type="button"
+          role="menuitem"
+          className={MENU_ITEM}
+          onClick={() => {
+            setOpen(false);
+            setMapHidden(m.map, !m.hidden);
+          }}
+        >
+          {m.hidden ? <IconEye aria-hidden /> : <IconEyeOff aria-hidden />}
+          {m.hidden ? "Unhide" : "Hide"}
+        </button>
+        {m.open === 0 && (
+          <button
+            type="button"
+            role="menuitem"
+            disabled={disabled}
+            className={MENU_ITEM}
+            onClick={() => {
+              setOpen(false);
+              onCloseAsk(m);
+            }}
+          >
+            <IconArchive aria-hidden />
+            Close map
+          </button>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function MapRow({
+  m,
+  project,
+  on,
+  disabled,
+  pick,
+  onCloseAsk,
+}: {
+  m: SidebarMap;
+  project: string;
+  on: boolean;
+  disabled: boolean;
+  pick: (p: string, m: string) => void;
+  onCloseAsk: (m: SidebarMap) => void;
+}): React.JSX.Element {
+  const note = m.reason !== "" ? m.reason : m.hidden && !m.running ? "hidden" : "";
+  return (
+    <div className="group flex items-center gap-0.5 pl-6">
       <button
         type="button"
         aria-current={on ? "page" : undefined}
         title={m.map}
-        className={cn(rowCls(on), m.dimmed && "opacity-60")}
+        className={rowCls(on)}
         onClick={() => { pick(project, m.map); }}
       >
-        <span className="truncate text-muted-foreground">{m.title}</span>
-        {m.reason !== "" && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{m.reason}</span>}
+        <span className={cn("truncate", m.dimmed ? "text-muted-foreground" : "text-foreground/90")}>{m.title}</span>
+        {note !== "" && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{note}</span>}
         <Dot on={m.running} />
         <CountPair c={m} />
       </button>
+      <MapMenu m={m} disabled={disabled} onCloseAsk={onCloseAsk} />
     </div>
   );
 }
 
 function ProjectTree({ tree, scope, onPick }: { tree: Tree; scope: Scope; onPick: () => void }): React.JSX.Element {
+  const { writes, down, busy } = useBoard();
+  const showAll = useShowAll();
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
+  const [closing, setClosing] = useState<SidebarMap | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const flip = (set: ReadonlySet<string>, p: string): Set<string> => {
     const n = new Set(set);
     if (n.has(p)) n.delete(p);
@@ -108,7 +236,20 @@ function ProjectTree({ tree, scope, onPick }: { tree: Tree; scope: Scope; onPick
     setLink({ project, map });
     onPick();
   };
+  const confirmClose = async (): Promise<void> => {
+    if (closing === null) return;
+    const target = closing;
+    setSubmitting(true);
+    const out = await writes.closeMap(target.map);
+    setSubmitting(false);
+    setClosing(null);
+    say(out);
+    if (out.ok && scope.map === target.map) {
+      setLink({ project: scope.project, map: "" });
+    }
+  };
   return (
+    <>
     <nav aria-label="Projects and maps" className="flex flex-col gap-0.5 text-sm">
       <div className="flex items-center justify-end px-2 pb-1 text-xs text-muted-foreground">
         <span className="pr-0.5 font-medium">can run · queued</span>
@@ -150,8 +291,8 @@ function ProjectTree({ tree, scope, onPick }: { tree: Tree; scope: Scope; onPick
             </div>
             {(!hasShown || open) && (
               <>
-                {shown.map((m) => <MapRow key={m.map} m={m} project={p.project} on={scope.map === m.map} pick={pick} />)}
-                {p.rest.length > 0 && (
+                {shown.map((m) => <MapRow key={m.map} m={m} project={p.project} on={scope.map === m.map} disabled={down || busy} pick={pick} onCloseAsk={setClosing} />)}
+                {p.rest.length > 0 && !showAll && (
                   <div className="flex pl-6">
                     <button
                       type="button"
@@ -164,13 +305,45 @@ function ProjectTree({ tree, scope, onPick }: { tree: Tree; scope: Scope; onPick
                     </button>
                   </div>
                 )}
-                {p.restOpen && restRows.map((m) => <MapRow key={m.map} m={m} project={p.project} on={scope.map === m.map} pick={pick} />)}
+                {(p.restOpen || showAll) && restRows.map((m) => <MapRow key={m.map} m={m} project={p.project} on={scope.map === m.map} disabled={down || busy} pick={pick} onCloseAsk={setClosing} />)}
               </>
             )}
           </div>
         );
       })}
+      <div className="mt-2 border-t pt-2">
+        <button
+          type="button"
+          aria-pressed={showAll}
+          onClick={toggleShowAll}
+          className={cn(
+            "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+            showAll && "bg-accent font-medium text-foreground",
+          )}
+        >
+          {showAll ? <IconEye className="size-3.5 shrink-0" aria-hidden /> : <IconEyeOff className="size-3.5 shrink-0" aria-hidden />}
+          <span>Show all</span>
+          {tree.hiddenCount > 0 && (
+            <span className="ml-auto tabular-nums">{`${String(tree.hiddenCount)} hidden`}</span>
+          )}
+        </button>
+      </div>
     </nav>
+    <Dialog open={closing !== null} onOpenChange={(o) => { if (!o && !submitting) setClosing(null); }}>
+      <DialogContent className="max-w-sm">
+        <DialogTitle>{closing ? `Close ${closing.title}?` : "Close map?"}</DialogTitle>
+        <DialogDescription>{closing ? `Close ${closing.title}? It moves to the archive.` : ""}</DialogDescription>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" disabled={submitting} onClick={() => { setClosing(null); }}>
+            Cancel
+          </Button>
+          <Button variant="destructive" disabled={submitting} onClick={() => { void confirmClose(); }}>
+            {submitting ? "Closing…" : "Close map"}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }
 
