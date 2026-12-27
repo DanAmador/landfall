@@ -781,6 +781,7 @@ def _ticket_values(t, run_folder, repo=None, deadline=0.0):
         "map": t["map"], "num": str(num), "num3": f"{num:03d}", "title": t["title"], "why": t["why"],
         "where": _where(t, repo, deadline),
         "rulings": "".join("\n- " + r.replace("\n", "\n  ") for r in t.get("rulings") or []),
+        "start_here": "\n" + t["start_here"] if t.get("start_here") else "",
         "question": t["question"], "out": t["out"] or "anything outside the ticket", "paths": ", ".join(t["paths"]),
         "done_when": t["done_when"], "checks": checks_brief(t["checks"]),
         "run_folder": str(run_folder),
@@ -1300,7 +1301,7 @@ def fit_changes(text):
 
 def fix_ticket(feature, rows, short, fit):
     """The one ticket that fixes what a feature's review found (ticket 376), as `sbmap new` takes it: {title, why,
-    question, done_when, paths, layer}. `rows`: the reviewed tickets; `short`: [(row, its commit, the lines left open,
+    question, done_when, paths, start, layer}. `rows`: the reviewed tickets; `short`: [(row, its commit, the lines left open,
     its review file)]; `fit`: fit_changes' lines. One Done when item per short ticket and one for the fit lines, each
     line word for word after REVIEW_SAID, all on the item's own line."""
     named = {n for _, nums in fit for n in nums} | {int(t["num"]) for t, _, _, _ in short}
@@ -1318,6 +1319,7 @@ def fix_ticket(feature, rows, short, fit):
         items.append("Command: the tickets of this feature fit together where the review says they do not, proved by a "
                      "test for each line. {}{}".format(REVIEW_SAID, " ".join(l for l, _ in fit)))
     whole = "the " + feature if feature == LOOSE else feature
+    paths = sorted({p for t in of for p in t.get("paths") or ()})
     stack = stack_of(of[0])
     layers = [b for b in stack if b in {layer_of(t) for t in of}]
     return {
@@ -1328,7 +1330,9 @@ def fix_ticket(feature, rows, short, fit):
                     "ticket with `sbmap show`, and its review file for the lines that were met.\n\n" + "\n".join(
                         told or ["- #{} {}".format(int(t["num"]), t.get("title")) for t in of]),
         "done_when": "\n".join("{}. {}".format(n, i) for n, i in enumerate(items, 1)),
-        "paths": sorted({p for t in of for p in t.get("paths") or ()}),
+        "paths": paths,
+        # its `## Start here`, without which a new task ticket is not ready (ticket 266); sbmap takes three
+        "start": (["{}: the lines left open on #{}".format(r, int(t["num"])) for t, _, _, r in short] or paths)[:3],
         "layer": layers[-1] if layers else None}  # the top one: every layer below is merged into it
 
 
