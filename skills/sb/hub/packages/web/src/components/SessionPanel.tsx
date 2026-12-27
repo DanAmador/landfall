@@ -16,7 +16,6 @@ import { cn } from "@/lib/utils";
 import { STATIONS } from "@/vendor/lot-map/setup.ts";
 import { Checks } from "./bits.tsx";
 import { useBoard } from "./context.tsx";
-import { HandOff } from "./NowRunning.tsx";
 
 /** Whether the page is dark now: the html element's class, which the theme toggle and the system both set. */
 function useDark(): boolean {
@@ -111,7 +110,6 @@ function SessionPanel({ c }: { c: SessionCard }): React.JSX.Element {
             <IconMail aria-hidden />
             Message
           </Button>
-          {c.kind !== "worker" && <HandOff chat={c} />}
           {ticket !== null && (
             <Button asChild size="xs" variant="outline">
               <a href={ticket}>

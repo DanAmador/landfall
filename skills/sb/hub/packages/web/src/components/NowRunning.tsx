@@ -9,13 +9,12 @@ import { Badge } from "@/components/ui/badge";
 import { accountOf, dur, firstLine, itemInScope, itemTitle, type Scope } from "@/lib/board.ts";
 import { liveState, nightBlocks, pairNight, type Pairing } from "@/lib/night.ts";
 import { long } from "@/lib/now.ts";
-import { helperCards, sessionCards, type SessionCard } from "@/lib/sessions.ts";
+import { helperCards, sessionCards } from "@/lib/sessions.ts";
 import { BADGE_TONE, itemStatus } from "@/lib/status.ts";
 import { cn } from "@/lib/utils";
 import { who } from "@/lib/who.ts";
 import { BranchTag, WhoLabels } from "./bits.tsx";
 import { RowTitle } from "./BundleTitle.tsx";
-import { ChatLink } from "./AskBox.tsx";
 import { useBoard } from "./context.tsx";
 import { HelperList, SessionButton } from "./QueueTab.tsx";
 import { StuckFlag } from "./StuckFlag.tsx";
@@ -118,11 +117,6 @@ export function JoinedChats(): React.JSX.Element | null {
   );
 }
 
-/** Hand off on a chat's row: a new chat writes the handoff of this one. */
-export function HandOff({ chat }: { chat: SessionCard }): React.JSX.Element | null {
-  return <ChatLink label="Hand off" words={`handoff the chat “${chat.title}” (session ${chat.id})`} folder={chat.agent.project ?? ""} title="Moves its work to a new chat." />;
-}
-
 function ChatList({ list }: { list: Pairing["chats"] }): React.JSX.Element {
   const { state } = useBoard();
   return (
@@ -134,9 +128,6 @@ function ChatList({ list }: { list: Pairing["chats"] }): React.JSX.Element {
             <span className="max-w-full truncate text-xs text-muted-foreground">{`${chat.agent.joined?.role ?? "chat"} · ${chat.project !== "" ? `${chat.project} · ` : ""}${chat.agent.state ?? "working"}${chat.silent ? ` · silent ${dur(chat.quiet)}` : ""}`}</span>
           </SessionButton>
           <BranchTag branch={state.branches?.[chat.id]} />
-          <div>
-            <HandOff chat={chat} />
-          </div>
           {helpers.length > 0 && (
             <details className="mt-0.5">
               <summary className="cursor-pointer text-xs text-muted-foreground">{`Helpers (${String(helpers.length)})`}</summary>

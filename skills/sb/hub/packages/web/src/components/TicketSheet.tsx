@@ -2,7 +2,7 @@
  * The side panel, a shadcn Sheet: a ticket's place in the queue and what its worker left, then the same actions as
  * the old panel. What the vault already shows (comments, handoffs) opens in Obsidian instead of being copied here.
  */
-import { IconArrowBackUp, IconChevronDown, IconChevronUp, IconListNumbers, IconMail, IconNotebook, IconPlayerStop, IconRefresh } from "@tabler/icons-react";
+import { IconArrowBackUp, IconChevronDown, IconChevronUp, IconListNumbers, IconMail, IconNotebook, IconPlayerStop } from "@tabler/icons-react";
 import { useState } from "react";
 import type * as React from "react";
 import type { TicketAction, TicketDetail } from "@sb-hub/contract";
@@ -13,7 +13,7 @@ import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { QueueItem, TicketRow } from "@sb-hub/contract";
 import { addable, agentOf, ago, dur, firstLine, folder, itemProject, itemTitle, liveOf, mapTitle, openState, plainReason, projOf, type RowState, type TicketIndex } from "@/lib/board.ts";
-import { BADGE_TONE, canQueueAgain, hasLanded, itemStatus, statusKind, workKept, type StatusTone } from "@/lib/status.ts";
+import { BADGE_TONE, canQueueAgain, hasLanded, itemStatus, type StatusTone } from "@/lib/status.ts";
 import { useTicketDetail } from "@/lib/hub.ts";
 import { useDocked } from "@/lib/dock.ts";
 import { setLink, useLink } from "@/lib/link.ts";
@@ -21,16 +21,14 @@ import { say } from "@/lib/notice.ts";
 import { usedWords } from "@/lib/tries.ts";
 import { cn } from "@/lib/utils";
 import { who } from "@/lib/who.ts";
-import { Checks, Fold, Pictures, StateIcon, WhoLabels } from "./bits.tsx";
+import { Checks, Pictures, StateIcon, WhoLabels } from "./bits.tsx";
 import { AnswerBox } from "./QuestionCard.tsx";
 import { SteerBlock } from "./SteerBlock.tsx";
 import { AccountPicker } from "./AccountPicker.tsx";
 import { useBoard } from "./context.tsx";
 import { WhatHappened } from "./WhatHappened.tsx";
 import { TicketLinks } from "./TicketLinks.tsx";
-import { AFRESH, FinishIt, GoodEnough, ITEM, LandAgain, Menu, OutcomeStep, RestItems } from "./EndedRuns.tsx";
-import { ChatLink, Explain } from "./AskBox.tsx";
-import { StuckFlag } from "./StuckFlag.tsx";
+import { FinishActions, GoodEnough, LandAgain, OutcomeStep } from "./EndedRuns.tsx";
 
 /** The ticket's last queue item: on the line, else the cleared one that ended last. Exported for its test. */
 export const lastItem = (items: readonly QueueItem[], cleared: readonly QueueItem[] | undefined, key: string): QueueItem | null =>
@@ -99,8 +97,6 @@ function ObsidianButton({ href, words, main }: { href: string; words: string; ma
   );
 }
 
-const Bare = ({ children }: { title: string; children: React.ReactNode }): React.JSX.Element => <>{children}</>;
-
 function Block({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element {
   return (
     <section className="flex flex-col gap-1.5">
@@ -144,20 +140,6 @@ export function TicketPanel({ itemKey }: { itemKey: string }): React.JSX.Element
   const why = firstLine(t?.why ?? (i?.kind === "job" ? i.prompt : ""));
   const buttons: [string, string | null][] = [["Open in Obsidian", ticketUri], ["Map", mapUri], ["Run board", board], ["Report", i?.links.report ?? null], ["Review", i?.links.review ?? null], ["Log", i?.links.log ?? null]];
   const shown = buttons.filter((x): x is [string, string] => x[1] !== null);
-  const failed = i !== null && (i.state === "failed" || i.state === "skipped");
-  const project = t ? projOf(t.map) : i ? itemProject(i, null) : "";
-  const about = { project, map: t?.map ?? "", ticket: itemKey };
-  const links = (
-    <TicketLinks
-      itemKey={itemKey}
-      itemOf={(key) => lastItem(state.queue.items, state.queue.cleared, key)}
-      badgeOf={(key, item, mt, status) => {
-        const closed = (mt?.status ?? status) === "resolved";
-        const known = sheetBadge(ix.byKey.get(key) ?? null, item, ix, liveOf(state), closed);
-        return known ?? (mt !== undefined ? { words: mt.state, tone: "muted" } : null);
-      }}
-    />
-  );
   return (
     <>
       <SheetHeader>
@@ -170,13 +152,21 @@ export function TicketPanel({ itemKey }: { itemKey: string }): React.JSX.Element
         {shown.length > 0 && (
           <nav aria-label="In Obsidian" className="mt-2 flex flex-wrap gap-1.5">
             {shown.map(([words, href], n) => (
-              <ObsidianButton key={words} href={href} words={words} main={!failed && n === 0 && words === "Open in Obsidian"} />
+              <ObsidianButton key={words} href={href} words={words} main={n === 0 && words === "Open in Obsidian"} />
             ))}
           </nav>
         )}
       </SheetHeader>
       <div className="flex flex-col gap-5 px-6 py-5">
-        {failed ? null : links}
+        <TicketLinks
+          itemKey={itemKey}
+          itemOf={(key) => lastItem(state.queue.items, state.queue.cleared, key)}
+          badgeOf={(key, item, mt, status) => {
+            const closed = (mt?.status ?? status) === "resolved";
+            const known = sheetBadge(ix.byKey.get(key) ?? null, item, ix, liveOf(state), closed);
+            return known ?? (mt !== undefined ? { words: mt.state, tone: "muted" } : null);
+          }}
+        />
         {i && (
           <Block title="In the queue">
             <p className="flex flex-wrap gap-1 empty:hidden">
@@ -186,37 +176,17 @@ export function TicketPanel({ itemKey }: { itemKey: string }): React.JSX.Element
             {used !== null && <p className="text-sm text-muted-foreground" data-testid="used">Used {used}</p>}
             {st?.kind === "waiting" && <p className="text-sm text-warn">{firstLine(i.note)}</p>}
             {(st?.kind === "landed" || st?.kind === "short" || st?.kind === "stopped") && <p className={cn("text-sm", st.tone === "bad" ? "text-destructive" : "text-warn")}>{plainReason(i)}</p>}
-            {failed && i.note.trim() !== "" && (
-              <Fold className="text-xs" summary={<span className="text-muted-foreground">Details</span>}>
-                <pre className="mt-1 max-h-60 overflow-auto rounded-md bg-muted p-2 font-mono text-[11px] whitespace-pre-wrap">{i.note}</pre>
-              </Fold>
-            )}
-            <StuckFlag item={i} />
-            {failed && <Explain what={`ticket ${itemKey} “${title}” failed: ${plainReason(i)}`} on={about} />}
             <Checks checks={i.checks ?? []} />
             <Pictures item={i} full />
           </Block>
         )}
-        {failed && !isJob && (
-          <TicketActions
-            itemKey={itemKey}
-            mapChecks={d?.map_checks ?? null}
-            lead={
-              <>
-                <QueueActions itemKey={itemKey} bare />
-                {workKept(i) && <ChatLink label="Bring it home" words={`land the work of ${itemKey}, kept in ${i.tree ?? ""}`} folder={i.repo ?? t?.repo} project={project} title="Its work sits on a branch." />}
-              </>
-            }
-          />
-        )}
-        {failed ? links : null}
         {t?.checks.length === 0 && t.state !== "not ready" && <p className="text-sm text-warn">It has no checks: the review of its Done when is its only check.</p>}
         {t?.state === "not ready" && <p className="text-sm text-warn">{`It cannot be queued: ${t.reason}.`}</p>}
         <WhatHappened itemKey={itemKey} item={i} run={null} paths={t?.paths ?? []} />
-        {!failed && <QueueActions itemKey={itemKey} />}
+        <QueueActions itemKey={itemKey} />
         {d !== undefined && d.asks.length > 0 && !isJob && <AsksBlock itemKey={itemKey} asks={d.asks} open={d.open} />}
         {t && !isJob && <SteerBlock t={t} running={i?.state === "running" || i?.state === "review"} />}
-        {!failed && !isJob && <TicketActions itemKey={itemKey} mapChecks={d?.map_checks ?? null} />}
+        {!isJob && <TicketActions itemKey={itemKey} mapChecks={d?.map_checks ?? null} />}
       </div>
     </>
   );
@@ -234,7 +204,6 @@ export function AsksBlock({ itemKey, asks, open }: { itemKey: string; asks: Tick
           <li key={a.q} className="flex flex-col gap-1.5 rounded-lg border bg-card p-3">
             <p className="text-sm leading-snug text-pretty">{a.q}</p>
             <p className="text-xs text-muted-foreground">➡️ default: {a.default}</p>
-            {a.answer === null && <Explain what={`the question “${a.q}” on ticket ${itemKey}, default “${a.default}”`} on={{ ticket: itemKey }} />}
             {a.answer !== null ? (
               <p className="text-sm">
                 <span className="font-medium">R:</span> {a.answer}
@@ -273,8 +242,7 @@ export function AsksBlock({ itemKey, asks, open }: { itemKey: string; asks: Tick
   );
 }
 
-function QueueActions({ itemKey, bare }: { itemKey: string; bare?: boolean }): React.JSX.Element | null {
-  const Wrap = bare === true ? Bare : Block;
+function QueueActions({ itemKey }: { itemKey: string }): React.JSX.Element | null {
   const { state, ix, qv, enqueue, unqueue, move, down, busy } = useBoard();
   const t = ix.byKey.get(itemKey);
   const i = lastItem(state.queue.items, state.queue.cleared, itemKey);
@@ -284,41 +252,37 @@ function QueueActions({ itemKey, bare }: { itemKey: string; bare?: boolean }): R
   if (i?.kind === "job" || t === undefined) return null;
   if (i !== null && i.outcome === "no_check" && !qv.live.has(itemKey)) {
     return (
-      <Wrap title="The check could not run">
+      <Block title="The check could not run">
         <OutcomeStep i={i} action="recheck" />
-      </Wrap>
+      </Block>
     );
   }
   // it fell short with work to go on from: closing, landing and starting afresh are in the menu beside it
   if (i !== null && itemStatus(i).action === "finish it" && !qv.live.has(itemKey) && addable(t, ix)) {
     return (
-      <Wrap title={hasLanded(i) ? "Its work landed, but fell short" : "Queue"}>
-        <div>
-          <FinishIt itemKey={i.key} size="sm" />
-        </div>
-      </Wrap>
+      <Block title={hasLanded(i) ? "Its work landed, but fell short" : "Queue"}>
+        <FinishActions i={i} title={t.title} />
+      </Block>
     );
   }
   // its work landed: the main button closes it as it is; Queue it would pay for finished work
   if (i !== null && hasLanded(i) && i.state === "failed") {
     return (
-      <Wrap title="Its work landed">
+      <Block title="Its work landed">
         <div className="flex flex-wrap items-center gap-2">
           <GoodEnough i={i} size="sm" />
         </div>
-      </Wrap>
+      </Block>
     );
   }
   const queued = i?.state === "queued";
   const again = i !== null && itemStatus(i).action === "land again"; // its commit waits: landing it costs no worker
   const at = qv.queuedKeys.indexOf(itemKey);
-  // it ran and fell short with nothing landed: running it again is what there is to do
-  const fell = i !== null && statusKind(i) === "short" && !hasLanded(i);
   // Queue it only for a ticket that never ran or ended without landed work: never one in checks or waiting for them
   // a run that asked for the owner is queued from here once they have answered
   if (!queued && (qv.live.has(itemKey) || !addable(t, ix) || !(canQueueAgain(i) || i?.outcome === "needs_you"))) return null;
   return (
-    <Wrap title="Queue">
+    <Block title="Queue">
       <div className="flex flex-wrap items-center gap-2">
         {queued ? (
           <>
@@ -340,13 +304,13 @@ function QueueActions({ itemKey, bare }: { itemKey: string; bare?: boolean }): R
           <>
             {again && <LandAgain itemKey={itemKey} size="sm" />}
             <Button size="sm" variant={again ? "outline" : "brand"} disabled={off} onClick={() => void enqueue(itemKey)}>
-              {fell ? <IconRefresh aria-hidden /> : <IconListNumbers aria-hidden />}
-              {fell ? "Run again" : "Queue it"}
+              <IconListNumbers aria-hidden />
+              Queue it
             </Button>
           </>
         )}
       </div>
-    </Wrap>
+    </Block>
   );
 }
 
@@ -488,10 +452,8 @@ const ACTS: Readonly<Record<TicketAction, readonly [string, string, string]>> = 
 /** The actions that send no typed line. */
 const NO_TEXT: ReadonlySet<TicketAction> = new Set<TicketAction>(["release", "recheck", "done_when_accept", "done_when_restore"]);
 
-/** A ticket's own actions. On a failed ticket they sit in one More menu, Drop last, with what Finish it leaves over:
- * only the choice a changed Done when asks for stays out as buttons. */
-function TicketActions({ itemKey, mapChecks, lead }: { itemKey: string; mapChecks: readonly string[] | null; lead?: React.ReactNode }): React.JSX.Element | null {
-  const { ix, qv, writes, down, busy, state, enqueue } = useBoard();
+function TicketActions({ itemKey, mapChecks }: { itemKey: string; mapChecks: readonly string[] | null }): React.JSX.Element | null {
+  const { ix, writes, down, state } = useBoard();
   const t = ix.byKey.get(itemKey);
   const waitingChecks = state.queue.items.some((x) => x.key === itemKey && x.state === "recheck");
   const queued = state.queue.items.find((x) => x.key === itemKey);
@@ -502,11 +464,6 @@ function TicketActions({ itemKey, mapChecks, lead }: { itemKey: string; mapCheck
   const [confirm, setConfirm] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const available: TicketAction[] = t ? ["comment", "done", "drop", ...(t.status === "claimed" ? (["release"] as const) : []), ...(waitingChecks && !changed ? (["recheck"] as const) : []), ...(changed ? (["done_when_accept", "done_when_restore"] as const) : []), "tier", "checks"] : ["comment"];
-  const last = lastItem(state.queue.items, state.queue.cleared, itemKey);
-  const failed = last !== null && (last.state === "failed" || last.state === "skipped");
-  const finish = failed && t !== undefined && itemStatus(last).action === "finish it" && !qv.live.has(itemKey) && addable(t, ix);
-  const out: readonly TicketAction[] = !failed ? available : available.filter((a) => a === "done_when_accept" || a === "done_when_restore");
-  const menu = !failed ? [] : [...available.filter((a) => !out.includes(a) && a !== "drop"), ...available.filter((a) => a === "drop")];
   const pick = (a: TicketAction): void => {
     setAction(a === action ? null : a);
     setConfirm(false);
@@ -539,9 +496,8 @@ function TicketActions({ itemKey, mapChecks, lead }: { itemKey: string; mapCheck
           <pre className="whitespace-pre-wrap break-words font-mono text-xs">{changed.now || "(empty)"}</pre>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Ticket actions">
-        {lead}
-        {out.map((a) => (
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Ticket actions">
+        {available.map((a) => (
           <Button
             key={a}
             size="xs"
@@ -556,28 +512,6 @@ function TicketActions({ itemKey, mapChecks, lead }: { itemKey: string; mapCheck
             {ACTS[a][0]}
           </Button>
         ))}
-        {failed && (
-          <Menu title={t?.title ?? itemTitle(last, null)} words="More">
-            {(act) => (
-              <>
-                {finish && (
-                  <>
-                    <RestItems i={last} act={act} />
-                    <button type="button" role="menuitem" disabled={down || busy} title={AFRESH} className={ITEM} onClick={act(() => { void enqueue(itemKey); })}>
-                      <IconRefresh aria-hidden />
-                      Run again
-                    </button>
-                  </>
-                )}
-                {menu.map((a) => (
-                  <button key={a} type="button" role="menuitem" disabled={down} className={cn(ITEM, a === "drop" && "text-destructive")} onClick={act(() => { pick(a); })}>
-                    {ACTS[a][0]}
-                  </button>
-                ))}
-              </>
-            )}
-          </Menu>
-        )}
       </div>
       {action !== null && (
         <form

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { addLinks, type LinkContext, type QueueItem } from "@sb-hub/contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLink } from "@/lib/link.ts";
@@ -57,7 +57,7 @@ describe("a finished worker's row among the agents", () => {
 });
 
 describe("the ticket sheet of a ticket whose work landed", () => {
-  it("leads with Finish it, everything else in one More menu, and has no Queue it button", async () => {
+  it("leads with Finish it, Good enough in its menu, and has no Queue it button", async () => {
     setLink({ t: "repo/one#1" });
     render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
     const sheet = await screen.findByRole("dialog");
@@ -67,10 +67,8 @@ describe("the ticket sheet of a ticket whose work landed", () => {
     expect(within(sheet).getByTestId("sheet-badge").textContent).toBe("landed, partly met");
     expect(within(sheet).queryByText(/^Failed/)).toBeNull();
     // the actions say what they set in plain words
-    fireEvent.click(within(sheet).getByRole("button", { name: /^More for/ }));
-    expect(await screen.findByRole("menuitem", { name: "Model" })).not.toBeNull();
-    expect(screen.getByRole("menuitem", { name: "Checks for the map" })).not.toBeNull();
-    expect(screen.getAllByRole("menuitem").at(-1)?.textContent).toBe("Drop");
+    expect(within(sheet).getByRole("button", { name: "Model" })).not.toBeNull();
+    expect(within(sheet).getByRole("button", { name: "Checks for the map" })).not.toBeNull();
   });
 });
 

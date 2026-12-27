@@ -11,7 +11,6 @@ import type { NotLanded } from "@/lib/home.ts";
 import { say } from "@/lib/notice.ts";
 import { setLink } from "@/lib/link.ts";
 import { SectionTitle, ToneIcon } from "./bits.tsx";
-import { ChatLink } from "./AskBox.tsx";
 import { useBoard } from "./context.tsx";
 import { MarkSeen, RunLine } from "./EndedRuns.tsx";
 
@@ -84,17 +83,12 @@ export function NotLandedList({ rows, held }: { rows: readonly NotLanded[]; held
   const facts = (r: NotLanded): React.ReactNode => {
     // a run with an outcome says in its own line why: "failed" under "checkout broken" would contradict it
     const why = r.run?.item.outcome === undefined ? r.reason : "";
-    if (why === "" && r.commits === 0 && r.branches.length === 0) return null;
+    if (why === "" && r.commits === 0) return null;
     return (
       <span className="min-w-0 text-xs break-words text-muted-foreground">
         {why !== "" && <span data-testid="not-landed-why" className={why === "failed" ? "font-medium text-destructive" : "font-medium text-warn"}>{why}</span>}
         {r.commits > 0 && `${why === "" ? "" : " · "}${plural(r.commits, "commit")} on `}
         {r.commits > 0 && <code className="font-mono">{r.branches.join(", ")}</code>}
-        {r.branches.length > 0 && (
-          <span className="ml-2 inline-block align-middle">
-            <ChatLink label="Bring it home" words={`land ${r.branches.join(" ")}`} folder={r.repo} title="Merges the branch with you." />
-          </span>
-        )}
       </span>
     );
   };
