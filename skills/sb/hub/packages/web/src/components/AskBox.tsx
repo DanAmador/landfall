@@ -99,14 +99,28 @@ export function AskBox(): React.JSX.Element {
     if (out.ok) setWords("");
   };
   const [newest, ...older] = asked;
-  // a question just asked, here or from the search menu: bring its answer into view, as the box sits under the graph
+  // a question just asked, here or from the search menu: bring its answer into view, as the box sits under the graph,
+  // and keep it there while the page still grows (the tickets and runs can arrive after it) until the owner moves
   const box = useRef<HTMLElement>(null);
   const seen = useRef(newest?.id);
+  const newestId = newest?.id;
   useEffect(() => {
-    if (newest === undefined || newest.id === seen.current) return;
-    seen.current = newest.id;
-    box.current?.scrollIntoView({ block: "nearest" });
-  }, [newest]);
+    if (newestId === undefined || newestId === seen.current) return;
+    seen.current = newestId;
+    const show = (): void => {
+      box.current?.scrollIntoView({ block: "nearest" });
+    };
+    show();
+    const grown = new ResizeObserver(show);
+    grown.observe(document.body);
+    const moved = new AbortController();
+    const stop = (): void => {
+      grown.disconnect();
+      moved.abort();
+    };
+    for (const act of ["wheel", "touchmove", "pointerdown", "keydown"]) window.addEventListener(act, stop, { passive: true, signal: moved.signal });
+    return stop;
+  }, [newestId]);
   return (
     <section ref={box} aria-label="Ask sb" data-testid="ask" className="flex flex-col gap-2 rounded-xl border bg-card px-4 py-2.5">
       <form
