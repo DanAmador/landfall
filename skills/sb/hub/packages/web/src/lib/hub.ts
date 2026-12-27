@@ -70,15 +70,6 @@ export const useTicketDetail = (key: string | null) => {
   });
 };
 
-/** What a goal ticket still needs, across maps. */
-export const useGoalRoute = (key: string) =>
-  useQuery({
-    queryKey: ["route", key],
-    queryFn: () => get("GET /api/route", { key }),
-    refetchInterval: TICKETS_MS,
-    retry: 1,
-  });
-
 /** A map and every ticket of it, finished ones too. */
 export const useMapRoute = (map: string) => {
   const qc = useQueryClient();
@@ -277,8 +268,6 @@ export interface Writes {
   scan: () => Promise<Outcome>;
   /** Mark ended runs seen (`<key>@<ended>` each): they leave Home at once and the hub keeps the mark. */
   seen: (keys: readonly string[]) => Promise<Outcome>;
-  /** Close a finished map: writes its report and moves it to the archive. */
-  closeMap: (map: string) => Promise<Outcome>;
 }
 
 /** The hub's writes. Queue writes carry the version the page last read; a stale one redraws from the hub's queue. */
@@ -286,11 +275,7 @@ export function useWrites(): Writes {
   const qc = useQueryClient();
   const refresh = (tickets: boolean): void => {
     void qc.invalidateQueries({ queryKey: ["state"] });
-    if (tickets) {
-      void qc.invalidateQueries({ queryKey: ["tickets"] });
-      // what a goal still needs, and how many of them can be queued, move with the queue
-      void qc.invalidateQueries({ queryKey: ["route"] });
-    }
+    if (tickets) void qc.invalidateQueries({ queryKey: ["tickets"] });
   };
   const writes: Writes = {
     async queue(route, body, done, retry) {
@@ -434,15 +419,6 @@ export function useWrites(): Writes {
       const out = await post("POST /api/agents/scan", {});
       refresh(false);
       return out.ok ? { ok: true, words: "Agents scanned." } : { ok: false, words: out.error };
-    },
-    async closeMap(map) {
-      const out = await post("POST /api/map/close", { map });
-      if (out.ok) {
-        qc.removeQueries({ queryKey: ["map", map] });
-        refresh(true);
-        return { ok: true, words: `Closed ${map.split("/").pop() ?? map}.` };
-      }
-      return { ok: false, words: out.error };
     },
   };
   return writes;

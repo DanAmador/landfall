@@ -195,7 +195,8 @@ export function mapTake(map: string, tickets: readonly TicketRow[], ix: TicketIn
 export function withBlockers(key: string, ix: TicketIndex, acc?: string[]): string[] {
   const out = acc ?? [];
   if (out.includes(key)) return out;
-  for (const b of openBlockers(key, ix.byKey)) if (!ix.live.has(b)) withBlockers(b, ix, out);
+  const t = ix.byKey.get(key);
+  if (t) for (const b of blockersOf(t)) if (b !== null && !ix.live.has(b)) withBlockers(b, ix, out);
   out.push(key);
   return out;
 }

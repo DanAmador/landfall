@@ -14,25 +14,19 @@ export interface Counts {
 export interface SidebarMap extends Counts {
   readonly map: string;
   readonly title: string;
-  /** Open tickets in this map (0 when every ticket ended or none are open). */
-  readonly open: number;
   /** Its tickets cannot run only because the map has no checks. */
   readonly noChecks: boolean;
   /** Why a map with open tickets has nothing to run or queue, in a few words; "" when it is busy or has no open tickets. */
   readonly reason: string;
-  /** Shown only because its project's rest was opened or Show all is on (nothing running, queued or ready, and not picked; or hidden). */
+  /** Shown only because its project's rest was opened (nothing running, queued or ready, and not picked). */
   readonly dimmed: boolean;
-  /** Hidden by the owner in this browser; stays out of the list unless running, picked, or Show all is on. */
-  readonly hidden: boolean;
 }
 export interface SidebarProject extends Counts {
   readonly project: string;
-  /** Maps listed now: those with work plus any picked map, followed by the rest when restOpen is true, and hidden maps when Show all is on. */
+  /** Maps listed now: those with work plus any picked map, followed by the rest when restOpen is true. */
   readonly maps: readonly SidebarMap[];
-  /** Maps with nothing running, queued or ready (and not picked, and not hidden). */
+  /** Maps with nothing running, queued or ready (and not picked). */
   readonly rest: readonly SidebarMap[];
-  /** Maps hidden by the owner that are neither running nor picked. */
-  readonly hidden: readonly SidebarMap[];
   /** One-line summary of rest with their reasons ("8 more: 6 wait for you, 2 blocked"); "" when rest is empty. */
   readonly restLine: string;
   /** Whether the rest is currently opened for this project. */
@@ -41,8 +35,6 @@ export interface SidebarProject extends Counts {
 export interface Sidebar {
   readonly all: Counts;
   readonly projects: readonly SidebarProject[];
-  /** How many maps are currently hidden (not running and not picked). */
-  readonly hiddenCount: number;
 }
 
 const NO_CHECKS = "no check commands";
@@ -75,14 +67,7 @@ function restSummary(rest: readonly SidebarMap[]): string {
   return parts.length > 0 ? `${String(rest.length)} more: ${parts.join(", ")}` : `${String(rest.length)} more`;
 }
 
-export function sidebarTree(
-  state: State,
-  tickets: readonly TicketRow[] | null,
-  scope?: Scope,
-  open?: ReadonlySet<string>,
-  hidden?: ReadonlySet<string>,
-  showAll = false,
-): Sidebar {
+export function sidebarTree(state: State, tickets: readonly TicketRow[] | null, scope?: Scope, open?: ReadonlySet<string>): Sidebar {
   const live = new Set<string>();
   // the chats' tickets run too, so their projects and maps count as running
   const items = [...state.queue.items, ...chatItems(state, undefined)];
@@ -133,63 +118,45 @@ export function sidebarTree(
     }
   }
   const pickedMap = scope?.map ?? "";
-  if (pickedMap !== "") see(projOf(pickedMap), pickedMap);
   const mapRow = (map: string): SidebarMap => {
     const c = canRun.get(map) ?? 0;
     const q = inLine.get(map) ?? 0;
     const running = (runs.get(map) ?? 0) > 0;
-    const openCount = openTickets.get(map) ?? 0;
-    const stuck = c === 0 && q === 0 && !running && openCount > 0;
+    const stuck = c === 0 && q === 0 && !running && (openTickets.get(map) ?? 0) > 0;
     const noC = c === 0 && (noChecks.get(map) ?? 0) > 0;
     let reason = "";
     if (stuck) reason = noC ? "no checks" : waits.has(map) ? "waits for you" : claimed.has(map) ? "claimed" : "blocked";
-    const isHidden = hidden?.has(map) ?? false;
-    const isHiddenRow = isHidden && !running && map !== pickedMap;
-    const dimmed = isHiddenRow || (!running && q === 0 && c === 0 && map !== pickedMap);
+    const dimmed = !running && q === 0 && c === 0 && map !== pickedMap;
     return {
       map,
       title: titles.get(map) ?? map.split("/").pop() ?? map,
-      open: openCount,
       canRun: c,
       queued: q,
       running,
       noChecks: noC,
       reason,
       dimmed,
-      hidden: isHidden,
     };
   };
-  let hiddenCount = 0;
   const projects = [...proj.entries()]
     .sort(([x], [y]) => x.localeCompare(y))
-    .map(([project, maps]): SidebarProject | null => {
+    .map(([project, maps]): SidebarProject => {
       const rank = (m: SidebarMap): number => (m.running ? 0 : m.canRun > 0 ? 1 : m.queued > 0 ? 2 : m.reason !== "" ? 3 : 4);
       const rows = [...maps].sort((x, y) => x.localeCompare(y)).map(mapRow).sort((x, y) => rank(x) - rank(y)); // stable: ties stay by name
-      const hiddenRows = rows.filter((m) => m.hidden && !m.running && (pickedMap === "" || m.map !== pickedMap));
-      const visibleRows = rows.filter((m) => !(m.hidden && !m.running && (pickedMap === "" || m.map !== pickedMap)));
-      hiddenCount += hiddenRows.length;
-      const shown = visibleRows.filter((m) => hasWork(m) || (pickedMap !== "" && m.map === pickedMap));
-      const rest = visibleRows.filter((m) => !hasWork(m) && (pickedMap === "" || m.map !== pickedMap));
-      const jobQ = jobsLine.get(project) ?? 0;
-      const jobR = jobsRun.get(project) ?? 0;
-      if (!showAll && shown.length === 0 && rest.length === 0 && jobQ === 0 && jobR === 0 && scope?.project !== project) {
-        return null;
-      }
-      const restOpen = rest.length > 0 && (showAll || (open?.has(project) ?? false));
-      const listed = [...shown, ...(restOpen ? rest : []), ...(showAll ? hiddenRows : [])];
+      const shown = rows.filter((m) => hasWork(m) || (pickedMap !== "" && m.map === pickedMap));
+      const rest = rows.filter((m) => !hasWork(m) && (pickedMap === "" || m.map !== pickedMap));
+      const restOpen = rest.length > 0 && (open?.has(project) ?? false);
       return {
         project,
-        canRun: visibleRows.reduce((n, m) => n + m.canRun, 0),
-        queued: visibleRows.reduce((n, m) => n + m.queued, 0) + jobQ,
-        running: visibleRows.some((m) => m.running) || jobR > 0,
-        maps: listed,
+        canRun: rows.reduce((n, m) => n + m.canRun, 0),
+        queued: rows.reduce((n, m) => n + m.queued, 0) + (jobsLine.get(project) ?? 0),
+        running: rows.some((m) => m.running) || (jobsRun.get(project) ?? 0) > 0,
+        maps: restOpen ? [...shown, ...rest] : shown,
         rest,
-        hidden: hiddenRows,
         restLine: restSummary(rest),
         restOpen,
       };
-    })
-    .filter((p): p is SidebarProject => p !== null);
+    });
   return {
     all: {
       canRun: projects.reduce((n, p) => n + p.canRun, 0),
@@ -197,6 +164,5 @@ export function sidebarTree(
       running: state.queue.items.some((i) => i.state === "running"),
     },
     projects,
-    hiddenCount,
   };
 }

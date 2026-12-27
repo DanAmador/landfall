@@ -657,21 +657,8 @@ class ContractFixturesTest(unittest.TestCase):
         self.assertEqual(routed["goal"], "repo/two#7")
         self.record("queue-route-refused", "/api/queue/route", {"key": ""}, 400)
         self.record_route()
-        self.record_map_close()
 
         self.settle_fixtures()
-
-    def record_map_close(self):
-        """Ticket 264: close a finished map (and refuse an empty map name). Its own map, made last so no other
-        recording moves."""
-        self.sb("init", "repo/finished", "--title", "Finished", "--why", "Why.", "--destination", "There.", "--repo", str(self.repo))
-        self.sb("new", "repo/finished", "--title", "Done", "--why", "Because.", "--done-when", "1. Command: the test works.",
-                "--paths", "done/", "--no-sync")
-        rows = json.loads(self.sb("tickets", "--json", "--map", "repo/finished"))["tickets"]
-        num = "{:03d}".format(next(t["num"] for t in rows if t["title"] == "Done"))
-        self.sb("resolve", "repo/finished", num, "--gist", "Done.", "--answer", "Done.", "--no-sync")
-        self.record("map-close", "/api/map/close", {"map": "repo/finished"})
-        self.record("map-close-refused", "/api/map/close", {"map": ""}, 400)
 
     def record_route(self):
         """Ticket 261: a goal with blockers in two maps, one queued and one at work. Its own maps, made after every

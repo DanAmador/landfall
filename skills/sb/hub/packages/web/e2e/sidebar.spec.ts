@@ -1,6 +1,5 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type TestInfo } from "@playwright/test";
 
 function shotPath(info: TestInfo, name: string): string {
@@ -84,51 +83,5 @@ test("on a phone the sidebar folds maps without work and opens a project's rest"
   await more.click();
   await expect(nav.getByRole("button", { name: /^stuck.*waits for you/ })).toBeVisible();
   await page.screenshot({ path: shotPath(info, "sidebar-375-open.png") });
-  await page.unrouteAll({ behavior: "ignoreErrors" });
-});
-
-test("a map can be hidden, shown under Show all with Unhide, and axe finds no serious issue on the list", async ({ page }, info) => {
-  test.slow();
-  await page.route("**/api/tickets", async (route) => {
-    const res = await route.fetch();
-    const rows = (await res.json()) as Record<string, unknown>[];
-    const base = rows.find((r) => r.map === "demo/board");
-    if (base) {
-      rows.push(
-        { ...base, map: "demo/extra", map_title: "Extra map", num: 1, state: "ready", reason: "ready", queued: false, file: "/vault/demo/extra/issues/1.md" },
-        { ...base, map: "demo/stuck", map_title: "A stuck map", num: 1, state: "waits for you", reason: "a grilling ticket needs you", queued: false, file: "/vault/demo/stuck/issues/1.md" },
-      );
-    }
-    await route.fulfill({ response: res, json: rows });
-  });
-
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/next/?view=run");
-  const side = page.getByRole("navigation", { name: "Projects and maps" });
-  await expect(side.getByRole("button", { name: /^extra / })).toBeVisible();
-
-  // Hide demo/extra from its row menu
-  await side.getByRole("button", { name: "More for extra" }).click();
-  await page.getByRole("menuitem", { name: "Hide" }).click();
-  await expect(side.getByRole("button", { name: /^extra / })).toHaveCount(0);
-  await page.screenshot({ path: shotPath(info, "sidebar-default.png") });
-
-  const defaultAxe = await new AxeBuilder({ page }).include('nav[aria-label="Projects and maps"]').analyze();
-  expect(defaultAxe.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
-
-  // Turn on Show all: hidden map and folded map both appear
-  await side.getByRole("button", { name: /Show all/ }).click();
-  await expect(side.getByRole("button", { name: /^extra/ })).toBeVisible();
-  await expect(side.getByRole("button", { name: /^stuck/ })).toBeVisible();
-  await page.screenshot({ path: shotPath(info, "sidebar-show-all.png") });
-
-  const showAllAxe = await new AxeBuilder({ page }).include('nav[aria-label="Projects and maps"]').analyze();
-  expect(showAllAxe.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
-
-  // Unhide restores demo/extra to the default list
-  await side.getByRole("button", { name: "More for extra" }).click();
-  await page.getByRole("menuitem", { name: "Unhide" }).click();
-  await side.getByRole("button", { name: /Show all/ }).click();
-  await expect(side.getByRole("button", { name: /^extra / })).toBeVisible();
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });

@@ -71,7 +71,6 @@ const OTHER_ROUTES = {
   "POST /api/devices/switch": post(s.DeviceSwitchBody, { 200: s.DevicesAnswer }),
   "POST /api/devices/home": post(s.DeviceHomeBody, { 200: s.DevicesAnswer }),
   "POST /api/review/now": post(s.ReviewNowBody, { 200: s.ReviewNowAnswer }),
-  "POST /api/map/close": post(s.MapCloseBody, { 200: s.Ok }),
   "POST /api/restart": post(s.RestartBody, { 200: s.RestartAnswer, 409: s.RestartLanding }),
   "POST /api/ticket/:action": post(s.TicketActionBody, { 200: s.TicketActionOut }),
 } as const satisfies Record<string, RouteSpec>;
