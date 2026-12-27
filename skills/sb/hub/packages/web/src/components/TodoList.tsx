@@ -43,7 +43,7 @@ export function TodoList({ w, projects }: { w: Waits; projects: readonly [string
         )}
       </div>
       {nothing && <Empty>{isScoped(scope) ? "Nothing waits for you in this project." : "Nothing waits for you."}</Empty>}
-      <NotLandedSection rows={h.notLanded} old={h.oldBranches.length} />
+      <NotLandedSection rows={h.notLanded} old={h.oldBranches.length} failed={h.fellShort.filter((r) => r.item.kind === "ticket").length} />
       {byOutcome(h.fellShort).map((g) => (
         <RunSection key={g.id} id={g.id} title={g.title} rows={g.rows} />
       ))}

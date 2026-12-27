@@ -312,6 +312,11 @@ class LandReply(TypedDict):
     left_out: list[LeftOut]
 
 
+class SweepReply(LandReply):
+    """Hub.queue_sweep's answer: the landing's, and the key of the job that explains (None: nothing is stuck)."""
+    job: str | None
+
+
 class FinishReply(TypedDict):
     """Hub.queue_finish's answer: the ticket it sent on, and from what."""
     ok: bool
@@ -4063,6 +4068,60 @@ class Hub:
                   **hub_run.frozen_of(t)}
         return {"key": key, "row": t, "branch": branch, "others": others, "at": at[branch], "last": last, "fields": fields}
 
+    def queue_sweep(self) -> SweepReply:
+        """Land and explain (ticket 385): queue_land with nothing named, then one job (templates/land-sweep.md) that
+        starts once those landings ended (hub_base.landing_left) and writes on each stuck ticket what to do next.
+        Refused while such a job is queued or running. It starts no builder and deletes nothing."""
+        with self._lock:
+            if any(i.get("sweep") and i["state"] in ("queued", "running") for i in self._data["queue"]["items"]):
+                raise ValueError("Land and explain is already queued or running: wait until it has finished")
+        landed = self.queue_land()
+        stuck = self._stuck_tickets(landed)
+        if not stuck:
+            return {**landed, "job": None}
+        folder = self.home / "land-sweep"  # its working folder: it changes no repo
+        folder.mkdir(parents=True, exist_ok=True)
+        prompt = (sbqueue.template_text(hub_base.LAND_SWEEP)
+                  .replace("{now}", datetime.fromtimestamp(self.now()).strftime("%Y-%m-%d %H:%M:%S"))
+                  .replace("{hub_home}", str(self.home)).replace("{sbmap}", str(hub_base.SBMAP))
+                  .replace("{tickets}", "\n".join(stuck)))
+        job = self._queue_job(str(folder), str(folder), prompt, None, "sonnet", "land-sweep", hub=True,
+                              after_land=[q["key"] for q in landed["queued"]])
+        return {**landed, "job": job["key"]}
+
+    def _stuck_tickets(self, landed: LandReply) -> list[str]:
+        """One line for each open ticket the sweep's job is to read: those queued to land, those left out, those whose
+        last run failed and those with work on a branch. A resolved ticket is in none; one a worker is on now neither."""
+        rows = self._fresh_tickets()
+        if rows is None:
+            raise ValueError("tickets unavailable")
+        by = {sbqueue.key(t): t for t in rows}
+        with self._lock:
+            live = list(self._data["queue"]["items"])
+            past = self._past_live()
+            repos = {i.get("repo") for i in live}
+        last: dict[str, Mapping[str, Any]] = {}
+        for i in [*reversed(self.history.items()), *reversed(past), *live]:  # the newest wins
+            if i["kind"] == "ticket":
+                last[i["key"]] = i
+        why: dict[str, list[str]] = {}
+        for q in landed["queued"]:
+            why[q["key"]] = ["was queued to land from {}: read how that ended".format(q["branch"])]
+        for o in landed["left_out"]:
+            why.setdefault(o["key"], []).append("left out of the landing: " + o["reason"])
+        for k, i in last.items():
+            if i["state"] == "failed":
+                why.setdefault(k, []).append("its last run failed: " + (hub_base.firstline(i.get("note")) or "no reason"))
+        for r in hub_git.unlanded_scan(repos | {t.get("repo") for t in rows}, self.home):
+            t = self._branch_ticket(r, rows)
+            if t is not None:
+                why.setdefault(sbqueue.key(t), []).append("has work on branch " + r["branch"])
+        busy = {k for k, i in last.items() if i["state"] in ("queued",) + hub_base.BUSY}
+        busy -= {q["key"] for q in landed["queued"]}
+        return ["- {} (map `{}`, ticket {:03d}) {}: {}".format(
+                    k, by[k]["map"], int(by[k]["num"]), by[k]["title"], "; ".join(why[k]))
+                for k in sorted(why) if k in by and k not in busy]
+
     @staticmethod
     def _recheck_spent(item: Mapping[str, Any]) -> bool:
         """A ticket that failed because its rechecks ran out (Supervisor._apply): Recheck takes it up again."""
@@ -4303,7 +4362,8 @@ class Hub:
         return self._queue_job(project, repo, prompt, agent, model, name, not_before=not_before)
 
     def _queue_job(self, project: str, repo: str, prompt: str, agent: str | None, model: str | None, name: str | None,
-                   not_before: float | None = None, close_off: bool = False, hub: bool = False) -> JobReply:
+                   not_before: float | None = None, close_off: bool = False, hub: bool = False,
+                   after_land: list[str] | None = None) -> JobReply:
         """The job item's key is `job:<first 12 of its hash>:<n>`, n counting the jobs with that hash so far."""
         digest = hashlib.sha256((project + "\n" + prompt.strip()).encode("utf-8")).hexdigest()
         made = []
@@ -4323,7 +4383,8 @@ class Hub:
                                "started": None, "ended": None,
                                **({"not_before": not_before} if not_before else {}),
                                **({"close_off": True} if close_off else {}),
-                               **({"hub": True} if hub else {})})
+                               **({"hub": True} if hub else {}),
+                               **({"sweep": True, "after_land": after_land} if after_land is not None else {})})
             made.append(key)
         out = self._queue_write(None, change)
         return {**out, "key": made[0]}
@@ -4516,6 +4577,7 @@ EVENT_KINDS: dict[str, Callable[[Hub, dict[str, Any]], Mapping[str, Any]]] = {
                                           d.get("at") or None),
     "queue/integrate": lambda h, d: h.queue_integrate(d["keys"]),
     "queue/land": lambda h, d: h.queue_land(d.get("keys")),
+    "queue/sweep": lambda h, d: h.queue_sweep(),
     "queue/finish": lambda h, d: h.queue_finish(d["key"]),
     "queue/remove_job": lambda h, d: h.queue_remove_job(d["key"], d["version"]),
     "queue/stop": lambda h, d: h.queue_stop(d["key"], d["reason"], d["version"]),

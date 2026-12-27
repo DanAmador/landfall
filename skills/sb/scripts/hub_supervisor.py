@@ -2697,7 +2697,7 @@ class Supervisor:
             q = self.hub._data["queue"]
             night = self.hub._night_live()
             queued = [i for i in q["items"] if i["state"] == "queued" and not self.hub._waits_start(i)
-                      and (i.get("not_before") or 0) <= now]
+                      and (i.get("not_before") or 0) <= now and not hub_base.landing_left(q["items"], i)]
             last = max([(night or {}).get("started") or 0] +
                        [i.get(f) or 0 for i in q["items"] for f in ("started", "ended")])
             s: StallRecord | None = q.get("stall")
@@ -3835,6 +3835,12 @@ class Supervisor:
                         if i.get("note") != why:
                             i["note"], noted = why, True
                         continue
+                    left = hub_base.landing_left(q["items"], i)
+                    if left:
+                        why = "waits: until the landing of {} has ended".format(", ".join(left))
+                        if i.get("note") != why:
+                            i["note"], noted = why, True
+                        continue
                     name, inst, why = self._pick(q, i, cached.get(i["key"]), load, now)
                     if name:
                         startable.append(i)
@@ -3955,7 +3961,7 @@ class Supervisor:
                         item.get("repo") or (by.get(item["key"]) or {}).get("repo") or os.sep)):
                     return None  # the hub restarts first
                 if item["kind"] == "job":
-                    if busy.get(item.get("repo")):
+                    if busy.get(item.get("repo")) or hub_base.landing_left(q["items"], item):
                         return None
                     name, inst, need = self._pick(q, item, None, load, now)
                     if name is None:
@@ -4239,6 +4245,8 @@ class Supervisor:
                     w = ("paused", None, "the queue is paused: nothing new starts")
                 elif (i.get("not_before") or 0) > now:
                     w = ("time", None, "starts at {}".format(hub_usage._hm(i["not_before"])))
+                elif left := hub_base.landing_left(items, i):
+                    w = ("after", left[0], "waits until the landing of {} has ended".format(", ".join(left)))
                 elif str(repo) in holds:  # one of its repo's steps keeps failing (ticket 223)
                     w = ("hub", None, self.hold_words(holds[str(repo)]))
                 elif ((q.get("builds") or {}).get(str(repo)) or {}).get("held"):

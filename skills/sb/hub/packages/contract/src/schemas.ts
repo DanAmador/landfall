@@ -604,6 +604,10 @@ export const JobItem = z.strictObject({
   close_off: z.literal(true).optional(),
   /** One of the hub's own jobs (a final review, a build fix): it runs outside any run. */
   hub: z.literal(true).optional(),
+  /** The Land and explain job (ticket 385): it writes on each stuck ticket what to do next. */
+  sweep: z.literal(true).optional(),
+  /** The tickets whose landing it waits for before it starts. */
+  after_land: z.array(z.string()).optional(),
 });
 export type JobItem = z.infer<typeof JobItem>;
 
@@ -1470,6 +1474,12 @@ export const QueueLandAnswer = z.strictObject({
   /** `key`: the ticket, or the branch when no ticket is known for it. */
   left_out: z.array(z.strictObject({ key: z.string(), reason: z.string() })),
 });
+/** Land and explain (ticket 385): the landing of `queue/land` with nothing named, then one job that writes on each
+ * stuck ticket what to do next. Refused while such a job is queued or running. */
+export const QueueSweepAnswer = QueueLandAnswer.extend({
+  /** The job's key; null when nothing is stuck and none was queued. */
+  job: z.string().nullable(),
+});
 /** Finish it (ticket 352; `sbhub queue finish`): one failed ticket goes on from the work that is there, one try. */
 export const QueueFinishBody = z.strictObject({ key: z.string() });
 export const QueueFinishAnswer = z.strictObject({
@@ -1548,7 +1558,7 @@ export const EventRow = z.strictObject({
 export type EventRow = z.infer<typeof EventRow>;
 const EVENT_KINDS: readonly string[] = [
   "timer/fire", "queue/set", "queue/add", "queue/route", "queue/remove", "queue/move", "queue/map", "queue/move_map", "queue/pause", "queue/parallel", "queue/shares",
-  "queue/agent", "queue/agents", "queue/repo_agents", "queue/agent_max", "queue/agent_hide", "queue/options", "queue/job", "queue/integrate", "queue/land", "queue/finish", "queue/remove_job", "queue/stop",
+  "queue/agent", "queue/agents", "queue/repo_agents", "queue/agent_max", "queue/agent_hide", "queue/options", "queue/job", "queue/integrate", "queue/land", "queue/sweep", "queue/finish", "queue/remove_job", "queue/stop",
   "queue/item_agent", "night/start", "night/stop", "night/rename", "night/fresh", "run/integrate", "run/take", "run/done",
   ...TicketAction.options.map((a) => `ticket/${a}`),
 ];

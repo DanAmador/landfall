@@ -72,8 +72,8 @@ REACHES = {
     "skills/sb/scripts/hub_quick.py": "hub_quick",
     "skills/sb/scripts/hub_rebuild.py": "hub_rebuild safe_restart hub_stops",
     "skills/sb/scripts/hub_run.py": "check_setup_wrong check_dirties_tracked sbmap_show_last hub_lock unlanded review_labels",
-    "skills/sb/scripts/hub_state.py": "contract_keys hub_branches state_fast hub_stages hub_try_feed bundles hub_answers",
-    "skills/sb/scripts/hub_supervisor.py": "contract_keys tick_steps hub_rows hub_pacing hub_kinds hub_integrator",
+    "skills/sb/scripts/hub_state.py": "contract_keys hub_land_sweep hub_branches state_fast hub_stages hub_try_feed bundles hub_answers",
+    "skills/sb/scripts/hub_supervisor.py": "contract_keys hub_land_sweep tick_steps hub_rows hub_pacing hub_kinds hub_integrator",
     "skills/sb/scripts/hub_undo.py": "hub_undo hub_unity_checks",
     "skills/sb/scripts/hub_unity.py": "hub_unity_checks hub_unity_down hub_unity_dialog hub_unity_stage",
     "skills/sb/scripts/hub_usage.py": "hub_models hub_codex_models hub_charge hub_pacing hub_window",
@@ -89,7 +89,7 @@ REACHES = {
     "skills/sb/scripts/wiki_bridge.py": "wiki_bridge wiki_tickets",
     "skills/sb/hooks/guard_git.py": "guard_git chat_guard hub_guard hub_relay",
     "skills/sb/hooks/install_chat_guard.py": "chat_guard",
-    "skills/sb/templates": "queue_rules reviews search_rule start_crash bundles",
+    "skills/sb/templates": "hub_land_sweep queue_rules reviews search_rule start_crash bundles",
 }
 
 

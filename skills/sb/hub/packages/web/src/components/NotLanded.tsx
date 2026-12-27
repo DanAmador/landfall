@@ -1,8 +1,9 @@
 /**
  * The To do tab's Not landed list (ticket 163): each ticket whose work sits on a hub branch, newest first, with how many
- * commits and why, a Land button each and one Land all. Landing is `queue/land`: no worker runs again.
+ * commits and why, a Land button each and one Land all. Landing is `queue/land`: no worker runs again. Land and
+ * explain (ticket 385, `queue/sweep`) lands, then has each stuck ticket told what to do next.
  */
-import { IconGitBranch, IconGitCommit } from "@tabler/icons-react";
+import { IconGitBranch, IconGitCommit, IconMessageQuestion } from "@tabler/icons-react";
 import { useState } from "react";
 import type * as React from "react";
 import { Button } from "@/components/ui/button";
@@ -15,11 +16,13 @@ import { ChatLink } from "./AskBox.tsx";
 import { useBoard } from "./context.tsx";
 import { MarkSeen, RunLine } from "./EndedRuns.tsx";
 
-/** `old` is how many older branches sit in their own fold: Land all is for the ones listed here, never for those. */
-export function NotLandedSection({ rows, old }: { rows: readonly NotLanded[]; old: number }): React.JSX.Element | null {
+/** `old` is how many older branches sit in their own fold: Land all is for the ones listed here, never for those.
+ * `failed` counts the failed tickets listed below, which have no branch here: with any, the section shows all the same,
+ * for Land and explain. */
+export function NotLandedSection({ rows, old, failed }: { rows: readonly NotLanded[]; old: number; failed: number }): React.JSX.Element | null {
   const { writes, down, busy, scope } = useBoard();
   const [landing, setLanding] = useState<string | null>(null);
-  if (rows.length === 0) return null;
+  if (rows.length === 0 && failed === 0) return null;
   const landable = rows.flatMap((r) => (r.canLand && r.key !== null ? [r.key] : []));
   const runs = rows.flatMap((r) => (r.run ? [r.run.item, ...r.run.behind] : []));
   const landAll = (): void => {
@@ -27,12 +30,16 @@ export function NotLandedSection({ rows, old }: { rows: readonly NotLanded[]; ol
     // with a project picked, or older branches apart, only what is listed here; else the hub finds them all
     void writes.land(isScoped(scope) || old > 0 ? landable : undefined).then(say).finally(() => { setLanding(null); });
   };
+  const sweep = (): void => {
+    setLanding("sweep");
+    void writes.sweep().then(say).finally(() => { setLanding(null); });
+  };
   return (
     <section aria-labelledby="not-landed-title" data-testid="home-not-landed" className="flex flex-col gap-2">
       <SectionTitle
         aside={
-          <>
-            <span className="text-xs text-muted-foreground tabular-nums">{String(rows.length)}</span>
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
+            {rows.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">{String(rows.length)}</span>}
             {runs.length > 0 && <MarkSeen runs={runs} title="Not landed" />}
             {landable.length > 0 && (
               <Button
@@ -46,13 +53,29 @@ export function NotLandedSection({ rows, old }: { rows: readonly NotLanded[]; ol
                 {landing === "all" ? "Landing…" : "Land all"}
               </Button>
             )}
-          </>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={down || busy || landing !== null}
+              title="Lands what can land in every project, then writes on each stuck ticket why it is stuck and what to press next"
+              onClick={sweep}
+            >
+              <IconMessageQuestion aria-hidden />
+              {landing === "sweep" ? "Landing…" : "Land and explain"}
+            </Button>
+          </div>
         }
       >
-        <span id="not-landed-title">Not landed</span>
+        <span id="not-landed-title" className="whitespace-nowrap">Not landed</span>
       </SectionTitle>
       <div className="rounded-xl border bg-card">
-        <NotLandedList rows={rows} held={landing !== null} />
+        {rows.length > 0 ? (
+          <NotLandedList rows={rows} held={landing !== null} />
+        ) : (
+          <p className="px-4 py-3 text-sm text-muted-foreground">
+            No branch waits to land. {plural(failed, "failed ticket")} {failed === 1 ? "is" : "are"} listed below: Land and explain writes on each what to do next.
+          </p>
+        )}
       </div>
     </section>
   );

@@ -265,6 +265,8 @@ export interface Writes {
   clearQuiet: () => Promise<Outcome>;
   /** Land finished work from its branch, no worker run: these tickets', or with none every open ticket's. */
   land: (keys?: string[]) => Promise<Outcome>;
+  /** Land and explain: what can land does, then a job writes on each stuck ticket what to do next. */
+  sweep: () => Promise<Outcome>;
   /** Finish it: a failed ticket goes on from the work that is there, one try. */
   finish: (key: string) => Promise<Outcome>;
   /** Start every waiting review at once; the maps it started (keys) come with the outcome. */
@@ -415,6 +417,16 @@ export function useWrites(): Writes {
         ...(left_out.length > 0 ? [`Left out: ${left_out.map((l) => `${l.key} (${l.reason})`).join("; ")}.`] : []),
       ].join(" ");
       return { ok: queued.length > 0 || left_out.length === 0, words: words || "Nothing to land." };
+    },
+    async sweep() {
+      const out = await post("POST /api/queue/sweep", {});
+      refresh(true);
+      if (!out.ok) return { ok: false, words: out.error };
+      const { queued, left_out, job } = out.data;
+      if (job === null) return { ok: true, words: "Nothing waits to land and nothing is stuck." };
+      const landing = queued.length > 0 ? `Landing ${queued.map((q) => q.key).join(", ")}.` : "Nothing could be landed.";
+      const left = left_out.length > 0 ? ` ${String(left_out.length)} left out.` : "";
+      return { ok: true, words: `${landing}${left} After that, each stuck ticket gets a comment saying why and what to press next.` };
     },
     async reviewNow(map) {
       const out = await post("POST /api/review/now", map === undefined ? {} : { map });

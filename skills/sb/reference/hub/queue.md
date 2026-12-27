@@ -139,6 +139,13 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   waits for the owner, never for a worker. The answer names each ticket's branch, the older branches it kept, and each
   ticket left out with why: resolved, claimed, or already in the queue. It lands even where a chat has joined the run.
   Branches of resolved tickets are named, not landed and not deleted. Tests: `test_hub_land_all.py`.
+  **Land and explain** (`POST /api/queue/sweep`, ticket 385; the button beside Land all): the same landing with no
+  ticket named, then one job (`templates/land-sweep.md`) that starts once none of those landings is in `recheck`,
+  `checking` or `landing` (one held for a broken build does not count). It runs outside any run. On each open ticket
+  that failed, was left out or has work on a branch it comments "Where this stands": what works, why it is stuck and
+  one next step, and ends with `sweep-note.md` in its run folder. It starts no builder and deletes nothing. With
+  nothing stuck no job is queued; a second press while one is queued or running is refused. Tests:
+  `test_hub_land_sweep.py`.
   **Finish it** (`sbhub queue finish <map> <NNN>`, `POST /api/queue/finish {key}`, ticket 352): one failed ticket goes on
   from the work that is there: one try, on the Opus tier, first in the queue, whether its last run is the live one or
   one that ended. A ticket whose landed work the review judged partly or not met is told only that review's not-met

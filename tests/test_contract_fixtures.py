@@ -663,6 +663,12 @@ class ContractFixturesTest(unittest.TestCase):
         self.assertEqual(routed["goal"], "repo/two#7")
         self.record("queue-route-refused", "/api/queue/route", {"key": ""}, 400)
         self.record_route()
+        # ticket 385: Land and explain; after every other recording
+        with self.hub._lock:  # one of them failed: there is something to explain
+            stuck = next(i for i in self.hub._data["queue"]["items"] if i["kind"] == "ticket" and i["state"] == "queued")
+            stuck.update(state="failed", note="check failed: pnpm test")
+        digest = self.record("queue-sweep", "/api/queue/sweep", {})["job"].split(":")[1]  # names the temp folder
+        self.recorded["queue-sweep.json"] = self.recorded["queue-sweep.json"].replace(digest, "d" * 12)
 
         self.settle_fixtures()
 

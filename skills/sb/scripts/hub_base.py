@@ -12,7 +12,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Sequence, TypedDict
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Sequence, TypedDict
 
 if TYPE_CHECKING:
     from typing import NotRequired
@@ -33,6 +33,8 @@ MEDIA_MAX, MEDIA_BYTES = 6, 8 << 20
 CHECK_TAIL = 40  # output lines kept per check
 CLOSE_OFF_AT = (9, 0)  # the morning close-off job's local time
 CLOSE_OFF = Path(__file__).resolve().parents[1] / "templates" / "close-off.md"
+# Land and explain (ticket 385): the job that writes on each stuck ticket what to do next
+LAND_SWEEP = Path(__file__).resolve().parents[1] / "templates" / "land-sweep.md"
 # a build held for a break no ticket owns gets one fix run: a job in the repo's main folder, briefed from this
 FIX_BUILD = Path(__file__).resolve().parents[1] / "templates" / "fix-build.md"
 FIX_MODEL = "opus"
@@ -364,6 +366,14 @@ BUSY = ("running",) + CHECKING  # at work on its repo: a worker, or the hub chec
 # the queue holds the ticket: `run-ticket` refuses it rather than start a second worker on it (ticket 141)
 QUEUE_HOLDS = BUSY + ("asks", "review", "landed", "recheck", "handed")
 RECHECKS_MAX = 6  # ...this many times, then it waits for the Recheck button
+
+
+def landing_left(items: Iterable[Mapping[str, Any]], job: Mapping[str, Any]) -> list[str]:
+    """The keys a job with `after_land` still waits for: those of `items` (the live line) whose landing has not ended.
+    One held for a broken build waits for the owner, so it holds nothing back."""
+    keys = set(job.get("after_land") or ())
+    return [i["key"] for i in items if i["key"] in keys
+            and (i["state"] in CHECKING or i["state"] == "recheck" and not i.get("held"))]
 # the environment variable that names the lock holder a run works under (an integrator's stage, `sbhub.py hold`):
 # `sbhub.py lock` answers ok to a tool that asks for a lock this holder has, so no agent types a holder's name
 LOCK_BY_ENV = "SB_HUB_LOCK_BY"

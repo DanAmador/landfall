@@ -15,9 +15,9 @@ const state = JSON.parse(readFileSync(new URL("../../contract/fixtures/state/unl
 const shots = process.env.NOT_LANDED_SHOTS ?? "";
 
 /** The page on the recorded state; returns the bodies it posts to queue/land. */
-async function open(page: Page): Promise<unknown[]> {
+async function open(page: Page, answered: unknown = state): Promise<unknown[]> {
   const posted: unknown[] = [];
-  await page.route("**/api/state", (r) => r.fulfill({ json: addLinks("GET /api/state", state, ctx) }));
+  await page.route("**/api/state", (r) => r.fulfill({ json: addLinks("GET /api/state", answered, ctx) }));
   await page.route("**/api/tickets", (r) => r.fulfill({ json: [] }));
   await page.route("**/api/queue/land", (r) => {
     posted.push(r.request().postDataJSON());
@@ -61,4 +61,35 @@ test("Land on a row calls queue/land for that ticket; Land all calls it with non
   await expect(page.getByText(/^Queued to land: .*Left out: repo\/one#3/)).toBeVisible();
   await list.getByRole("button", { name: "Land all" }).click();
   await expect.poll(() => posted).toEqual([{ keys: ["repo/one#1"] }, {}]);
+});
+
+test("Land and explain posts once and says the hub's answer; a second press says why it is refused", async ({ page }) => {
+  await open(page);
+  let presses = 0;
+  await page.route("**/api/queue/sweep", (r) => {
+    presses += 1;
+    // the refusal depends on the queue, so it is no recording (tests/test_hub_land_sweep.py has the hub's words)
+    return presses === 1 ? r.fulfill({ json: recorded("queue-sweep").body }) : r.fulfill({ status: 400, json: { ok: false, error: "Land and explain is already queued or running: wait until it has finished" } });
+  });
+  const button = page.getByTestId("home-not-landed").getByRole("button", { name: "Land and explain" });
+  await button.click();
+  await expect(page.getByText(/^Landing repo\/one#8\. After that, each stuck ticket gets a comment/)).toBeVisible();
+  await button.click();
+  await expect(page.getByText("Land and explain is already queued or running: wait until it has finished")).toBeVisible();
+  expect(presses).toBe(2);
+});
+
+test("with no branch waiting, a failed ticket keeps the section and its button", async ({ page }) => {
+  const bare = structuredClone(state) as { unlanded: unknown[]; queue: { items: { commit: string | null; branch?: string; tree?: string }[] } };
+  bare.unlanded = [];
+  for (const i of bare.queue.items) {
+    i.commit = null;
+    delete i.branch;
+    delete i.tree;
+  }
+  await open(page, bare);
+  const section = page.getByTestId("home-not-landed");
+  await expect(section.getByRole("button", { name: "Land and explain" })).toBeEnabled();
+  await expect(section).toContainText("No branch waits to land.");
+  await expect(section.getByRole("button", { name: "Land all" })).toHaveCount(0);
 });

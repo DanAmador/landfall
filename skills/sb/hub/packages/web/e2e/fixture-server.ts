@@ -626,6 +626,19 @@ createServer((req, res) => {
       queue.version += 1;
       { send(res, 200, addLinks("POST /api/queue/set", { ok: true, queue }, ctx)); return; }
     }
+    // Land and explain: the job waits in the queue; a second press is refused while it is there
+    if (req.method === "POST" && path === "/api/queue/sweep") {
+      if (queue.items.some((i) => "sweep" in i && (i.state === "queued" || i.state === "running"))) {
+        send(res, 400, { ok: false, error: "Land and explain is already queued or running: wait until it has finished" });
+        return;
+      }
+      const key = "job:fixture-sweep:1";
+      const job = { key, kind: "job", agent: null, model: "sonnet", project: "/demo", repo: "/demo", prompt: "p", hash: "h", name: "land-sweep", title: "land-sweep", created: 0, state: "queued", note: "", commit: null, tries: 0, started: null, ended: null, hub: true, sweep: true, after_land: [] } as Raw<QueueItem>;
+      queue.items = [...queue.items, job];
+      queue.version += 1;
+      send(res, 200, { ok: true, queued: [], left_out: [], job: key });
+      return;
+    }
     if (req.method === "POST" && path === "/api/queue/finish") {
       const b = QueueFinishBody.parse(await body(req));
       const i = queue.items.find((x) => x.key === b.key);

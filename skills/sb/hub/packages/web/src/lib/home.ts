@@ -50,7 +50,8 @@ export interface Home {
 
 /** The hub_git.UNLANDED_REASONS that `queue/land` takes; with any other the ticket is still in the queue. */
 const LANDABLE: ReadonlySet<string> = new Set(["failed", "stopped", "done, but not on the session branch", "no queue item"]);
-const housekeeping = (i: QueueItem): boolean => i.kind === "job" && (i.close_off === true || i.hub === true);
+// the Land and explain job is one of the hub's own, but the owner pressed for it: it shows like any job
+const housekeeping = (i: QueueItem): boolean => i.kind === "job" && (i.close_off === true || (i.hub === true && i.sweep !== true));
 
 /** Done runs the owner has not looked at, newest first, once each. */
 export function landedOf(state: State, seen: ReadonlySet<string>): QueueItem[] {

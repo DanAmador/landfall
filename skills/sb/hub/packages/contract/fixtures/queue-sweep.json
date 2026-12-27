@@ -1,0 +1,20 @@
+{
+  "body": {
+    "job": "job:dddddddddddd:1",
+    "left_out": [],
+    "ok": true,
+    "queued": [
+      {
+        "branch": "sb/repo-one-008-2",
+        "key": "repo/one#8",
+        "others": [
+          "sb/repo-one-008"
+        ]
+      }
+    ]
+  },
+  "contentType": "application/json",
+  "request": {},
+  "route": "POST /api/queue/sweep",
+  "status": 200
+}
