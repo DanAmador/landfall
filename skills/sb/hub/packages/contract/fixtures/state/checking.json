@@ -195,6 +195,9 @@
     "tries": 0
    }
   ],
+  "limits": {
+   "/tmp/sb/game": 2
+  },
   "maps": [
    "repo/one"
   ],
