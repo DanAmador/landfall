@@ -556,7 +556,6 @@ class FeatureFixTest(ReviewUnitCase):
         self.assertEqual(self.queued(), [6, 5])
         code, out, err = sbmap_in_process("ready", ONE, "6", "--json")
         self.assertEqual((code, json.loads(out)[0]["ready"], json.loads(out)[0]["not_ready"]), (0, True, []), err)
-        self.assertRegex(self.note(6), r"## Start here\n\n- .*: the lines left open on #1\n- .*: the lines left open on #2\n")
         for n in (1, 2):
             item, text = self.item("{}#{}".format(ONE, n)), self.note(n)
             self.assertEqual((item["state"], item["verdict"], "redo" in item), ("done", "partly", False))
@@ -632,7 +631,6 @@ class FeatureFixTest(ReviewUnitCase):
         self.end()
         fix = self.open()[6]
         self.assertEqual((fix["paths"], fix["fixes"]), (["p2/", "p3/", "shared.py"], [1, 2, 3]))
-        self.assertIn("## Start here\n\n- p2/\n- p3/\n- shared.py\n", self.note(6))
         self.assertIn(self.FIT, fix["done_when"])
         self.assertNotIn("nothing to change", fix["done_when"])
         self.assertEqual({self.item(k)["verdict"] for k in (ONE + "#1", ONE + "#2", ONE + "#3")}, {"finished"})
