@@ -3565,6 +3565,19 @@ class Supervisor:
                 name, hub_usage._hm(inst["limited_until"])))
         return hub_agents.driver_for(inst).fit(name, inst, tier, load, now)
 
+    def _skips(self, name: str, there: Mapping[str, Any] | None, off: Iterable[str]) -> str:
+        """Why an account set for a repo is not among those a ticket of it can go to now."""
+        inst = self.hub._data["installed"].get(name)
+        if inst is None:
+            return "{} is not an installed agent".format(name)
+        if inst.get("hidden"):
+            return "{} is hidden".format(name)
+        if name in off:
+            return "its last try on {} left its work unsaved".format(name)
+        if there and name not in (there.get("accounts") or ()):
+            return "{} is not signed in on {}".format(name, there["name"])
+        return "{} is not one of the run's accounts".format(name)
+
     def _pick(self, q: Mapping[str, Any], item: Item, t: Row | None, load: Mapping[str, Sequence[float]],
               now: float) -> tuple[str | None, dict[str, Any] | None, Any]:  # Any: the need (float) with an agent, else why (str)
         """(agent, its entry, need) for the agent the item fits on with the most 5-hour usage remaining (ties:
@@ -3572,21 +3585,25 @@ class Supervisor:
         or (None, None, why): why is a note naming each agent's use and reset when usage alone stops it,
         empty when an agent is only busy. An item's pinned account is tried first and always: it waits while that
         account is only busy or short of room for the item, and falls back to the rest of the pool (the reason is
-        kept in self.fell for the start note) only when the account is gone, signed out, at a limit or past a usage gate."""
+        kept in self.fell for the start note) only when the account is gone, signed out, at a limit or past a usage gate.
+        A repo's own accounts (queue["repo_agents"], ticket 371) narrow the pool for its tickets, never a pin, a job or
+        a pass on main; when none of them can take the ticket, why names them."""
         model = item.get("model") if item.get("tries") or item["kind"] == "job" else item.get("model") or (t or {}).get("tier")
         names, whys, busy = hub_usage.pool(q), [], False
         pin = item.get("agent")
+        repo = item.get("repo") or (t or {}).get("repo")
+        own = [] if item["kind"] == "job" or item.get("integrate_only") else (q.get("repo_agents") or {}).get(str(repo)) or []
         self.fell.pop(item["key"], None)
         if item.get("integrate_only"):  # a pass on main is an integrator: only an agent that can run one (ticket 257)
             names = [n for n in names if hub_agents.can_integrate(self.hub._data["installed"].get(n))]
             if pin and pin not in names:
                 pin = None
             if not names:
-                name = self.kinds.of(item.get("repo") or (t or {}).get("repo")).name
+                name = self.kinds.of(repo).name
                 return None, None, "not played in {} ({}): it waits for an integrator, and no agent here can run " \
                     "one".format(name, item.get("unplayed") or "a {} pass".format(name))
         there = None if item["kind"] == "job" or item.get("integrate_only") else hub_relay.machine_for(
-            self.hub.home, item.get("repo") or (t or {}).get("repo"))
+            self.hub.home, repo)
         if there:  # its project runs on another computer: only the accounts signed in on it, and only while it answers
             if not hub_relay.answers(there):
                 return None, None, "waits: {} does not answer (is it on, awake and on this network?)".format(there["name"])
@@ -3598,7 +3615,7 @@ class Supervisor:
                 return None, None, "waits: Claude on {} is not signed in to an account of the hub's; the page's Devices says " \
                     "what to do".format(there["name"])
             pin, names = pin if pin in its else None, [n for n in names if n in its]
-            if not names and not pin:
+            if not names and not pin and not own:
                 return None, None, "waits: the queue's accounts leave out {}, which {} is signed in to".format(
                     ", ".join(its), there["name"])
         off = set(item.get("not_on") or ())  # accounts that left its work unsaved: never given it again (ticket 270)
@@ -3606,9 +3623,12 @@ class Supervisor:
         if off:
             names = [n for n in names if n not in off]
             pin = None if left_on else pin
-            if not names:
+            if not names and not own:
                 return None, None, "waits: its last try left its work unsaved on {}; it waits for another account " \
                                    "of the pool".format(", ".join(sorted(off)))
+        skipped = [self._skips(n, there, off) for n in own if n not in names]
+        if own:
+            names = [n for n in names if n in own]
         if pin:
             inst = self.hub._data["installed"].get(pin)
             score, need, why = self._fit(pin, inst, hub_usage.size_of(inst, model), load, now)
@@ -3629,6 +3649,8 @@ class Supervisor:
                     best = (score, name, inst, need)
             elif why:
                 whys.append(why)
+            elif own:
+                whys.append("{} is busy with other work".format(name))
             else:
                 busy = True
         if best:
@@ -3637,6 +3659,9 @@ class Supervisor:
             elif left_on:
                 self.fell[item["key"]] = "its last try on {} left its work unsaved".format(left_on)
             return best[1], best[2], best[3]
+        if own:
+            return None, None, "waits: no account set for {} ({}) can take it: {}".format(
+                Path(str(repo)).name, ", ".join(own), " · ".join(whys + skipped))
         return None, None, "waits: " + " · ".join(whys) if whys and not busy else ""
 
     @staticmethod

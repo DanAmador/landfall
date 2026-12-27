@@ -415,6 +415,12 @@ class ContractFixturesTest(unittest.TestCase):
         self.record("queue-shares", "/api/queue/shares", {"shares": shares, "version": None})
         self.record("queue-shares-refused", "/api/queue/shares", {"shares": {str(self.repo): 101}, "version": None}, 400)
         self.assertEqual(Hub(self.hub.home, now=self.hub.now).state()["queue"]["shares"], shares)
+        # the accounts a project is kept to (ticket 371): saved, refused, there after a restart, and any again
+        only = {"repo": str(self.repo), "names": ["spare"], "version": None}
+        self.record("queue-repo-agents", "/api/queue/repo_agents", only)
+        self.record("queue-repo-agents-refused", "/api/queue/repo_agents", {**only, "names": "spare"}, 400)
+        self.assertEqual(Hub(self.hub.home, now=self.hub.now).state()["queue"]["repo_agents"], {str(self.repo): ["spare"]})
+        self.assertNotIn("repo_agents", self.hub.queue_repo_agents(str(self.repo), [], None)["queue"])
         # shown again, so the recordings after it keep both accounts; test_hub_queue hides one
         self.record("queue-agent-hide", "/api/queue/agent_hide", {"name": "spare", "hidden": False, "version": None})
         self.record("queue-parallel-refused", "/api/queue/parallel", {"repo": str(self.repo), "n": 9, "version": v + 1}, 400)

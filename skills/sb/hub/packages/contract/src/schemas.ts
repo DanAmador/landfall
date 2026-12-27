@@ -662,6 +662,8 @@ export const Queue = z.strictObject({
   /** Repo -> its percent of the building time, as saved. A repo it does not name takes its part of the rest; absent:
    * the defaults, the game 50 and every other repo an equal part (sbqueue `shares_of`, ticket 377). */
   shares: z.record(z.string(), z.number().int().min(0).max(100)).optional(),
+  /** Repo -> the accounts its tickets are kept to, of those in `agents`; a repo it does not name: any (ticket 371). */
+  repo_agents: z.record(z.string(), z.array(z.string()).min(1)).optional(),
   /** The id of the night that is live or stopping, null when none is. */
   night: z.string().nullable().optional(),
   /** Finished items taken off the list that history.db has not taken yet (a write to it failed and waits to be tried
@@ -1385,6 +1387,8 @@ export const QueueAgentMaxBody = z.strictObject({ name: z.string(), n: z.number(
 export const QueueAgentHideBody = z.strictObject({ name: z.string(), hidden: z.boolean(), version: z.number().int().nullable() });
 export const QueueAgentBody = z.strictObject({ name: z.string() });
 export const QueueAgentsBody = z.strictObject({ names: z.array(z.string()).min(1), version: z.number().int().nullable() });
+/** POST /api/queue/repo_agents: the accounts one repo's tickets are kept to; [] for any. */
+export const QueueRepoAgentsBody = z.strictObject({ repo: z.string(), names: z.array(z.string()), version: z.number().int().nullable() });
 export const QueueOptionsBody = z.strictObject({
   stop_at: Seconds.nullable().optional(),
   final_review: z.boolean().optional(),
@@ -1544,7 +1548,7 @@ export const EventRow = z.strictObject({
 export type EventRow = z.infer<typeof EventRow>;
 const EVENT_KINDS: readonly string[] = [
   "timer/fire", "queue/set", "queue/add", "queue/route", "queue/remove", "queue/move", "queue/map", "queue/move_map", "queue/pause", "queue/parallel", "queue/shares",
-  "queue/agent", "queue/agents", "queue/agent_max", "queue/agent_hide", "queue/options", "queue/job", "queue/integrate", "queue/land", "queue/finish", "queue/remove_job", "queue/stop",
+  "queue/agent", "queue/agents", "queue/repo_agents", "queue/agent_max", "queue/agent_hide", "queue/options", "queue/job", "queue/integrate", "queue/land", "queue/finish", "queue/remove_job", "queue/stop",
   "queue/item_agent", "night/start", "night/stop", "night/rename", "night/fresh", "run/integrate", "run/take", "run/done",
   ...TicketAction.options.map((a) => `ticket/${a}`),
 ];
