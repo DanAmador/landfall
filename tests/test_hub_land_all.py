@@ -138,6 +138,12 @@ class LandAllTest(LandCase):
         self.finished(1, 2)
         got = self.hub.queue_land([B])
         self.assertEqual([x["key"] for x in got["queued"]], [B])
+        with self.hub._lock:  # no run is live: it has no `night`, which the page refuses as null
+            item = next(i for i in self.hub._data["queue"]["items"] if i["key"] == B)
+            self.assertNotIn("night", item)
+            item["night"] = None  # as an older hub saved it: the next start drops it
+            self.hub._migrate_nights()
+            self.assertNotIn("night", item)
         self.until(lambda: self.state_of(B) == "done")
         self.assertEqual(self.state_of(A), "failed")
         self.assertEqual(self.landed_order(), ["repo/one/002"])

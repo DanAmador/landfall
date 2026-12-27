@@ -2428,9 +2428,11 @@ class Hub:
             if new and backup is not None:
                 self._data["queue"] = backup
                 raise ValueError("the night is stopping: queue again once it has ended")
-            if new and live:
-                for i in new:
+            for i in new:
+                if live:
                     i["night"] = live["id"]
+                else:  # the page's contract knows a run's id or no `night` at all, never null
+                    i.pop("night", None)
             if new and isinstance(by, str) and by:  # who queued it: its finished work goes to that chat (ticket 172)
                 for i in new:
                     i.setdefault("by", self._resolve(by))
@@ -2497,6 +2499,9 @@ class Hub:
         q = d["queue"]
         if "nights" in d:
             q.setdefault("night", None)
+            for i in q.get("items") or []:  # an older hub saved null on what was queued with no run live
+                if i.get("night") is None:
+                    i.pop("night", None)
             return
         d["nights"], q["night"] = [], None
         items = q.setdefault("items", [])
