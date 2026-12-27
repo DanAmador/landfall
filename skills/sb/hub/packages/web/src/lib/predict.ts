@@ -21,6 +21,7 @@ export type QueueRoute =
   | "POST /api/queue/remove_job"
   | "POST /api/queue/remove"
   | "POST /api/queue/add"
+  | "POST /api/queue/route"
   | "POST /api/queue/stop"
   | "POST /api/queue/item_agent";
 
@@ -168,6 +169,7 @@ export function predictQueue<K extends QueueRoute>(q: Queue, route: K, body: Rou
     case "POST /api/queue/agent_hide":
     case "POST /api/queue/map":
     case "POST /api/queue/add":
+    case "POST /api/queue/route":
     case "POST /api/queue/job":
       return null;
   }

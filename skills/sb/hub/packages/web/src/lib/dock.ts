@@ -14,7 +14,7 @@ const subscribe = (fn: () => void): (() => void) => {
 export const useDockWide = (): boolean => useSyncExternalStore(subscribe, () => has() && matchMedia(WIDE).matches, () => true);
 
 /** A project's panel ("p:<path>") is no ticket: it stays a sheet. A map's table needs the page's width. */
-export const docks = (l: Pick<Link, "view" | "rt" | "t" | "map" | "mv">): boolean => l.view === "home" && l.rt === "flow" && !(l.map !== "" && l.mv === "table") && !l.t.startsWith("p:");
+export const docks = (l: Pick<Link, "view" | "rt" | "t" | "map" | "mv" | "goal">): boolean => l.goal === "" && l.view === "home" && l.rt === "flow" && !(l.map !== "" && l.mv === "table") && !l.t.startsWith("p:");
 
 export function useDocked(): boolean {
   const wide = useDockWide();

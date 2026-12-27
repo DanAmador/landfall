@@ -18,10 +18,11 @@ import { Button } from "@/components/ui/button";
 import { CommandMenu, JobDialog, MessageDialog, type Dialogs } from "./CommandMenu.tsx";
 import { tally } from "./bits.tsx";
 import { BoardContext, type BoardData } from "./context.tsx";
-import { Breadcrumb, MenuButton, SidebarColumn, SidebarSheet, useOpenRest } from "./Sidebar.tsx";
+import { Breadcrumb, MenuButton, SidebarColumn, SidebarSheet, useHiddenMaps, useOpenRest, useShowAll } from "./Sidebar.tsx";
 import { HistoryView } from "./HistoryView.tsx";
 import { HomeView } from "./HomeView.tsx";
 import { SessionSheet } from "./SessionPanel.tsx";
+import { RouteView } from "./RouteView.tsx";
 import { DetailSheet } from "./TicketSheet.tsx";
 import { Toolbar } from "./Toolbar.tsx";
 
@@ -82,13 +83,15 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
   const [dialog, setDialog] = useState<Dialogs>({ kind: "none" });
   const [menu, setMenu] = useState(false);
   const openRest = useOpenRest();
+  const hiddenMaps = useHiddenMaps();
+  const showAll = useShowAll();
   const scope = { project: link.project || projOf(link.map), map: link.map };
 
   const agents = splitAgents(state);
   const qv = queueView(state);
   const ix = ticketIndex(tickets ?? [], state);
   const allWaits = waitsFor(state, tickets, ix, new Set(state.seen));
-  const tree = sidebarTree(state, tickets, scope, openRest);
+  const tree = sidebarTree(state, tickets, scope, openRest, hiddenMaps, showAll);
   const waits = scopeWaits(allWaits, scope, state);
   const alerts = waits.count;
   // the projects with something waiting, counted before the page is narrowed, for the To do tab's project chips
@@ -219,7 +222,8 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
             </div>
             <TabsList aria-label="Views" className="order-3 w-full max-w-full justify-start overflow-x-auto sm:order-none sm:w-auto">
               {VIEWS.map((v) => (
-                <TabsTrigger key={v} value={v}>
+                // the tab already picked changes no value, so it leaves the route view by the click
+                <TabsTrigger key={v} value={v} onClick={() => { if (link.goal !== "") setLink({ view: v }); }}>
                   {VIEW_WORDS[v]}
                   {/* on Home its To do tab has the count */}
                   {v === "home" && link.view !== "home" && alerts > 0 && (
@@ -242,7 +246,8 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
         <div className="flex w-full">
         <SidebarColumn tree={tree} scope={scope} />
         <main className={cn("flex min-w-0 flex-1 flex-col gap-6 px-4 py-5 sm:px-6", down && "opacity-60")}>
-          <Breadcrumb scope={scope} items={state.queue.items} />
+          {/* a route crosses maps: the picked map narrows nothing on it */}
+          {link.goal === "" && <Breadcrumb scope={scope} items={state.queue.items} />}
           {down && <Offline lastOk={lastOk} why={why} />}
           {state.queue_lock?.mine === false && (
             <div role="alert" className="flex items-center gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
@@ -251,11 +256,12 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
             </div>
           )}
           <TicketsUnread read={state.tickets_read} unread={down ? null : unread} now={state.now} />
+          {/* the route view stands in for whichever view is picked, inside its panel: every tab keeps the panel it names */}
           <TabsContent value="home" className="outline-none">
-            <HomeView w={waits} projects={waitProjects} />
+            {link.goal !== "" ? <RouteView goal={link.goal} /> : <HomeView w={waits} projects={waitProjects} />}
           </TabsContent>
           <TabsContent value="history" className="outline-none">
-            <HistoryView />
+            {link.goal !== "" ? <RouteView goal={link.goal} /> : <HistoryView />}
           </TabsContent>
         </main>
         </div>

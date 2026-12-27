@@ -37,6 +37,8 @@ export interface Link {
   readonly s: Show;
   /** The open ticket's key, "p:<path>" for a project, or "". */
   readonly t: string;
+  /** The route view's goal ticket, `<map>#<num>`; "" shows the view picked. */
+  readonly goal: string;
   /** History: the open run's key, and the open picture's name. */
   readonly run: string;
   readonly pic: string;
@@ -62,7 +64,7 @@ export interface Link {
   readonly page: string;
 }
 
-const KEYS = ["view", "rt", "fm", "fs", "q", "project", "map", "s", "t", "run", "night", "pic", "range", "out", "pics", "acct", "model", "sess", "mv", "ms", "ts", "tt", "tp", "sort", "page"] as const;
+const KEYS = ["view", "rt", "fm", "fs", "q", "project", "map", "s", "t", "goal", "run", "night", "pic", "range", "out", "pics", "acct", "model", "sess", "mv", "ms", "ts", "tt", "tp", "sort", "page"] as const;
 
 export function readLink(search: string): Link {
   const s = new URLSearchParams(search);
@@ -79,6 +81,7 @@ export function readLink(search: string): Link {
     map: s.get("map") ?? "",
     s: SHOWS.find((x) => x === show) ?? "ready",
     t: s.get("t") ?? "",
+    goal: s.get("goal") ?? "",
     run: s.get("run") ?? "",
     night: s.get("night") ?? "",
     pic: s.get("pic") ?? "",
@@ -127,12 +130,14 @@ export function setLink(change: Partial<Link>, quiet = false): void {
   const now = link.get();
   // a new project drops the map, which belonged to the old one
   const pChanged = change.project !== undefined && change.project !== now.project && change.map === undefined;
-  const to: Link = { ...now, ...change, ...(pChanged ? { map: "" } : {}) };
+  // going to a view, a tab, a project or a map leaves the route view
+  const leaves = change.goal === undefined && [change.view, change.rt, change.project, change.map].some((x) => x !== undefined);
+  const to: Link = { ...now, ...change, ...(pChanged ? { map: "" } : {}), ...(leaves ? { goal: "" } : {}) };
   // the map opened in the graph belongs to one run seen one way: another view, run, project or map starts at the cards
   const next: Link = change.fm === undefined && (["view", "night", "project", "map"] as const).some((k) => to[k] !== now[k]) ? { ...to, fm: "" } : to;
   // Going somewhere (another view, opening a run, a ticket or a picture) is a step Back returns from; a filter is not.
   const opens = (k: "run" | "t" | "pic"): boolean => now[k] === "" && next[k] !== "";
-  const step = !quiet && (next.view !== now.view || next.fm !== now.fm || next.rt !== now.rt || opens("run") || opens("t") || opens("pic"));
+  const step = !quiet && (next.view !== now.view || next.fm !== now.fm || next.rt !== now.rt || next.goal !== now.goal || opens("run") || opens("t") || opens("pic"));
   try {
     history[step ? "pushState" : "replaceState"](null, "", `${location.pathname}${writeLink(next)}${location.hash}`);
   } catch {

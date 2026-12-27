@@ -1546,6 +1546,7 @@ const EVENT_KINDS: readonly string[] = [
   "timer/fire", "queue/set", "queue/add", "queue/route", "queue/remove", "queue/move", "queue/map", "queue/move_map", "queue/pause", "queue/parallel", "queue/shares",
   "queue/agent", "queue/agents", "queue/agent_max", "queue/agent_hide", "queue/options", "queue/job", "queue/integrate", "queue/land", "queue/finish", "queue/remove_job", "queue/stop",
   "queue/item_agent", "night/start", "night/stop", "night/rename", "night/fresh", "run/integrate", "run/take", "run/done",
+  "map/close",
   ...TicketAction.options.map((a) => `ticket/${a}`),
 ];
 /** The writes that go through the inbox: hub_state.py's EVENT_KINDS. */
@@ -1561,6 +1562,8 @@ export const EventBody = z.strictObject({
 });
 export const EventAnswer = z.strictObject({ ok: z.literal(true), event: EventRow });
 export const ClearQuietAnswer = z.strictObject({ ok: z.literal(true), cleared: z.number().int() });
+/** POST /api/map/close: close a finished map (writes its report and moves it to the archive). */
+export const MapCloseBody = z.strictObject({ map: z.string().min(1) });
 /** POST /api/review/now: `map` starts that map's review alone; none starts every map's. */
 export const ReviewNowBody = z.strictObject({ map: z.string().min(1).optional() });
 /** POST /api/review/now: the maps whose review it started (none while each already runs one). */
