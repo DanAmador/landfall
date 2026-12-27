@@ -78,14 +78,13 @@ test("the phone page shows every account's models and changes nothing", async ({
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-
 test("sets a recorded project's device and limit in the same row", async ({ page }) => {
   const devices = body("devices") as { projects: { path: string; name: string; device: string | null }[] };
   await page.route("**/api/devices", (route) => route.fulfill({ json: devices }));
   let home: unknown;
   await page.route("**/api/devices/home", async (route) => {
     home = route.request().postDataJSON();
-    devices.projects[0]!.device = null;
+    for (const p of devices.projects) p.device = null;
     await route.fulfill({ json: devices });
   });
   await page.goto("/next/?view=agents");

@@ -371,7 +371,7 @@ function AtOnce({ data, off, change }: { data: DevicesAnswer; off: boolean; chan
   const { state, ix, queueWrite, down, busy } = useBoard();
   const repos = repoLines(state.queue, (i) => i.repo ?? ix.byKey.get(i.key)?.repo);
   const can = !down && !busy && !READONLY;
-  const projects = [...data.projects, ...repos.filter((r) => !data.projects.some((p) => p.path === r.repo)).map((r) => ({ path: r.repo, name: r.name, device: null, why_not: null }))];
+  const projects = [...data.projects, ...repos.filter((r) => !data.projects.some((p) => p.path === r.repo)).map((r) => ({ path: r.repo, name: r.name, device: null, why_not: null }))].sort((a, b) => a.name.localeCompare(b.name));
   return (
     <section aria-label="Projects" className="flex flex-col gap-2">
       <SectionTitle>
@@ -394,10 +394,12 @@ function AtOnce({ data, off, change }: { data: DevicesAnswer; off: boolean; chan
                 <p className="break-words font-medium">{p.name}</p>
                 <p data-testid="repo-words" className="text-xs text-muted-foreground">{r?.words ?? "0 running"} · {waiting} waiting</p>
               </div>
+              {r !== undefined && Math.max(r.most, r.running) > 0 && (
+                <span aria-hidden data-testid="repo-places" className="flex max-w-24 flex-wrap justify-end gap-1">
+                  {Array.from({ length: Math.max(r.most, r.running) }, (_, n) => <span key={n} className={cn("size-2.5 rounded-xs", n < r.running ? "bg-brand" : "border border-muted-foreground/60")} />)}
+                </span>
+              )}
               <ProjectLine p={p} data={data} off={off || !can} change={change} />
-              <span aria-hidden data-testid="repo-places" className="flex max-w-24 flex-wrap justify-end gap-1">
-                {Array.from({ length: Math.max(r?.most ?? 0, r?.running ?? 0) }, (_, n) => <span key={n} className={cn("size-2.5 rounded-xs", n < (r?.running ?? 0) ? "bg-brand" : "border border-muted-foreground/60")} />)}
-              </span>
               <Pick
                 label={`Agents at once in ${p.name}`}
                 value={r?.limit ?? null}
