@@ -238,8 +238,8 @@ export const Fail = z.strictObject({
   unity: z.literal(true).optional(),
 });
 export type Fail = z.infer<typeof Fail>;
-/** The most tries a ticket gets (sbhub.py TRIES_MAX): the page says "try 3 of 5". */
-export const TRIES_MAX = 5;
+/** The most tries a ticket gets (sbhub.py TRIES_MAX): the page says "try 2 of 2". */
+export const TRIES_MAX = 2;
 
 export const CheckRun = z.strictObject({
   cmd: z.string(),
@@ -390,6 +390,9 @@ const itemFields = {
   /** Set on a landed item that was judged but whose ticket's close timed out every time: no second review runs, and
    * it ends once the ticket is closed. */
   unclosed: z.boolean().optional(),
+  /** Set on a landed item the review marked down: it is not being checked any more, it waits for the owner to close
+   * or reopen its ticket. */
+  flagged: z.boolean().optional(),
   /** Its review file, <run>/<num>-review.md, once the review started. */
   review: z.string().nullable().optional(),
   /** The one more try its first review asked for (partly or not met): set once, there is no other. Dropped when
@@ -476,6 +479,8 @@ export const TicketItem = z.strictObject({
   wave_clean: z.boolean().nullable().optional(),
   /** The review's look lines for it, kept until the wave lands and it resolves. */
   wave_look: z.record(z.string(), z.unknown()).nullable().optional(),
+  /** With `wave_held`: its review marked it down; the note it is flagged with once its wave lands. */
+  wave_flag: z.string().nullable().optional(),
   /** The worktree of the wave's ticket before it, which its own worktree is cut from. */
   wave_after: z.string().optional(),
   /** Queued for a Unity pass: its work is already in the main folder, so no worker runs; the integrator plays it. */
@@ -1196,6 +1201,7 @@ export const MapTicket = z.strictObject({
     ended: Seconds.nullable(),
     /** When its work landed; a failed run with it landed and waits for the owner's look. Absent from an older hub. */
     landed_at: Seconds.nullable().optional(),
+    flagged: z.boolean().optional(),
   }).nullable(),
   blocked_by: z.array(Blocker),
   file: z.string(),

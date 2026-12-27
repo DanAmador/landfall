@@ -395,17 +395,12 @@ def review_limit(n: int) -> int:
 REVIEW_MODEL = "opus"  # the second pass runs on Opus, whichever model did the work
 # A ticket's tries, each with its own counter on its queue item, none of which spends another's:
 #   tries     failed tries so far (`fails` holds each one's model, reason and commit): a failed try is queued again
-#             at the front from its kept work, up to TRIES_MAX tries, from OPUS_FROM on Opus (`retry`); then, or after
-#             SAME_MAX alike failures with no new commit, it fails for the owner. A ticket its map waits on goes again
-#             before anything else of its repo starts.
+#             once, at the front from its kept work, on the same model (TRIES_MAX, `retry`); failing again it waits for
+#             the owner. A ticket its map waits on goes again before anything else of its repo starts.
 #   stops     runs cut off by a usage limit or a logout, queued again at the front (STOPS_MAX)
 #   rechecks  a check that exited 75, or a review that could not run, run again alone (RECHECKS_MAX)
-#   redo      the tries the Opus review asks for (REDOS_MAX): its verdict was partly or not met. The field holds the
-#             judged try's commit and findings, `n` (the reviews that sent it back) and every such try's `commits`.
-#             The second try goes first in the queue; the third goes last, on Opus, told the tickets around it; a
-#             third verdict that is not finished leaves the ticket open, waiting for the owner. A redo is a try too
-#             (TRIES_MAX). A verdict never reverts a commit.
-#   finish    the owner's Finish it (Hub.queue_finish): one more try from the work that is there, outside these counts
+#   redo      only on an item an older hub queued after its review marked it down: the review asks for no try now
+#             (hub_run.review_end). A verdict never reverts a commit.
 LOG_TAIL = 65536  # the end of a worker's log that is searched for a limit message
 
 

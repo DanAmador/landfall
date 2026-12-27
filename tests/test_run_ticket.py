@@ -80,24 +80,19 @@ class RunTicketTest(RunTicketCase):
         self.assertEqual([(x["key"], x["model"]) for x in self.reviewed], [("repo/one#1", "opus")])
         self.fixture("done", res)
 
-    def test_no_commit_answers_retry_on_its_tier_then_on_opus_and_the_third_alike_fails_with_a_comment(self):
+    def test_no_commit_answers_retry_on_its_tier_and_the_second_fails_with_a_comment(self):
         res = self.run_ticket(mode="nothing")
         self.assertResult(res, "retry")
-        self.assertEqual(res["retry"]["model"], "sonnet")  # tries 1-2 on its tier
+        self.assertEqual(res["retry"]["model"], "sonnet")
         self.assertIn("no commit", res["retry"]["reason"])
         self.assertEqual([f["model"] for f in res["retry"]["fails"]], ["sonnet"])
         self.assertEqual(self.open_tickets()[1]["status"], "open")  # released for the retry
         self.fixture("retry", res)
         item = {"tries": 1, "retry": res["retry"]["reason"], "fails": res["retry"]["fails"]}
-        res = self.run_ticket(mode="nothing", model="sonnet", item=item)
-        self.assertResult(res, "retry")
-        self.assertEqual((res["retry"]["model"], res["tries"]), ("opus", 2))  # try 3 on opus
-        self.assertIn("## This is try 2 of 3", self.launched[-1]["brief"])
-        item = {"tries": 2, "retry": res["retry"]["reason"], "fails": res["retry"]["fails"]}
-        again = self.run_ticket(mode="nothing", model="opus", item=item)
-        self.assertResult(again, "failed")  # the same failure three times with no new commit
-        self.assertEqual((again["model"], again["tries"], len(again["fails"])), ("opus", 3, 3))
-        self.assertIn("the same failure 3 tries in a row", again["note"])
+        again = self.run_ticket(mode="nothing", model="sonnet", item=item)
+        self.assertIn("## This is try 2 of 2", self.launched[-1]["brief"])
+        self.assertResult(again, "failed")
+        self.assertEqual((again["model"], again["tries"], len(again["fails"])), ("sonnet", 2, 2))
         self.assertIn("no commit", self.ticket_text(1))
         self.assertEqual(self.open_tickets()[1]["status"], "open")
         self.fixture("failed", again)
@@ -127,32 +122,16 @@ class RunTicketTest(RunTicketCase):
         self.assertEqual((repo / "one" / "done.txt").read_text(), "unsaved\n")
         self.assertEqual(self.open_tickets()[1]["status"], "claimed")
 
-    def test_a_partly_verdict_answers_redo_with_the_findings_and_the_second_partly_fails(self):
+    def test_a_partly_verdict_answers_landed_and_flagged_with_the_ticket_open(self):
         self.verdicts["repo/one#1"] = "partly"
         res = self.run_ticket()
-        self.assertResult(res, "redo")
-        self.assertEqual((res["verdict"], res["redo"]["verdict"], res["redo"]["commit"]), ("partly", "partly", res["commit"]))
-        self.assertEqual(res["redo"]["findings"], ["- It works.: not met: the fake reviewer found no test for it"])
-        self.assertTrue(res["note"].startswith("judged partly by the Opus review; one more try"), res["note"])
+        self.assertEqual(set(res), KEYS | {"flagged"})
+        self.assertEqual((res["state"], res["flagged"], res["verdict"], res["redo"]), ("landed", True, "partly", None), res["note"])
+        self.assertTrue(res["note"].startswith("landed, for your review: judged partly by the Opus review"), res["note"])
         self.assertEqual(self.open_tickets()[1]["status"], "open")
-        self.assertIn("It gets one more try with these findings.", self.ticket_text(1))
+        self.assertIn("It waits for your close", self.ticket_text(1))
         self.assertTrue(Path(res["review"]).is_file())
-        self.fixture("redo", res)
-        # the caller runs it again with the redo it was given: the second partly asks for the third and last try
-        again = self.run_ticket(item={"tries": res["tries"], "redo": res["redo"]}, model=res["model"])
-        self.assertResult(again, "redo")
-        self.assertEqual((again["verdict"], again["redo"]["n"], again["redo"]["commits"][0]), ("partly", 2, res["commit"]))
-        self.assertTrue(again["note"].startswith("judged partly by the Opus review; a third and last try"), again["note"])
-        self.assertIn(res["commit"], self.launched[-1]["brief"])
-        # the third partly fails, open with every finding
-        last = self.run_ticket(item={"tries": again["tries"], "redo": again["redo"]}, model="opus")
-        self.assertResult(last, "failed")
-        self.assertEqual((last["verdict"], last["redo"]), ("partly", again["redo"]))
-        self.assertTrue(last["note"].startswith("judged partly by the Opus review after its third try"), last["note"])
-        self.assertIn("## The tickets around this one", self.launched[-1]["brief"])
-        self.assertEqual(self.open_tickets()[1]["status"], "open")
-        self.assertEqual(self.ticket_text(1).count("- It works.: not met"), 3)
-        self.fixture("judged-partly", last)
+        self.fixture("judged-partly", res)
 
     def test_a_review_that_crashes_answers_recheck_and_keeps_the_commit_and_the_claim(self):
         self.verdicts["repo/one#1"] = "crash"

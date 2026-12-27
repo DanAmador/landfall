@@ -2,7 +2,7 @@
  * The board's grouping rules, pure: what goes in Questions, which sessions are yours, what is ready, queued,
  * running, done and failed. The views only draw what these return; board.test.ts pins every rule.
  */
-import { SILENT, quietRun, statusKind, tallyStatus, workerHealth, type StatusCounts, type WorkerHealth } from "./status.ts";
+import { SILENT, forReview, quietRun, statusKind, tallyStatus, workerHealth, type StatusCounts, type WorkerHealth } from "./status.ts";
 import { TRIES_MAX, type AgentRow, type Build, type Installed, type Links, type MapTicket, type Message, type Question, type QueueItem, type State, type TicketRow } from "@sb-hub/contract";
 import { bundleOf, bundleTitle } from "./bundle.ts";
 
@@ -97,7 +97,7 @@ export function queueView(state: Pick<State, "queue" | "now">): QueueView {
   const cleared = state.queue.cleared ?? [];
   const newest = (x: QueueItem, y: QueueItem): number => (y.ended ?? 0) - (x.ended ?? 0);
   const ended = (list: readonly QueueItem[], states: readonly string[], all: boolean): QueueItem[] =>
-    list.filter((i) => states.includes(i.state) && (all || state.now - (i.ended ?? 0) < WEEK)).sort(newest);
+    list.filter((i) => (states.includes(i.state) || (states.includes("failed") && forReview(i))) && (all || state.now - (i.ended ?? 0) < WEEK)).sort(newest);
   const next = items.filter((i) => i.state === "queued");
   return {
     running: items.filter((i) => i.state === "running"),
@@ -588,7 +588,7 @@ export function endedToday(state: Pick<State, "queue" | "now">): QueueItem[] {
   const from = dayStart(state.now);
   const seen = new Set<string>();
   return [...state.queue.items, ...(state.queue.cleared ?? [])]
-    .filter((i) => (i.state === "done" || i.state === "failed" || i.state === "skipped") && (i.ended ?? 0) >= from)
+    .filter((i) => (i.state === "done" || i.state === "failed" || i.state === "skipped" || forReview(i)) && (i.ended ?? 0) >= from)
     .filter((i) => {
       const k = seenKey(i);
       if (seen.has(k)) return false;
@@ -604,7 +604,7 @@ export function endedToday(state: Pick<State, "queue" | "now">): QueueItem[] {
  * A run whose work landed but whose second pass said partly or not met after its last try. The hub keeps it as
  * failed, but nothing broke: its commit is in the code and it waits for the owner's look, not for a fix.
  */
-export const landedShort = (i: Pick<QueueItem, "state" | "landed_at">): boolean => statusKind(i) === "landed";
+export const landedShort = (i: Pick<QueueItem, "state" | "landed_at"> & { readonly flagged?: boolean | undefined }): boolean => statusKind(i) === "landed";
 
 /** One ended run, once: what "Looks good" and "Set aside" remember. */
 export const seenKey = (i: Pick<QueueItem, "key" | "ended">): string => `${i.key}@${String(i.ended ?? 0)}`;
@@ -704,21 +704,21 @@ export function waitsFor(state: State, tickets: readonly TicketRow[] | null, ix:
 export const waitsCounts = (w: Pick<Waits, "failed" | "done">): StatusCounts => tallyStatus([...w.failed, ...w.done]);
 
 /** Why a run failed or was skipped, in plain words; the raw note stays one click away. */
-/** "try 3 of 5" on a ticket queued again or running after a failed try; "" on its first try or once it ended. One the owner sent
- * on (Finish it) is outside that count. */
+/** "try 2 of 2" on a ticket queued again or running after a failed try; "" on its first try or once it ended. One an older
+ * hub already tried more often reads "try 3". One the owner sent on (Finish it) is outside that count. */
 export function tryOf(i: Pick<QueueItem, "tries" | "state"> & { readonly finish?: boolean | undefined }): string {
   if (i.finish === true) return i.state === "queued" || i.state === "running" ? "one more try" : "";
-  return i.tries > 0 && (i.state === "queued" || i.state === "running") ? `try ${String(i.tries + 1)} of ${String(TRIES_MAX)}` : "";
+  return i.tries > 0 && (i.state === "queued" || i.state === "running") ? `try ${String(i.tries + 1)}${i.tries < TRIES_MAX ? ` of ${String(TRIES_MAX)}` : ""}` : "";
 }
 
 const REASON_MAX = 200;
 
-export function plainReason(i: Pick<QueueItem, "note" | "state"> & Partial<Pick<QueueItem, "landed_at" | "verdict">>): string {
+export function plainReason(i: Pick<QueueItem, "note" | "state"> & Partial<Pick<QueueItem, "landed_at" | "verdict">> & { readonly flagged?: boolean | undefined }): string {
   const first = firstLine(i.note);
   if (first.startsWith("UNREVIEWED:")) return "its work landed but its review could not start; Recheck runs it again";
   // landed and failed is not always the review's doing: a ticket that would not close, or a review that never ran
   if (landedShort(i) && (i.verdict === "partly" || i.verdict === "not met" || first.startsWith("judged "))) {
-    const unmet = /^judged [^:]+: (.+)$/.exec(first)?.[1];
+    const unmet = /^(?:landed, for your review: )?judged [^:]+: (.+)$/.exec(first)?.[1];
     const text = `its work landed; the review found it ${i.verdict === "not met" ? "not done" : "partly done"}${unmet ? `: ${unmet}` : ""}`;
     return text.length > REASON_MAX ? `${text.slice(0, REASON_MAX - 1).trimEnd()}…` : text;
   }

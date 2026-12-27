@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { addLinks, MapRoute, NightsAnswer, State, Tickets, type LinkContext, type QueueItem } from "@sb-hub/contract";
 import { describe, expect, it } from "vitest";
-import { runRows, ticketIndex, waitsCounts, waitsFor } from "./board.ts";
+import { plainReason, runRows, ticketIndex, waitsCounts, waitsFor } from "./board.ts";
 import { nightStatus, nightWords, runWords } from "./history.ts";
 import { ranToday, ranTodayWords } from "./map.ts";
 import { headLine, liveState, nightBlocks, nightLine } from "./night.ts";
@@ -22,12 +22,12 @@ const ended = (c: Readonly<Partial<StatusCounts>>): string => statusLine(c, ENDE
 describe("one recorded night reads the same on every part of the page", () => {
   it("is the hub's own answer: a live run with a landed ticket whose review said partly", () => {
     const a = state.queue.items.find((i) => i.key === "repo/one#1");
-    expect([a?.state, a?.verdict, (a?.landed_at ?? 0) > 0]).toEqual(["failed", "partly", true]);
+    expect([a?.state, a?.verdict, (a?.landed_at ?? 0) > 0]).toEqual(["landed", "partly", true]);
     expect(nights[0]?.state).toBe("live");
   });
 
   it("gives the Run head, the night list, History, the map head and Waits the same numbers", () => {
-    const want = "1 done · 1 landed, need your look";
+    const want = "1 done · 1 landed, for your review";
     // the Run head and the night list (Run's Maps tab) read the live run's items
     const head = headLine(liveState(state).queue.items);
     const list = nightLine(nightBlocks(liveState(state), ix, undefined, true));
@@ -53,7 +53,7 @@ describe("one recorded night reads the same on every part of the page", () => {
   it("never offers to run the landed ticket again; its main button is Finish it", () => {
     const a = state.queue.items.find((i) => i.key === "repo/one#1");
     if (a === undefined) throw new Error("no landed item");
-    expect(itemStatus(a)).toEqual({ kind: "landed", words: "landed, partly met", tone: "bad", action: "finish it" });
+    expect(itemStatus(a)).toEqual({ kind: "landed", words: "landed, for your review", tone: "warn", action: "finish it" });
     expect(canQueueAgain(a)).toBe(false);
   });
 });
@@ -134,5 +134,18 @@ describe("the one worker-health function", () => {
   it("gives a running item whose worker said done the finished tone on the Run page", () => {
     const s = { ...state, queue: { ...state.queue, items: [item("running", { key: "repo/one#1", started: state.now - 60 })] }, agents: { "repo/one#1": { agent: "repo/one#1", state: "done", at: state.now - 5, role: "worker", parent: "queue" } } } as typeof state;
     expect(runRows(s, ix).map((r) => r.tone)).toEqual(["finished"]);
+  });
+});
+
+describe("a ticket the review marked down", () => {
+  // what the hub really answered for one (tests/test_run_ticket.py recorded it)
+  const res = JSON.parse(readFileSync(join(import.meta.dirname, "../../../contract/fixtures/run-ticket/judged-partly.json"), "utf8")) as { state: "landed"; flagged: boolean; note: string; verdict: "partly"; commit: string };
+  const item = { ...res, kind: "ticket" as const };
+
+  it("reads 'landed, for your review' with the review's note, and is not counted as in checks", () => {
+    expect(itemStatus(item)).toEqual({ kind: "landed", words: "landed, for your review", tone: "warn", action: "finish it" });
+    expect(plainReason(item)).toBe("its work landed; the review found it partly done: It works.: not met: the fake reviewer found no test for it");
+    expect(tallyStatus([item])).toMatchObject({ landed: 1, checking: 0 });
+    expect(canQueueAgain(item)).toBe(false);
   });
 });

@@ -3,7 +3,7 @@
  * close-off job belongs to none), and today's runs as blocks on one day's clock.
  */
 import type { QueueItem, Run } from "@sb-hub/contract";
-import { runStatus, STATUS_WORDS, type StatusKind, type StatusTone } from "./status.ts";
+import { forReview, runStatus, STATUS_WORDS, type StatusKind, type StatusTone } from "./status.ts";
 
 /** No worker has it: the hub checks it, lands it, or it landed and waits for its review. */
 const IN_CHECKS: readonly string[] = ["checking", "landing", "landed", "review", "recheck"];
@@ -26,7 +26,7 @@ const waitingCloseOff = (i: QueueItem): i is JobItem => i.state === "queued" && 
 
 export const nowNext = (items: readonly QueueItem[]): NowNext => ({
   running: items.filter((i) => i.state === "running"),
-  checks: items.filter((i) => IN_CHECKS.includes(i.state)),
+  checks: items.filter((i) => IN_CHECKS.includes(i.state) && !forReview(i)),
   queued: items.filter((i) => i.state === "queued" && !waitingCloseOff(i)),
   closeOff: items.find(waitingCloseOff) ?? null,
 });

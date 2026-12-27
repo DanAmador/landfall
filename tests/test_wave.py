@@ -139,40 +139,36 @@ class WaveTest(WaveCase):
         # the first two were reviewed before anything landed: a review of a held ticket starts when its work is done
         self.assertTrue(all(self.item(n).get("review") for n in (1, 2, 3)))
 
-    def test_the_second_not_met_naming_code_sends_back_the_second_only_the_third_waits_the_first_is_not_rerun(self):
+    def marked_down_second(self, review, verdict):
+        """The second's review marks it down: it stays in its wave, the third carries on, and once the wave landed the
+        second is flagged, open, with no other try (ticket 165)."""
         self.chain()
+        self.verdicts = {ONE + "#2": [review]}
+        self.only(1, 2, 3)
+        self.until(lambda: self.item(2).get("flagged") and all(self.item(n).get("state") == "done" for n in (1, 3)))
+        self.assertEqual((self.item(2)["state"], self.item(2)["verdict"], self.item(2).get("wave_held")), ("landed", verdict, None))
+        self.assertEqual([x["key"] for x in self.launched], [ONE + "#1", ONE + "#2", ONE + "#3"])
+        self.assertEqual(self.trailers(), ["001", "002", "003"])
+        self.assertIn(2, [t["num"] for t in json.loads(self.sb("tickets", "--json").stdout) if t["status"] == "open"])
+
+    def test_a_second_judged_not_met_goes_on_with_its_wave_and_is_flagged_once_it_lands(self):
         bad = self.write_review("bad.md", "- It works.: not met. two/done.txt:1 holds the old text, not the new one",
                                 "Verdict: not met")
-        self.verdicts = {ONE + "#2": [bad, "finished"]}
-        start = self.head()
-        self.only(1, 2, 3)
-        self.until(lambda: self.item(2).get("redo"))
-        self.assertEqual(self.item(1).get("state"), "landed")  # clean: stays, never rerun
-        self.assertEqual(self.head(), start)
-        self.assertEqual(self.item(3).get("state"), "queued")  # waits for the second
-        self.assertNotIn(ONE + "#3", [x["key"] for x in self.launched])
-        self.until(lambda: all(self.item(n).get("state") == "done" for n in (1, 2, 3)))
-        self.assertEqual([x["key"] for x in self.launched], [ONE + "#1", ONE + "#2", ONE + "#2", ONE + "#3"])
-        self.assertEqual([x["keys"][0] for x in self.reviewed], [ONE + "#1", ONE + "#2", ONE + "#2", ONE + "#3"])
-        trail = self.trailers()
-        self.assertEqual([t for i, t in enumerate(trail) if t not in trail[:i]], ["001", "002", "003"])  # in order
-        self.assertEqual((trail.count("001"), trail.count("003")), (1, 1))  # the first is not rerun
+        self.marked_down_second(bad, "not met")
 
-    def test_a_partly_that_lists_no_line_short_does_not_pass_the_wave(self):
-        self.chain()
-        odd = self.write_review("odd.md", "- It works.: met", "Verdict: partly")
-        self.verdicts = {ONE + "#2": [odd]}
-        self.only(1, 2, 3)
-        self.until(lambda: self.item(2).get("redo") or self.item(2).get("state") == "done")
-        self.assertEqual((self.item(2).get("redo") or {}).get("verdict"), "partly")
+    def test_a_partly_that_lists_no_line_short_is_flagged_too(self):
+        self.marked_down_second(self.write_review("odd.md", "- It works.: met", "Verdict: partly"), "partly")
 
-    def test_a_failed_second_keeps_the_first_held_and_and_once_nothing_is_behind_it_the_first_lands(self):
+    def fail_the_second(self):
         self.chain()
-        bad = self.write_review("bad.md", "- It works.: not met. two/done.txt:1 holds the old text", "Verdict: not met")
-        self.verdicts = {ONE + "#2": [bad, bad]}
+        self.sb("set", ONE, "002", "checks=false", "--no-sync")
         start = self.head()
         self.only(1, 2, 3)
         self.until(lambda: self.item(2).get("state") == "failed" and self.item(3).get("state") == "skipped")
+        return start
+
+    def test_a_failed_second_keeps_the_first_held_and_and_once_nothing_is_behind_it_the_first_lands(self):
+        start = self.fail_the_second()
         for _ in range(5):
             self.sup.tick()
         self.assertEqual((self.head(), self.item(1).get("wave_held")), (start, True))  # waits for the owner
@@ -183,35 +179,25 @@ class WaveTest(WaveCase):
         self.assertEqual(self.trailers(), ["001"])
 
     def test_a_failed_second_queued_again_is_built_on_the_first_and_the_wave_lands(self):
-        self.chain()
-        bad = self.write_review("bad.md", "- It works.: not met. two/done.txt:1 holds the old text", "Verdict: not met")
-        self.verdicts = {ONE + "#2": [bad, bad]}
-        start = self.head()
-        self.only(1, 2, 3)
-        self.until(lambda: self.item(2).get("state") == "failed" and self.item(3).get("state") == "skipped")
-        self.verdicts = {}
+        start = self.fail_the_second()
+        self.sb("set", ONE, "002", "checks=true", "--no-sync")
+        launched = [x["key"] for x in self.launched].count(ONE + "#1")
         self.only(1, 2, 3)  # the owner queues them again
         self.assertEqual((self.item(2)["wave"][0], self.item(2).get("wave_held")), (ONE + "#1", None))
         self.assertEqual(self.head(), start)
         self.until(lambda: all(self.item(n).get("state") == "done" for n in (1, 2, 3)))
-        self.assertEqual([x["key"] for x in self.launched].count(ONE + "#1"), 1)
+        self.assertEqual([x["key"] for x in self.launched].count(ONE + "#1"), launched)
         trail = self.trailers()
         self.assertEqual([t for i, t in enumerate(trail) if t not in trail[:i]], ["001", "002", "003"])
 
     def test_a_failed_second_sent_on_with_finish_it_goes_on_from_its_unlanded_work_and_lands_with_the_first(self):
-        self.chain()
-        bad = self.write_review("bad.md", "- It works.: not met. two/done.txt:1 holds the old text", "Verdict: not met")
-        self.verdicts = {ONE + "#2": [bad] * 3}
-        start = self.head()
-        self.only(1, 2, 3)
-        self.until(lambda: self.item(2).get("state") == "failed" and self.item(3).get("state") == "skipped")
+        start = self.fail_the_second()
         was = self.item(2)
-        self.verdicts = {}
-        got = self.hub.queue_finish(ONE + "#2")  # judged short before it landed: its work is on its branch only
-        self.assertEqual((got["on"], got["commits"][-1], self.head()), ("review", was["commit"], start))
+        self.sb("set", ONE, "002", "checks=true", "--no-sync")
+        got = self.hub.queue_finish(ONE + "#2")  # it failed before it landed: its work is on its branch only
+        self.assertEqual((got["on"], self.head()), ("work", start))
         self.assertEqual((self.item(2)["tree"], self.item(2)["wave"]), (was["tree"], was["wave"]))
         self.until(lambda: all(self.item(n).get("state") == "done" for n in (1, 2)))
-        self.assertIn(was["commit"], self.launched[-1]["brief"])
         self.assertEqual([x["key"] for x in self.launched].count(ONE + "#1"), 1)
         trail = self.trailers()
         self.assertEqual([t for i, t in enumerate(trail) if t not in trail[:i]], ["001", "002"])

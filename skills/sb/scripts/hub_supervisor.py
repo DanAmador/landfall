@@ -1831,18 +1831,24 @@ class Supervisor:
                          **({"look": res["look"]} if res.get("look") else {}))
             return
         if state == "landed" and res.get("wave_held"):  # passed its checks, landed nothing: its own review, then the rest of its wave
-            more = {"wave_clean": True, "verdict": "finished", "review": res.get("review"),
-                    "wave_look": res.get("wave_look")} if res.get("wave_clean") else {
+            more = {"wave_clean": True, "verdict": res.get("verdict"), "review": res.get("review"),
+                    "wave_look": res.get("wave_look"), "wave_flag": res.get("wave_flag")} if res.get("wave_clean") else {
                 "wave_clean": None, "verdict": None, "review": None}
             self._update(key, state="landed", wave_held=True, ended=None, landed_at=self.hub.now(), commit=res["commit"],
                          checked=res["checked"], pid=None, pid_start=None, rechecks=None, recheck_at=None, note=res["note"],
                          **more)  # pyright: ignore[reportArgumentType]  # `more` holds item fields, never `front` or `drop`
             return
+        if state == "landed" and res.get("flagged"):  # the review marked it down: it waits for the owner's close
+            self._update(key, state="landed", flagged=True, ended=self.hub.now(), commit=res["commit"],
+                         landed_at=item.get("landed_at") or self.hub.now(), checked=None, verdict=res["verdict"],
+                         review=res["review"], pid=None, pid_start=None, rechecks=None, recheck_at=None,
+                         drop=("review_hold", "unclosed", "wave_held", "wave_clean", "wave_look", "wave_flag"), note=res["note"])
+            return
         if state == "landed":  # the checks passed and the work landed: its map's second pass judges it (_reviews)
             # its compile and its play, each kept only when this landing had one: an earlier landing's never lingers
             got = cast("Mapping[str, Any]", res)  # cast: two optional keys read by name
             kept = {k: got[k] for k in ("compiled", "played") if got.get(k)}
-            self._update(key, drop=("unplayed", "unity_hangs", "unclosed", "land_n") + tuple(k for k in ("compiled", "played") if k not in kept),
+            self._update(key, drop=("unplayed", "unity_hangs", "unclosed", "flagged", "land_n") + tuple(k for k in ("compiled", "played") if k not in kept),
                          state="landed", ended=None, landed_at=self.hub.now(), commit=res["commit"], **kept,
                          checked=res["checked"], pid=None,
                          pid_start=None, rechecks=None, recheck_at=None, verdict=None, review=None, note=res["note"])
@@ -1872,24 +1878,6 @@ class Supervisor:
                          rechecks=n, recheck_at=self.hub.now() + hub_base.RECHECK_EVERY,
                          checked=res.get("checked"), review=res.get("review"), verdict=None,
                          note=res["note"] + "; {} again at {}".format(what, hub_usage._hm(self.hub.now() + hub_base.RECHECK_EVERY)))
-            return
-        if state == "redo":  # the review's one more try: first in the queue, on the model it had, from the newest
-            # commit (its first try's included), told the findings; a stop's resume and an opus retry's reason go.
-            # Its third and last try (REDOS_MAX) goes after everything else queued, on Opus as every third try
-            # does (OPUS_FROM), told the tickets around it (hub_run.start)
-            last = hub_usage.redo_n(res["redo"]) >= 2
-            fails = list(item.get("fails") or []) + [{"model": item.get("model") or "sonnet",
-                                                       "why": hub_base.firstline(res["note"])[:300], "commit": res["commit"]}]
-            # `Needs: unity-pass`: only live evidence from the repo's tool was missing, so _launch runs its kind's
-            # pass on main (start_pass), never a worker who would code it again blind
-            on_main = {"integrate_only": True} if (res["redo"] or {}).get("unity_pass") and repo and self.kinds.of(repo).stage(repo) else {}
-            self._update(key, front=not last, drop=("resume", "retry", "wave_held", "wave_clean", "wave_after"),
-                         state="queued", tries=len(fails), fails=fails,
-                         redo=res["redo"], commit=res["commit"], verdict=res["verdict"], review=res["review"],
-                         first_base=None, checked=None, rechecks=None, recheck_at=None, pid=None, pid_start=None,
-                         started=None, ended=None, note=res["note"], **on_main, **({"model": "opus"} if last else {}))
-            if last:
-                self._to_back(key)
             return
         if state == "retry":  # its next try: first in the queue, from its kept work (its worktree, or the checkout)
             fails = res["retry"]["fails"]
@@ -1934,7 +1922,7 @@ class Supervisor:
                     if items[k]["state"] in sbqueue.LIVE or not found or row is not None:
                         break
             else:
-                self._update(key, drop=("wave_held", "wave_clean", "wave_look"), state="recheck", checked=None,
+                self._update(key, drop=("wave_held", "wave_clean", "wave_look", "wave_flag"), state="recheck", checked=None,
                              verdict=None, review=None, recheck_at=self.hub.now(),
                              note="nothing is left behind it in its wave: it lands now")
 
@@ -1953,11 +1941,16 @@ class Supervisor:
                 self._end(key, "skipped", note="no longer open: it was resolved or dropped while its wave waited")
                 continue
             run = self._review_run(item, row)
-            res = self.runner.resolve(item, run, sha or None, "its checks passed and its wave landed with {} in one "
-                                      "landing".format(last), item.get("checks") or [], review=item.get("review"),
-                                      look=(item.get("wave_look") or {}).get("look"), look_lines=(item.get("wave_look") or {}).get("lines"))
+            if item.get("wave_flag"):  # its review marked it down: landed now, and it waits for the owner's close
+                res = self.runner.marked_down(item, run, sha or item.get("commit"), None, item.get("checks") or [],
+                                              item.get("verdict"), item.get("review"), item["wave_flag"])
+            else:
+                res = self.runner.resolve(item, run, sha or None, "its checks passed and its wave landed with {} in one "
+                                          "landing".format(last), item.get("checks") or [], review=item.get("review"),
+                                          look=(item.get("wave_look") or {}).get("look"),
+                                          look_lines=(item.get("wave_look") or {}).get("lines"))
             self._apply(item, res)
-            if res["state"] == "done":
+            if res["state"] == "done" or res.get("flagged"):
                 if item.get("tree"):
                     hub_git.drop_tree(row["repo"], item["tree"], item.get("branch") or "")
                 if sha:
@@ -2952,7 +2945,7 @@ class Supervisor:
         or at once with `now` (the owner's Review now), or when one of them is left in `review` by a hub that
         stopped while that review ran. A busy map does not wait for its run to end either (ticket 295): it gets one
         once REVIEW_AFTER_TICKETS landed tickets wait, or REVIEW_AFTER after the first of them landed (an unclosed
-        ticket, judged already, counts toward neither). One review at a time per map: a map with one running waits
+        ticket, or one marked down, judged already, counts toward neither). One review at a time per map: a map with one running waits
         for it, and a running review's tickets are never taken again, so each ticket is judged once and a later
         review takes only the leftovers. A map set `gate=feature` has its own rules (_due_features). Returns the maps
         started."""
@@ -3081,7 +3074,7 @@ class Supervisor:
                     by_feature[m].append(dict(i))
                 elif st in ("landed", "review") and i["key"] not in covered and not i.get("done_when_changed"):
                     groups.setdefault(m, []).append(dict(i))
-                    if st == "landed":
+                    if st == "landed" and not sbqueue.flagged(i):
                         landed.setdefault(m, []).append(i["key"])
                 else:
                     word = self._holds_review(i, q["paused"])
@@ -3093,7 +3086,8 @@ class Supervisor:
             t = self.hub.now()
             # an unclosed ticket is judged already (only its close is left): it stays in its map's group, which ends it
             # once it is closed, but it never makes the group due
-            new = {m: [i for i in g if not i.get("unclosed")] for m, g in groups.items()}
+            # (so is one the review marked down: only the owner's close is left)
+            new = {m: [i for i in g if not i.get("unclosed") and not sbqueue.flagged(i)] for m, g in groups.items()}
             groups = {m: g for m, g in groups.items() if m not in self.reviews and (
                 now or m not in busy or len(new[m]) >= hub_base.REVIEW_AFTER_TICKETS
                 or t - min((i.get("landed_at") or t for i in new[m]), default=t) >= hub_base.REVIEW_AFTER
@@ -3130,12 +3124,12 @@ class Supervisor:
             for item in group:
                 row = by.get(item["key"])
                 if row is None:
-                    if item.get("unclosed"):  # closed since: by hand, or by the resolve that ran past its time
+                    if item.get("unclosed") or sbqueue.flagged(item):  # closed since: by hand, or by the late resolve
                         self._end(item["key"], "done", note="landed, and its ticket is closed now")
                     else:
                         self._end(item["key"], "skipped", note="no longer open: it was resolved or dropped before its review")
                     continue
-                if item.get("unclosed"):  # judged already: it waits for its close alone
+                if item.get("unclosed") or sbqueue.flagged(item):  # judged already: it waits for its close alone
                     continue
                 change = hub_base.done_when_change(item.get("done_when_lock"), row.get("done_when"), self.hub.now())
                 if change:  # ticket 268: the review never reads a list its run was not handed; it waits for the owner
@@ -3296,7 +3290,7 @@ class Supervisor:
         as one fix ticket (`_fix_ticket`), so nothing closes before its open lines are in the queue."""
         try:
             moved = self._fix_ticket(rv, over)
-        except Exception as e:  # not written or not queued: each short ticket gets its own second try
+        except Exception as e:  # not written or not queued: each short ticket lands flagged, for the owner
             moved = {}
             print("sb hub queue: fix ticket for {}: {}: {}".format(sbqueue.map_of(rv["keys"][0]), type(e).__name__, e),
                   file=sys.stderr, flush=True)
@@ -3316,7 +3310,7 @@ class Supervisor:
     def _fix_ticket(self, rv: Review, over: bool) -> dict[str, int]:
         """What the ended review of a feature found (a `gate=feature` map, ticket 376), written as ONE ticket on the
         map and put first in the queue: {short ticket's key -> the fix ticket's number} for each whose open lines it
-        holds. {} when nothing is to be fixed or it could not be written or queued: those get today's second try. The
+        holds. {} when nothing is to be fixed or it could not be written or queued: those land flagged. The
         fix ticket is `gate=ticket`, so its own review never comes here. It names the tickets its review is finished
         with (`fixes`): a restart in the middle finds it by them and writes no second one. A ticket with no verdict (its review
         runs again), one sent to a pass on main (its code needs no edit) and one with no line to move stay out."""
@@ -3436,7 +3430,7 @@ class Supervisor:
             res = self.runner.review_end(item, run, item.get("commit"), item.get("checked") or "",
                                          item.get("checks") or [], rv, over, moved.get(key))
             self._apply(item, res)
-            if res["state"] == "done" and res["commit"]:  # after a second try, both tries' changes count
+            if (res["state"] == "done" or res.get("flagged")) and res["commit"]:  # after a second try, both tries' changes count
                 self.runner.rebuild_after(row["repo"], (item.get("redo") or {}).get("base") or item.get("base_sha"),
                                           res["commit"])
 
@@ -3507,7 +3501,7 @@ class Supervisor:
         with self.hub._lock:
             q = self.hub._data["queue"]
             if any(i["kind"] == "ticket" and i["state"] in ("queued", "asks", "landed", "review", "handed") + hub_base.BUSY
-                   for i in q["items"]):
+                   and not sbqueue.flagged(i) for i in q["items"]):
                 return
             bases, q["bases"] = q.get("bases") or {}, {}
             if not bases:
@@ -4421,9 +4415,11 @@ class Supervisor:
         with self.hub._lock:
             q = self.hub._data["queue"]
             tickets = [i for i in q["items"] if i["kind"] == "ticket"]
-            if any(i["state"] in ("queued", "asks", "landed", "review", "handed") + hub_base.BUSY for i in tickets):
+            if any(i["state"] in ("queued", "asks", "landed", "review", "handed") + hub_base.BUSY
+                   and not sbqueue.flagged(i) for i in tickets):
                 return
-            ended = [i for i in tickets if i["state"] in ("done", "failed", "skipped") and not i.get("digested")]
+            ended = [i for i in tickets if (i["state"] in ("done", "failed", "skipped") or sbqueue.flagged(i))
+                     and not i.get("digested")]
             if not ended:
                 return
             for i in ended:
@@ -4441,7 +4437,7 @@ class Supervisor:
             if not board:
                 continue
             lines = ["", "## The night's digest, {}".format(stamp), ""]
-            for state in ("done", "failed", "skipped"):
+            for state in ("done", "landed", "failed", "skipped"):
                 for i in items:
                     if i["state"] != state:
                         continue
