@@ -22,7 +22,7 @@ test("the bare link opens Home on the run's flow, with what waits a count on its
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("/next/");
-  await expect(views(page).getByRole("tab")).toHaveText([/^Home/, /^History/]);
+  await expect(views(page).getByRole("tab")).toHaveText([/^Home/, /^Agents/, /^History/]);
   await expect(views(page).getByRole("tab", { name: /^Home/ })).toHaveAttribute("aria-selected", "true");
   const home = page.getByTestId("home");
   await expect(tab(page, /^Flow/)).toHaveAttribute("aria-selected", "true");
