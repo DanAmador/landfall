@@ -194,11 +194,17 @@ export const clearAsked = (): void => {
 
 /** Send words to the hub's quick session; its answer then shows under the box on Home. */
 export async function ask(words: string, on: { project?: string; map?: string }): Promise<Outcome> {
-  const about = { ...(on.project ? { project: on.project } : {}), ...(on.map ? { map: on.map } : {}) };
-  const out = await post("POST /api/quick", { words, on: about });
-  if (!out.ok) return { ok: false, words: out.error };
-  keepAsked([{ id: out.data.id, words }, ...askedNow()]);
+  const out = await askQuick(words, on);
+  if (!out.ok) return out;
+  keepAsked([{ id: out.id, words }, ...askedNow()]);
   return { ok: true, words: "Sent." };
+}
+
+/** The same question, not kept under Home's box: Explain shows its answer where it was pressed. */
+export async function askQuick(words: string, on: { project?: string; map?: string; ticket?: string }): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly words: string }> {
+  const about = Object.fromEntries(Object.entries(on).filter(([, v]) => v !== ""));
+  const out = await post("POST /api/quick", { words: words.slice(0, 2000), on: about });
+  return out.ok ? { ok: true, id: out.data.id } : { ok: false, words: out.error };
 }
 
 /** One question's state and answer, polled until it ends; null when the hub no longer has it. */

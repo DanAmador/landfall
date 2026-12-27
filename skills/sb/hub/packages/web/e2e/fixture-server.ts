@@ -593,7 +593,8 @@ createServer((req, res) => {
       const b = QueueSetBody.parse(await body(req));
       if (b.version !== null && b.version !== queue.version) { send(res, 409, addLinks("POST /api/queue/set", { ok: false, stale: true, queue }, ctx)); return; }
       if (liveNight()?.state === "stopping") { send(res, 400, { ok: false, error: "the run is stopping" }); return; }
-      const others = queue.items.filter((i) => i.state !== "queued");
+      // as the hub (_apply_selection): an ended item queued again is replaced, never kept beside the new one
+      const others = queue.items.filter((i) => i.state !== "queued" && !((i.state === "failed" || i.state === "skipped") && b.keys.includes(i.key)));
       queue.items = [...others, ...b.keys.map((k) => queue.items.find((i) => i.key === k && i.state === "queued") ?? item(k, "queued"))];
       syncMaps();
       queue.version += 1;
@@ -829,6 +830,8 @@ createServer((req, res) => {
     if (req.method === "POST" && path === "/api/__windows") { windows = JSON.parse(readFileSync(new URL("../../contract/fixtures/state/windows.json", import.meta.url), "utf8")); queue.version += 1; send(res, 200, { ok: true }); return; }
     if (req.method === "POST" && path === "/api/__many") { queue.items = manyItems(); syncMaps(); queue.version += 1; send(res, 200, { ok: true }); return; }
     if (req.method === "POST" && path === "/api/__outcomes") { queue.items = outcomeItems(); queue.version += 1; send(res, 200, { ok: true }); return; }
+    // a ticket that ended without a commit, its claim released as the hub leaves it (verbs.spec, problem.spec)
+    if (req.method === "POST" && path === "/api/__fell") { queue.items = [...queue.items.filter((i) => i.key !== "demo/board#2"), { ...item("demo/board#2", "failed"), started: start - 1500, ended: start - 600, note: "no commit after 85bfcc87b", run: RUN, log: `${RUN}/2.log` }]; queue.version += 1; send(res, 200, { ok: true }); return; }
     if (req.method === "POST" && path === "/api/__short") { queue.items = [...queue.items.filter((i) => i.key !== shortOne.key), shortOne]; queue.version += 1; send(res, 200, { ok: true }); return; }
     if (req.method === "POST" && path === "/api/answer") { answered = { answer: AnswerBody.parse(await body(req)).answer, at: now() }; send(res, 200, { ok: true }); return; }
     if (req.method === "POST" && path === "/api/__job") { queue.items = [...queue.items.filter((i) => i.key !== closeOff.key), closeOff]; queue.version += 1; send(res, 200, { ok: true }); return; }
