@@ -1,5 +1,9 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
+
+// findBy and waitFor give up after 1 s by default, far below testTimeout: after a landing, beside a dozen Python test
+// workers, a render takes longer (2026-12-27: the run took 244 s, not 45, and this suite failed)
+configure({ asyncUtilTimeout: 10_000 });
 
 afterEach(cleanup);
