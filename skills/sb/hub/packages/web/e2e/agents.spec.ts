@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { addLinks, AgentsModelsAnswer } from "@sb-hub/contract";
+import { addLinks, AgentsModelsAnswer, type State } from "@sb-hub/contract";
 
 const body = (name: string): object => (JSON.parse(readFileSync(new URL(`../../contract/fixtures/${name}.json`, import.meta.url), "utf8")) as { body: object }).body;
 const list = AgentsModelsAnswer.parse(body("agents-models")).accounts;
@@ -94,4 +94,31 @@ test("sets a recorded project's device and limit in the same row", async ({ page
   const before = await page.request.get("/api/__calls").then((r) => r.json()) as { parallel: unknown[] };
   await row.getByLabel("Agents at once in repo").selectOption("3");
   await expect.poll(async () => ((await (await page.request.get("/api/__calls")).json()) as { parallel: unknown[] }).parallel.slice(before.parallel.length)).toEqual([{ repo: "/fixture/repo", n: 3 }]);
+});
+
+test("the line names the ticket that holds the queue, on Agents and in the run's head, and opens it", async ({ page }) => {
+  // the recorded queue, unpaused: the first ticket is free and the others come after it
+  const recorded = addLinks("GET /api/state", body("state"), { exists: () => false, real: (p) => p, findTicket: () => null, runs: {} }) as State;
+  const [first, ...rest] = recorded.queue.items.filter((i) => i.state === "queued" && i.kind === "ticket");
+  if (first === undefined) throw new Error("the recorded queue has no ticket");
+  delete first.waits;
+  for (const i of rest) i.waits = { kind: "after", with: first.key, text: `comes after ${first.key}, which has not landed` };
+  await page.route("**/api/state*", (route) => route.fulfill({ json: recorded }));
+  const total = recorded.queue.items.filter((i) => i.state === "queued").length;
+  const line = `${String(rest.length)} of ${String(total)} tickets wait behind `;
+  await page.goto("/next/");
+  await expect(page.getByTestId("holds")).toContainText(line);
+  await page.getByRole("tab", { name: /^Agents\b/ }).click();
+  await expect(page.getByTestId("holds")).toContainText(line);
+  await page.getByTestId("holds").getByRole("button").click();
+  await expect(page).toHaveURL((u) => u.searchParams.get("t") === first.key);
+  await expect(page.getByRole("dialog")).toContainText(first.title ?? first.key);
+});
+
+test("the line says so when nothing is queued", async ({ page }) => {
+  const recorded = addLinks("GET /api/state", body("state"), { exists: () => false, real: (p) => p, findTicket: () => null, runs: {} }) as State;
+  recorded.queue.items = [];
+  await page.route("**/api/state*", (route) => route.fulfill({ json: recorded }));
+  await page.goto("/next/?view=agents");
+  await expect(page.getByTestId("holds")).toHaveText("Nothing is queued.");
 });

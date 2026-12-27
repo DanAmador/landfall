@@ -11,7 +11,9 @@ import { Button } from "@/components/ui/button";
 import { Explain } from "@/components/ui/explain";
 import { READONLY } from "@/lib/api.ts";
 import { itemTitle, poolOf } from "@/lib/board.ts";
+import { holds, holdsLine } from "@/lib/holds.ts";
 import { useAgentsModels } from "@/lib/hub.ts";
+import { setLink } from "@/lib/link.ts";
 import { poolWith, repoLines } from "@/lib/night.ts";
 import { say } from "@/lib/notice.ts";
 import { accountNow, agyLine, GATE_5H, GATE_7D, modelName, poolPace, poolStory, resetAt, shutWords, signedOutOf, signIn, type AccountPace, type AccountTone, type Tier } from "@/lib/pace.ts";
@@ -47,6 +49,7 @@ export function AgentsView(): React.JSX.Element {
   const hidden = Object.entries(state.installed).filter(([, e]) => e.hidden === true).map(([n]) => n);
   return (
     <div data-testid="agents" className="flex flex-col gap-6">
+      <HoldsLine />
       <section aria-label="Accounts" data-testid="usage" className="flex flex-col gap-3">
         <header>
           <h2 className="text-base font-semibold" data-testid="pool-title">{story.title}</h2>
@@ -87,6 +90,25 @@ export function AgentsView(): React.JSX.Element {
       <UsageHistory />
       <Devices projects={(data, off, change) => <AtOnce data={data} off={off} change={change} />} />
     </div>
+  );
+}
+
+/** What holds the queue back, in one line; a ticket it names opens. It stands here and in the run's head. */
+export function HoldsLine(): React.JSX.Element {
+  const { state, ix } = useBoard();
+  const items = state.queue.items;
+  const titleOf = (key: string): string => {
+    const i = items.find((x) => x.key === key);
+    return i === undefined ? (ix.byKey.get(key)?.title ?? key) : itemTitle(i, ix.byKey.get(key));
+  };
+  return (
+    <p data-testid="holds" className="text-sm font-medium break-words">
+      {holdsLine(holds(items)).map((part, n) => (typeof part === "string" ? part : (
+        <button key={`${part.key} ${String(n)}`} type="button" className="text-left text-brand underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" onClick={() => { setLink({ t: part.key }); }}>
+          {titleOf(part.key)}
+        </button>
+      )))}
+    </p>
   );
 }
 

@@ -3,7 +3,8 @@
  * line of counts, the time it has left (a click opens the time per map and per task), Fresh run (ends this run now and opens a new one with what it has
  * not finished, so a long run's graph starts small again) and Stop run; each asks once. While the run stops it says so and names what still runs. With no
  * run live it says so, counts what waits for Start, offers Start (queueing never starts a run), and shows the last
- * run as one line with a link to it. A queue loop that keeps failing is a red line above either.
+ * run as one line with a link to it. A queue loop that keeps failing is a red line above either, and under it the one
+ * line that says what holds the queue back.
  */
 import { IconAlertTriangle, IconCheck, IconChevronRight, IconClock, IconPencil, IconPlayerPlay, IconPlayerStop, IconRefresh, IconX } from "@tabler/icons-react";
 import { useState } from "react";
@@ -20,6 +21,7 @@ import { nowNext } from "@/lib/now.ts";
 import { freshAsk, liveItems, liveRecord, stateWords, stopAsk, stoppingWords } from "@/lib/night.ts";
 import { mapEnds, runPlan } from "@/lib/plan.ts";
 import { ENDED_KINDS, LIVE_KINDS, statusLine, tallyStatus } from "@/lib/status.ts";
+import { HoldsLine } from "./AgentsView.tsx";
 import { useBoard } from "./context.tsx";
 import { endWords, longestOf, takesWords, TimeLeft } from "./TimeLeft.tsx";
 
@@ -33,6 +35,7 @@ export function RunHead(): React.JSX.Element {
   return (
     <>
       <LoopError />
+      <HoldsLine />
       <Head />
     </>
   );
