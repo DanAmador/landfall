@@ -1,5 +1,5 @@
 /** Cmd-K: jump to a project, map or ticket, or ask what was typed; New job, Message, the views, the projects' panels; and the two forms it opens. */
-import { IconHelpCircle, IconFolder, IconHome, IconListCheck, IconListNumbers, IconMail, IconMap2, IconMessage, IconTerminal2, IconTicket } from "@tabler/icons-react";
+import { IconHelpCircle, IconFolder, IconListCheck, IconListNumbers, IconMail, IconMap2, IconMessage, IconTerminal2, IconTicket, IconTopologyStar3 } from "@tabler/icons-react";
 import { defaultFilter } from "cmdk";
 import { useState } from "react";
 import type * as React from "react";
@@ -93,8 +93,8 @@ export function CommandMenu({ open, onClose, go, tree }: { open: boolean; onClos
             )}
             <CommandGroup heading="Go to">
               <CommandItem onSelect={() => { run(() => { setLink({ view: "home", rt: "flow" }); }); }}>
-                <IconHome aria-hidden />
-                Home
+                <IconTopologyStar3 aria-hidden />
+                Flow
               </CommandItem>
               <CommandItem onSelect={() => { run(() => { setLink({ view: "home", rt: "todo" }); }); }}>
                 <IconListCheck aria-hidden />

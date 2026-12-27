@@ -22,7 +22,7 @@ export function TodoList({ w, projects }: { w: Waits; projects: readonly [string
   const trouble = w.signedOut.length + w.badWidgets.length;
   const nothing = h.runs.length + h.notLanded.length + h.oldBranches.length + h.questions.length + h.decisions.length + trouble === 0;
   return (
-    <div data-testid="home-list" className="mx-auto flex w-full max-w-4xl flex-col gap-4 sm:gap-3">
+    <div data-testid="home-list" className="flex w-full max-w-4xl flex-col gap-4 sm:gap-3">
       <div className="flex flex-wrap items-center gap-2 empty:hidden">
         {/* a wide screen's sidebar is always open and picks the project */}
         <div className="min-w-0 flex-1 lg:hidden">

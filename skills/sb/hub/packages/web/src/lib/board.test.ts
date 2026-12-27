@@ -478,7 +478,7 @@ describe("hubLines", () => {
   });
   it("names each held repo, the step that keeps failing and where Retry is", () => {
     const repo_holds = { "/r/sk4te": { step: "start", error: "KeyError: 'tickets'", since: 1, key: "sk4te/m#4", asked: "q2" } };
-    expect(hubLines({ repo_holds })).toEqual([{ text: "sk4te is held: the hub could not start: KeyError: 'tickets'. The other repos go on; Retry is on Home", bad: true }]);
+    expect(hubLines({ repo_holds })).toEqual([{ text: "sk4te is held: the hub could not start: KeyError: 'tickets'. The other repos go on; Retry is in To do", bad: true }]);
   });
   it("names a Unity window that waits for a click, which the hub reports as an agent", () => {
     const id = "unity-dialog:/r/sk4te";

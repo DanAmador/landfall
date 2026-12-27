@@ -900,7 +900,7 @@ export function NightGraphDown({ items: given, title, frozen, empty, ...rest }: 
         {frozen !== undefined && <span className="text-xs font-normal text-muted-foreground" data-testid="run-counts">{g.line}</span>}
       </h2>
       {wide ? (
-        <div data-testid="night-graph" className={cn("flex min-h-96 w-full flex-col overflow-hidden rounded-xl border bg-card", frozen === undefined ? "h-[calc(100dvh-20.5rem)]" : "h-[calc(100dvh-17rem)]")}>
+        <div data-testid="night-graph" className={cn("flex min-h-96 w-full flex-col overflow-hidden rounded-xl border bg-card", frozen === undefined ? "h-[calc(100dvh-20.5rem)] xl:h-[calc(100dvh-17.25rem)]" : "h-[calc(100dvh-17rem)]")}>
           <div ref={frame} className="min-h-0 flex-1">
           <ReactFlow
             {...wheel}

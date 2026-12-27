@@ -34,7 +34,8 @@ export const longestOf = (plan: Plan, now: number): PlanRow | null => {
 export const takesWords = (r: PlanRow, now: number): string =>
   r.over ? "running long" : r.running && r.end - now < 60 ? "almost done" : r.running ? `~${timeLeft(r.end - now)} left` : `~${timeLeft(r.takes)}`;
 
-export function TimeLeft({ plan }: { plan: Plan }): React.JSX.Element {
+/** `onPick` runs when a task is opened: the list closes and leaves the page to its panel. */
+export function TimeLeft({ plan, onPick }: { plan: Plan; onPick: () => void }): React.JSX.Element {
   const { state, ix } = useBoard();
   const { now } = state;
   const titles = new Map(state.queue.items.map((i) => [i.key, itemTitle(i, ix.byKey.get(i.key))]));
@@ -64,7 +65,7 @@ export function TimeLeft({ plan }: { plan: Plan }): React.JSX.Element {
           </div>
           <ol data-testid="time-rows" className="flex flex-col divide-y">
             {plan.rows.map((r) => (
-              <Row key={r.item.key} row={r} title={titleOf(r.item.key)} when={when(r)} left={(Math.max(r.start, now) - now) / span} width={(r.end - Math.max(r.start, now)) / span} now={now} />
+              <Row key={r.item.key} row={r} title={titleOf(r.item.key)} when={when(r)} left={(Math.max(r.start, now) - now) / span} width={(r.end - Math.max(r.start, now)) / span} now={now} onPick={onPick} />
             ))}
           </ol>
         </section>
@@ -78,7 +79,7 @@ export function TimeLeft({ plan }: { plan: Plan }): React.JSX.Element {
           <ul className="flex flex-col gap-1.5">
             {plan.held.map((h) => (
               <li key={h.item.key} className="flex flex-col text-sm">
-                <Title item={h.item} title={titleOf(h.item.key)} />
+                <Title item={h.item} title={titleOf(h.item.key)} onPick={onPick} />
                 <span className="text-xs text-muted-foreground">{`waits for ${titleOf(h.by)}, which nothing queued will finish`}</span>
               </li>
             ))}
@@ -94,12 +95,13 @@ export function TimeLeft({ plan }: { plan: Plan }): React.JSX.Element {
   );
 }
 
-function Title({ item, title }: { item: QueueItem; title: string }): React.JSX.Element {
+function Title({ item, title, onPick }: { item: QueueItem; title: string; onPick: () => void }): React.JSX.Element {
   return (
     <button
       type="button"
       title={title}
       onClick={() => {
+        onPick();
         setLink({ t: item.key });
       }}
       className="line-clamp-2 rounded-sm text-left text-sm font-medium hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -109,11 +111,11 @@ function Title({ item, title }: { item: QueueItem; title: string }): React.JSX.E
   );
 }
 
-function Row({ row, title, when, left, width, now }: { row: PlanRow; title: string; when: string; left: number; width: number; now: number }): React.JSX.Element {
+function Row({ row, title, when, left, width, now, onPick }: { row: PlanRow; title: string; when: string; left: number; width: number; now: number; onPick: () => void }): React.JSX.Element {
   return (
     <li data-testid="time-row" data-key={row.item.key} data-decides={row.decides} className={cn(GRID, "grid py-2")}>
       <span className="flex min-w-0 flex-col items-start">
-        <Title item={row.item} title={title} />
+        <Title item={row.item} title={title} onPick={onPick} />
         <span className="max-w-full truncate text-xs text-muted-foreground" title={when}>
           {when}
         </span>

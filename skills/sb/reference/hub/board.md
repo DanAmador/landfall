@@ -30,7 +30,7 @@ shows up to 3 thumbnails and the side panel shows all of them, videos with contr
 `GET /api/media?key=<item>&name=<file>`, which serves a name the item recorded from that folder alone (with
 byte ranges, so a phone plays the clips) and answers anything else with an empty 404.
 
-**The run's graph.** In the Steps layout, the default, Run > Flow opens on one card per map of the run, a frame
+**The run's graph.** In the Steps layout, the default, the Flow tab opens on one card per map of the run, a frame
 per project: the map's name, its title, how many tickets are done of how many, how many are active (running, or
 in checks, landing or review), and a bar per ticket, step by step, as tall as the minutes worked on it (one scale
 for every card) and in the colour of the account that worked; a low dashed bar has not run. An arrow says a
@@ -58,9 +58,11 @@ map's tickets by step: title, state, minutes worked, account and model, and a ba
 account's colour, the run's longest ticket filling the row. The tags to other maps sit above and below their
 ticket and open that map; a tap on a ticket opens its sheet. Everything tapped is at least 40 px high. The
 Wi-Fi phone page (below) and the Vertical setting keep one list grouped by map.
-**Agents** (the second view, key 2) holds the accounts: who can work, both limits of each as a bar with one box for every ticket that still fits, sign-in, how many at once, on or off, the model for each size of work, how busy the last days were, and how many agents each project runs at once. Smart, Fast and Small are a menu each: Newest first, then the names of `GET /api/agents/models`; a pick posts `/api/agents/model`, and Newest posts `null`. An account whose list is empty shows the three names and why there is no menu. A dot on the tab says an account is signed out or low. A dotted underline or an (i) explains itself on hover or a tap. The phone page shows it all and changes nothing.
+**The top bar** has every tab: Flow, To do, Queue, Agents and History (keys 1 to 5). The first three share the head of the live run. Beside Pause is the time left ("About 2 h left, until 14:30"; a narrow bar shows only "2 h"), on every tab; a click opens the time per map and per task over the page, so nothing under it moves. It is not there while the run stops or before the tickets are read.
 
-The run's head on Home has the time left in one line ("About 2 h left, until 14:30"); a click opens the time per map and per task. It has no line while the run stops or before the tickets are read. A queue loop that keeps failing is a red line above the head.
+**Agents** (key 4) holds the accounts: who can work, both limits of each as a bar with one box for every ticket that still fits, sign-in, how many at once, on or off, the model for each size of work, how busy the last days were, and how many agents each project runs at once. Smart, Fast and Small are a menu each: Newest first, then the names of `GET /api/agents/models`; a pick posts `/api/agents/model`, and Newest posts `null`. An account whose list is empty shows the three names and why there is no menu. A dot on the tab says an account is signed out or low. A dotted underline or an (i) explains itself on hover or a tap. The phone page shows it all and changes nothing.
+
+A queue loop that keeps failing is a red line above the head.
 
 **Phone page.** `python3 scripts/sbhub_lan.py serve` (port 8766, every interface; the `sb-hub-lan` entry in
 `.claude/launch.json`) serves the same page read-only to a phone on the WiFi: `sbhub_lan.py url` prints its

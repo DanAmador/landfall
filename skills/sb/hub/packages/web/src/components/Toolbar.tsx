@@ -1,10 +1,10 @@
-/** The one toolbar: pause, the devices, the command menu, settings (with the hub's restart) and the theme. */
+/** The one toolbar: the time the run has left, pause, the command menu, settings (with the hub's restart) and the theme. */
 import { IconCommand, IconMoon, IconRefresh, IconSearch, IconSettings, IconSun } from "@tabler/icons-react";
 import { useState } from "react";
 import type * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { IN_PHONE, IN_WIDGET } from "@/lib/api.ts";
+import { IN_PHONE, IN_WIDGET, READONLY } from "@/lib/api.ts";
 import { setGraphLayout, useGraphLayout, type GraphLayout } from "@/lib/layout.ts";
 import { setTheme, useTheme } from "@/lib/theme.ts";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,7 @@ import { KeptFolders } from "./KeptFolders.tsx";
 import { PhoneLink } from "./PhoneLink.tsx";
 import { RestartHub, useRestart } from "./Restart.tsx";
 import { useBoard } from "./context.tsx";
+import { TimeToGo } from "./TimeToGo.tsx";
 
 export function Toolbar({ onCommand }: { onCommand: () => void }): React.JSX.Element {
   const { state, queueWrite, down, busy } = useBoard();
@@ -21,10 +22,13 @@ export function Toolbar({ onCommand }: { onCommand: () => void }): React.JSX.Ele
   return (
     // wraps rather than widening the page, should the header's buttons not fit a narrow one
     <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-1.5">
+      <TimeToGo />
       <Button
         size="sm"
         variant={q.paused ? "brand" : "outline"}
         disabled={off}
+        // a read-only phone page cannot press it and has no room for it: the run's head says when the queue is paused
+        className={cn("max-sm:px-2", READONLY && "max-sm:hidden")}
         onClick={() => {
           void queueWrite("POST /api/queue/pause", { paused: !q.paused }, q.paused ? "Resumed: the queue runs." : "Paused: nothing new starts.");
         }}

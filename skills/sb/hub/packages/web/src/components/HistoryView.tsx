@@ -169,7 +169,7 @@ function NightDetail({ night }: { night: Night }): React.JSX.Element {
         <p className="text-xs text-muted-foreground">{`${stamp(night.started)}${night.ended !== null ? ` to ${stamp(night.ended)}` : ""} · ${runWords(night, state)}`}</p>
         {night.state !== "ended" && (
           <Button variant="ghost" size="sm" className="w-fit px-0 text-brand" onClick={() => { setLink({ view: "home", rt: "flow", night: "" }); }}>
-            This run is live: open it on Home
+            This run is live: open its flow
           </Button>
         )}
       </div>

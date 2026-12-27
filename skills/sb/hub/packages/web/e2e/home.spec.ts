@@ -13,8 +13,7 @@ test.beforeEach(async ({ request }) => {
 });
 
 const views = (page: Page) => page.getByRole("tablist", { name: "Views" });
-/** Home's own tabs. */
-const tab = (page: Page, name: RegExp) => page.getByRole("tablist", { name: "Run" }).getByRole("tab", { name });
+const tab = (page: Page, name: RegExp) => views(page).getByRole("tab", { name });
 const TODO = "/next/?rt=todo";
 const shots = process.env.HOME_SHOTS ?? "";
 
@@ -22,8 +21,7 @@ test("the bare link opens Home on the run's flow, with what waits a count on its
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("/next/");
-  await expect(views(page).getByRole("tab")).toHaveText([/^Home/, /^Agents/, /^History/]);
-  await expect(views(page).getByRole("tab", { name: /^Home/ })).toHaveAttribute("aria-selected", "true");
+  await expect(views(page).getByRole("tab")).toHaveText([/^Flow/, /^To do/, /^Queue/, /^Agents/, /^History/]);
   const home = page.getByTestId("home");
   await expect(tab(page, /^Flow/)).toHaveAttribute("aria-selected", "true");
   await expect(home.getByTestId("night-graph")).toBeVisible();
@@ -146,16 +144,15 @@ test("each waiting ticket once; tickets behind a failed one fold under it; one b
   await expect(tab(page, /^To do/)).toContainText("4");
 });
 
-test("old links open the tab that shows the same thing; Home's tab goes back to the flow", async ({ page }) => {
+test("old links open the tab that shows the same thing; the Flow tab goes back to the flow", async ({ page }) => {
   for (const [q, name] of [["?view=run", /^Flow/], ["?view=sessions", /^Flow/], ["?rt=running", /^Flow/], ["?rt=maps", /^Queue/], ["?view=queue", /^Queue/], ["?view=waits", /^To do/]] as const) {
     await page.goto(`/next/${q}`);
-    await expect(views(page).getByRole("tab", { name: /^Home/ }), q).toHaveAttribute("aria-selected", "true");
     await expect(tab(page, name), q).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("run-head"), q).toBeVisible();
   }
   await page.goto("/next/?view=history");
   await expect(views(page).getByRole("tab", { name: /^History/ })).toHaveAttribute("aria-selected", "true");
-  await views(page).getByRole("tab", { name: /^Home/ }).click();
+  await views(page).getByRole("tab", { name: /^Flow/ }).click();
   await expect(page).toHaveURL(/\/next\/$/);
   await expect(page.getByTestId("night-graph")).toBeVisible();
 });
@@ -255,7 +252,7 @@ test("the search menu offers Ask under whatever matches, and alone when nothing 
   await expect(askRow).toHaveAttribute("aria-selected", "true");
   await search.press("Enter");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(views(page).getByRole("tab", { name: /^Home/ })).toHaveAttribute("aria-selected", "true");
+  await expect(views(page).getByRole("tab", { name: /^Flow/ })).toHaveAttribute("aria-selected", "true");
   const box = page.getByTestId("ask");
   await expect(box.getByText("what landed", { exact: true })).toBeVisible();
   await expect(box.getByTestId("answer")).toHaveText("Two tickets landed today: A and B.");

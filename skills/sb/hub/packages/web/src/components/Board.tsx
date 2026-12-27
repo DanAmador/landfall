@@ -1,4 +1,4 @@
-/** The board: the header with the views and the toolbar, what needs you, one view at a time, the panel and the dialogs. */
+/** The board: the header with the tabs and the toolbar, what needs you, one view at a time, the panel and the dialogs. */
 import { IconAlertTriangle, IconCircleCheck, IconCircleX, IconWifiOff } from "@tabler/icons-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type * as React from "react";
@@ -10,7 +10,7 @@ import { itemProject, plural, projOf, queueView, scopeWaits, splitAgents, ticket
 import { resetAt } from "@/lib/pace.ts";
 import { READONLY } from "@/lib/api.ts";
 import { useCleared, useHubState, useTickets, useWrites, type Outcome } from "@/lib/hub.ts";
-import { setLink, useLink, VIEWS, type View } from "@/lib/link.ts";
+import { setLink, tabOf, TABS, toTab, useLink, type Tab } from "@/lib/link.ts";
 import { dismiss, say, useNotices } from "@/lib/notice.ts";
 import { useProblem } from "@/lib/problem.ts";
 import { cn } from "@/lib/utils";
@@ -58,7 +58,7 @@ function openRow(ev: KeyboardEvent, el: HTMLElement | null): void {
   go?.click();
 }
 
-const VIEW_WORDS: Readonly<Record<View, string>> = { home: "Home", agents: "Agents", history: "History" };
+const TAB_WORDS: Readonly<Record<Tab, string>> = { flow: "Flow", todo: "To do", queue: "Queue", agents: "Agents", history: "History" };
 
 export function Board(): React.JSX.Element {
   const stateQ = useHubState();
@@ -167,7 +167,7 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
       } else if (typing || ev.metaKey || ev.ctrlKey || ev.altKey || document.querySelector("[role=dialog]:not([data-docked]), [data-row-menu]")) {
         return;
       } else if (ev.key === "/") {
-        // the search sits in Home's Queue tab: with none on the page, open that tab first
+        // the search sits in the Queue tab: with none on the page, open that tab first
         ev.preventDefault();
         // the tab can take a while to draw on a busy machine: look again for up to a second
         const focus = (n = 0): void => {
@@ -177,9 +177,9 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
         };
         if (!document.querySelector("input[data-find]")) setLink({ view: "home", rt: "queue" });
         focus();
-      } else if (ev.key >= "1" && ev.key <= String(VIEWS.length)) {
-        const view = VIEWS[Number(ev.key) - 1];
-        if (view) setLink({ view });
+      } else if (ev.key >= "1" && ev.key <= String(TABS.length)) {
+        const to = TABS[Number(ev.key) - 1];
+        if (to) setLink(toTab(to));
       } else if (ev.key === "j" || ev.key === "k") {
         stepRow(ev.key === "j" ? 1 : -1);
       } else if (ev.key === "Enter") {
@@ -198,19 +198,20 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
   return (
     <BoardContext value={data}>
       <Tabs
-        value={link.view}
+        value={tabOf(link)}
         onValueChange={(v) => {
-          const view = VIEWS.find((x) => x === v);
-          if (view) setLink({ view });
+          const to = TABS.find((x) => x === v);
+          if (to) setLink(toTab(to));
         }}
         className="min-h-dvh"
       >
         <ProblemBanner />
         <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
-          <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6">
+          <div className="flex w-full flex-wrap items-center gap-x-2 gap-y-2 px-4 py-2.5 sm:gap-x-4 sm:px-6">
             <div className="flex items-center gap-2">
               <MenuButton onClick={() => { setMenu(true); }} />
-              <span className="text-sm font-semibold tracking-tight">sb hub</span>
+              {/* a phone has room for the name or for read-only, beside the toolbar */}
+              <span className={cn("text-sm font-semibold tracking-tight", READONLY && "max-sm:sr-only")}>sb hub</span>
               {READONLY && <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">read-only</span>}
               <span
                 className={cn("size-2 rounded-full", down ? "bg-muted-foreground" : "bg-ok")}
@@ -219,12 +220,11 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
                 title={down ? "offline" : "live"}
               />
             </div>
-            <TabsList aria-label="Views" className="order-3 w-full max-w-full justify-start overflow-x-auto sm:order-none sm:w-auto">
-              {VIEWS.map((v) => (
-                <TabsTrigger key={v} value={v}>
-                  {VIEW_WORDS[v]}
-                  {/* on Home its To do tab has the count */}
-                  {v === "home" && link.view !== "home" && alerts > 0 && (
+            <TabsList aria-label="Views" className="order-3 w-full max-w-full justify-start overflow-x-auto lg:order-none lg:w-auto">
+              {TABS.map((v) => (
+                <TabsTrigger key={v} value={v} className="px-1.5 sm:px-3">
+                  {TAB_WORDS[v]}
+                  {v === "todo" && alerts > 0 && (
                     <span className="min-w-5 rounded-full bg-destructive px-1.5 text-xs leading-5 font-medium text-white tabular-nums" aria-label={`${String(alerts)} waiting`}>
                       {alerts}
                     </span>
@@ -259,9 +259,12 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
             </div>
           )}
           <TicketsUnread read={state.tickets_read} unread={down ? null : unread} now={state.now} />
-          <TabsContent value="home" className="outline-none">
-            <HomeView w={waits} projects={waitProjects} />
-          </TabsContent>
+          {/* one panel for Home's three tabs, so the run's head stays as it is from one to the next */}
+          {link.view === "home" && (
+            <TabsContent value={tabOf(link)} className="outline-none">
+              <HomeView w={waits} projects={waitProjects} />
+            </TabsContent>
+          )}
           <TabsContent value="agents" className="outline-none">
             <AgentsView />
           </TabsContent>

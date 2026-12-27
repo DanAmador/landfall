@@ -4,9 +4,9 @@ import { SHOWS, type Show } from "./board.ts";
 import { Store } from "./store.ts";
 
 /**
- * Home is the landing view and holds the live run: its flow, what waits for you and the queue, as tabs. It was two
- * views until 2026-12-27, so the old links to the Run view (?view=run, runs, queue, sessions, waits) land on Home's tab
- * that shows the same thing now. Agents holds the accounts, their limits and their models.
+ * Home is the landing view and holds the live run: its flow, what waits for you and the queue (`rt`). The top bar has a
+ * tab for each of them (TABS), none for Home itself. The old links to the Run view (?view=run, runs, queue, sessions,
+ * waits) land on the tab that shows the same thing now. Agents holds the accounts, their limits and their models.
  */
 export const VIEWS = ["home", "agents", "history"] as const;
 export type View = (typeof VIEWS)[number];
@@ -16,6 +16,14 @@ export const DEFAULT_VIEW: View = "home";
 export const RUN_TABS = ["flow", "todo", "queue", "maps"] as const;
 export type RunTab = (typeof RUN_TABS)[number];
 export const DEFAULT_RUN_TAB: RunTab = "flow";
+
+/** The top bar's tabs, in order: Home's three, then the other views. The number keys pick them. */
+export const TABS = ["flow", "todo", "queue", "agents", "history"] as const;
+export type Tab = (typeof TABS)[number];
+/** The tab a link is on; the queue map by map is the Queue tab too. */
+export const tabOf = (l: Pick<Link, "view" | "rt">): Tab => (l.view !== "home" ? l.view : l.rt === "maps" ? "queue" : l.rt);
+/** What picking a tab changes in the link. */
+export const toTab = (t: Tab): Partial<Link> => (t === "agents" || t === "history" ? { view: t } : { view: "home", rt: t });
 
 /** Which maps the flow's cards show: the ones at work, the ones not finished, or every one. "" is the page's own choice. */
 export const FLOW_SHOWS = ["work", "left", "all"] as const;

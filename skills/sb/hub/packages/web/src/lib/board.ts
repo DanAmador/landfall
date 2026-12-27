@@ -461,7 +461,7 @@ export function hubLines(queue: HubFields, agents: State["agents"] = {}): { text
     out.push({ text: `queue step ${step} keeps failing: ${f.error}. The other steps go on`, bad: true });
   }
   for (const [repo, h] of Object.entries(queue.repo_holds ?? {})) {
-    out.push({ text: `${repo.split("/").pop() ?? repo} is held: the hub could not ${h.step}: ${h.error}. The other repos go on; Retry is on Home`, bad: true });
+    out.push({ text: `${repo.split("/").pop() ?? repo} is held: the hub could not ${h.step}: ${h.error}. The other repos go on; Retry is in To do`, bad: true });
   }
   return out;
 }
@@ -621,7 +621,7 @@ export interface Waits {
   readonly signedOut: readonly string[];
   readonly badWidgets: readonly { project: string; panel: string; label: string; value: string }[];
   /**
-   * The Home tab's count, the page's only alarm: open questions, failed runs, accounts signed out and failing
+   * The To do tab's count, the page's only alarm: open questions, failed runs, accounts signed out and failing
    * widgets. Design tickets are listed but not counted: there are dozens and they wait days, not minutes. A ticket
    * stopped only behind a failed one is part of that one's row, so it is not counted either.
    */

@@ -67,7 +67,7 @@ export function QueueTab({ byMap }: { byMap: boolean }): React.JSX.Element {
   );
   if (byMap) {
     return (
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
+      <div className="flex w-full max-w-4xl flex-col gap-4">
         {sort}
         <RunMaps />
       </div>
@@ -78,7 +78,7 @@ export function QueueTab({ byMap }: { byMap: boolean }): React.JSX.Element {
       <div className="flex min-w-0 flex-col gap-4 xl:order-2 xl:w-72 xl:shrink-0">
         {sort}
         <DueNext />
-        <div data-testid="queue-line" className="max-h-96 overflow-y-auto rounded-xl border bg-card px-4 py-3 xl:max-h-[calc(100dvh-18.5rem)]">
+        <div data-testid="queue-line" className="max-h-96 overflow-y-auto rounded-xl border bg-card px-4 py-3 xl:max-h-[calc(100dvh-16rem)]">
           <QueuedList />
         </div>
       </div>

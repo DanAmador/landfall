@@ -103,7 +103,7 @@ async function waitForNewHub(
     }
   }
   if (alive.current) {
-    say({ ok: false, words: "The hub has not restarted in three hours; Home says what it waits for." });
+    say({ ok: false, words: "The hub has not restarted in three hours; the Flow tab says what it waits for." });
     setPhase("idle");
   }
 }

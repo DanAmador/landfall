@@ -65,7 +65,7 @@ export function FlowDesk(): React.JSX.Element {
   return (
     <div className="flex items-start gap-4">
       {graph}
-      <aside aria-label="Agents and tickets" data-testid="flow-dock" className={cn("sticky top-[73px] flex min-h-96 w-96 shrink-0 flex-col overflow-hidden rounded-xl border bg-card", scope.map === "" ? "h-[calc(100dvh-20.5rem)]" : "h-[calc(100dvh-89px)]")}>
+      <aside aria-label="Agents and tickets" data-testid="flow-dock" className={cn("sticky top-[73px] flex min-h-96 w-96 shrink-0 flex-col overflow-hidden rounded-xl border bg-card", scope.map === "" ? "h-[calc(100dvh-17.25rem)]" : "h-[calc(100dvh-89px)]")}>
         {/* kept while a ticket is open, so going back finds the list as it was left */}
         <div className={cn("min-h-0 flex-1 overflow-y-auto", ticket !== null && "hidden")}>{crew}</div>
         {ticket !== null && <DockedTicket itemKey={ticket} />}

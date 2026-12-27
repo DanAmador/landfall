@@ -1,11 +1,17 @@
-/** The tickets a worker finished that are in their checks or wait for their review, a group per map with its review button. */
+/**
+ * The tickets a worker finished that are in their checks or wait for their review, a group per map with its review button, and
+ * the button in the run's head that drops them down.
+ */
+import { IconChecklist, IconChevronDown, IconHourglass } from "@tabler/icons-react";
 import type * as React from "react";
 import type { QueueItem } from "@sb-hub/contract";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { itemMapKey, mapTitle, plural } from "@/lib/board.ts";
 import { Fold, SectionTitle } from "./bits.tsx";
 import { useBoard } from "./context.tsx";
 import { CheckLine, inChecks } from "./NowRunning.tsx";
-import { MapReview } from "./RunControls.tsx";
+import { MapReview, ReviewNow } from "./RunControls.tsx";
 
 /** More tickets than this and each map folds its own: the maps and their review buttons stay on one screen. */
 const LONG = 8;
@@ -43,5 +49,28 @@ export function InChecks(): React.JSX.Element | null {
         })}
       </div>
     </section>
+  );
+}
+
+/** What workers finished and nothing has closed yet: the button is there only while something is in its checks or waits for a review. */
+export function InChecksButton(): React.JSX.Element | null {
+  const { state, scope } = useBoard();
+  const landed = state.queue.night === null ? 0 : state.queue.items.filter((i) => i.kind === "ticket" && i.state === "landed").length;
+  if (landed === 0 && inChecks(state, scope).length === 0) return null;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        {/* on a phone it shares one row with the run's two buttons */}
+        <Button variant="outline" size="sm" className="max-sm:px-2">
+          {landed > 0 ? <IconChecklist className="max-sm:hidden" aria-hidden /> : <IconHourglass className="max-sm:hidden" aria-hidden />}
+          {landed > 0 ? `${String(landed)} to review` : "In checks"}
+          <IconChevronDown aria-hidden />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" aria-label="In checks or waiting for a review" className="flex max-h-[70dvh] w-[min(40rem,calc(100vw-2rem))] flex-col gap-4 overflow-y-auto">
+        {landed > 0 && <ReviewNow />}
+        <InChecks />
+      </PopoverContent>
+    </Popover>
   );
 }

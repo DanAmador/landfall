@@ -1,29 +1,28 @@
 /**
  * The head of the live run, above its graph: its name (click to rename), when it started and who started it, one
- * line of counts, the time it has left (a click opens the time per map and per task), Fresh run (ends this run now and opens a new one with what it has
+ * line of counts, what is in its checks or waits for a review (a button that drops down), Fresh run (ends this run now and opens a new one with what it has
  * not finished, so a long run's graph starts small again) and Stop run; each asks once. While the run stops it says so and names what still runs. With no
  * run live it says so, counts what waits for Start, offers Start (queueing never starts a run), and shows the last
  * run as one line with a link to it. A queue loop that keeps failing is a red line above either, and under it the one
  * line that says what holds the queue back.
  */
-import { IconAlertTriangle, IconCheck, IconChevronRight, IconClock, IconPencil, IconPlayerPlay, IconPlayerStop, IconRefresh, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconCheck, IconPencil, IconPlayerPlay, IconPlayerStop, IconRefresh, IconX } from "@tabler/icons-react";
 import { useState } from "react";
 import type * as React from "react";
 import type { Night } from "@sb-hub/contract";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { agentOf, hm, itemTitle, mapTitle, tickErrorLine, timeLeft } from "@/lib/board.ts";
+import { agentOf, hm, itemTitle, tickErrorLine } from "@/lib/board.ts";
 import { useNights } from "@/lib/hub.ts";
 import { setLink } from "@/lib/link.ts";
 import { nightWords } from "@/lib/history.ts";
 import { nowNext } from "@/lib/now.ts";
 import { freshAsk, liveItems, liveRecord, stateWords, stopAsk, stoppingWords } from "@/lib/night.ts";
-import { mapEnds, runPlan } from "@/lib/plan.ts";
 import { ENDED_KINDS, LIVE_KINDS, statusLine, tallyStatus } from "@/lib/status.ts";
 import { HoldsLine } from "./AgentsView.tsx";
 import { useBoard } from "./context.tsx";
-import { endWords, longestOf, takesWords, TimeLeft } from "./TimeLeft.tsx";
+import { InChecksButton } from "./InChecks.tsx";
 
 const when = (sec: number): string => {
   const d = new Date(sec * 1000);
@@ -60,7 +59,7 @@ function Head(): React.JSX.Element | null {
   const nights = useNights();
   const id = state.queue.night;
   // a hub that knows no runs has no head
-  if (id === undefined) return null;
+  if (id === undefined) return <InChecksButton />;
   const list = nights.data?.nights ?? [];
   if (id === null) return <NoRun last={list.find((n) => n.state === "ended") ?? null} />;
   return <Live rec={liveRecord(list, id)} />;
@@ -77,6 +76,7 @@ function NoRun({ last }: { last: Night | null }): React.JSX.Element {
     <section aria-label="The live run" data-testid="run-head" data-live="false" className="flex flex-col gap-1 rounded-xl border bg-card px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="min-w-0 flex-[1_1_12rem] text-sm font-semibold">No run is live</h2>
+        <InChecksButton />
         <Button
           size="sm"
           data-testid="run-start"
@@ -137,7 +137,7 @@ function Live({ rec }: { rec: Night | null }): React.JSX.Element {
   };
   return (
     <section aria-label="The live run" data-testid="run-head" data-live="true" data-stopping={stopping ? "true" : "false"} className="flex flex-col gap-1">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-x-3">
         {naming === null ? (
           <h2 className="min-w-0 basis-full text-base font-semibold sm:flex-[1_1_12rem]">
             <button
@@ -165,16 +165,17 @@ function Live({ rec }: { rec: Night | null }): React.JSX.Element {
             <Button type="button" size="icon-sm" variant="ghost" aria-label="Cancel renaming" onClick={() => { setNaming(null); }}><IconX aria-hidden /></Button>
           </form>
         )}
+        <InChecksButton />
         {stopping ? (
           <Badge tone="warn">stopping</Badge>
         ) : (
           !asking && !freshing && (
             <>
-              <Button variant="outline" size="sm" disabled={!can || rec === null} onClick={() => { setFreshing(true); }}>
+              <Button variant="outline" size="sm" className="max-sm:px-2" disabled={!can || rec === null} onClick={() => { setFreshing(true); }}>
                 <IconRefresh aria-hidden />
                 Fresh run
               </Button>
-              <Button variant="outline" size="sm" disabled={!can || rec === null} onClick={() => { setAsking(true); }}>
+              <Button variant="outline" size="sm" className="max-sm:px-2" disabled={!can || rec === null} onClick={() => { setAsking(true); }}>
                 <IconPlayerStop aria-hidden />
                 Stop run
               </Button>
@@ -196,7 +197,6 @@ function Live({ rec }: { rec: Night | null }): React.JSX.Element {
           </p>
         )}
       </div>
-      {!stopping && <TimeToGo />}
       {stopping && <p role="status" data-testid="stopping" className="text-sm text-warn">{stoppingWords(hubItems, titleOf)}</p>}
       {freshing && !stopping && (
         <div role="group" aria-label="Start a fresh run?" className="flex flex-col gap-2 rounded-lg border bg-muted px-3 py-2 text-sm">
@@ -238,48 +238,5 @@ function Live({ rec }: { rec: Night | null }): React.JSX.Element {
         </div>
       )}
     </section>
-  );
-}
-
-/**
- * The time the run has left, one line; open, the time each map has left, then each task's. Nothing before the ticket list
- * is read (it says what waits for what, so every end would be wrong) or with nothing left to build or held.
- */
-function TimeToGo(): React.JSX.Element | null {
-  const { state, ix, tickets } = useBoard();
-  if (tickets === null) return null;
-  const plan = runPlan(state, ix);
-  if (plan.rows.length === 0 && plan.held.length === 0) return null;
-  // no end when all that is left runs longer than any task before it
-  const known = plan.rows.some((r) => !r.over);
-  const longest = longestOf(plan, state.now);
-  const nameOf = (map: string): string => {
-    const t = tickets.find((x) => x.map === map);
-    return map === "" ? "Jobs" : t === undefined ? map : mapTitle(t);
-  };
-  return (
-    <details data-testid="time-left" className="group/time">
-      <summary className="inline-flex max-w-full cursor-pointer list-none items-center gap-1.5 rounded-md text-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
-        <IconClock className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="font-medium tabular-nums">{known ? `About ${timeLeft(plan.end - state.now)} left, until ${hm(plan.end)}` : "No end time yet"}</span>
-        <IconChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open/time:rotate-90" aria-hidden />
-      </summary>
-      <div className="mt-2 flex max-w-4xl flex-col gap-4 rounded-xl border bg-card p-4">
-        {!known && plan.rows.length > 0 && <p className="text-sm text-muted-foreground">What is left runs longer than any task like it before.</p>}
-        {known && (
-          <ul aria-label="Time left per map" className="flex flex-col gap-1 text-sm">
-            {mapEnds(plan).map((m) => (
-              <li key={m.map} data-testid="map-time" className="flex items-baseline justify-between gap-3">
-                <span className="min-w-0 truncate font-medium" title={nameOf(m.map)}>{nameOf(m.map)}</span>
-                <span className="shrink-0 tabular-nums">{`~${timeLeft(m.end - state.now)} left`}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {longest !== null && <p data-testid="time-longest" className="text-sm">{`Longest: ${itemTitle(longest.item, ix.byKey.get(longest.item.key))}, ${takesWords(longest, state.now)}`}</p>}
-        <p className="text-sm text-muted-foreground empty:hidden">{known ? endWords(plan) : ""}</p>
-        <TimeLeft plan={plan} />
-      </div>
-    </details>
   );
 }
