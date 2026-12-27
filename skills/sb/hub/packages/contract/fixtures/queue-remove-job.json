@@ -177,13 +177,13 @@
       "shares": {
         "/fixture/repo": 60
       },
-      "version": 38
+      "version": 40
     }
   },
   "contentType": "application/json",
   "request": {
     "key": "job:tttttttttttt:1",
-    "version": 37
+    "version": 39
   },
   "route": "POST /api/queue/remove_job",
   "status": 200

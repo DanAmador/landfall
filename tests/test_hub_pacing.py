@@ -24,6 +24,7 @@ from light_hub import LightCase  # noqa: E402
 from test_hub_runner import START, TEMPLATES, RunnerCase, git  # noqa: E402
 import sbhub  # noqa: E402
 from sbhub import Hub, Supervisor  # noqa: E402
+import hub_relay  # noqa: E402
 import hub_run  # noqa: E402
 import hub_unity  # noqa: E402
 import hub_usage  # noqa: E402
@@ -301,6 +302,104 @@ class FitUnits:
         self.seen("main", ev(0.20, week_resets=R + 5 * 86400))
         self.seen("spare", ev(0.10, week_resets=R + 86400))
         self.assertEqual(self.pick(self.item(agent="main"))[0], "main")
+
+
+class RepoAgentsTest(PacingCase):
+    """Ticket 371: a repo kept to accounts of its own, through the hub's own start pass."""
+    def keep(self, *names):
+        self.hub.queue_repo_agents(str(self.repos["repo/one"]), list(names), None)
+
+    def seen(self, name, text):
+        self.sup._usage(name, sbhub.readings(text))
+
+    def test_a_limited_repos_ticket_starts_on_its_named_account_and_waits_with_the_reason_at_its_limit(self):
+        self.mode = "hang"
+        self.seen("main", ev(0.05))
+        self.seen("spare", ev(0.50))
+        self.keep("spare")
+        with self.hub._lock:
+            self.hub._data["installed"]["spare"]["limited_until"] = R
+        self.resume()
+        self.sup.tick()
+        item = self.items()["repo/one#1"]
+        self.assertEqual((item["state"], self.launched), ("queued", []))  # main has room: it never goes there
+        self.assertEqual(item["waits"], {"kind": "account", "with": None, "text":
+                         "no account set for {} (spare) can take it: spare is at its usage limit until 04:20".format(
+                             self.repos["repo/one"].name)})
+        with self.hub._lock:
+            self.hub._data["installed"]["spare"]["limited_until"] = None
+        self.sup.tick()
+        self.assertEqual(self.items()["repo/one#1"]["runner"], "spare")
+        self.keep("main")  # set anew while it runs: it is not moved
+        self.sup.tick()
+        item = self.items()["repo/one#1"]
+        self.assertEqual((item["state"], item["runner"], len(self.launched)), ("running", "spare", 1))
+
+
+class RepoAgentsUnits:
+    def kept(self, *names, **fields):
+        """A queued item of a repo kept to `names` (main has the most room)."""
+        self.seen("main", ev(0.05))
+        self.seen("spare", ev(0.50))
+        repo = self.root / "game"
+        repo.mkdir(exist_ok=True)
+        self.hub.queue_repo_agents(str(repo), list(names), None)
+        return self.item(repo=str(repo), **fields)
+
+    def test_a_repos_list_keeps_its_tickets_and_no_other_repos(self):
+        item = self.kept("spare")
+        self.assertEqual(self.pick(item)[0], "spare")
+        self.assertEqual(self.pick(self.item(repo="/other"))[0], "main")
+        self.assertEqual(self.pick({**item, "tries": 1})[0], "spare")  # a later try too
+        self.assertEqual(self.pick(item, {"spare": [1, 0.15]}), (
+            None, "waits: no account set for game (spare) can take it: spare is busy with other work"))
+        self.assertEqual(self.pick(self.kept())[0], "main")  # an empty list: any
+
+    def test_a_pin_a_job_a_pass_on_main_and_a_review_are_not_limited(self):
+        self.assertEqual(self.pick(self.kept("spare", agent="main"))[0], "main")
+        self.assertEqual(self.pick(self.kept("spare", kind="job"))[0], "main")
+        self.assertEqual(self.pick(self.kept("spare", integrate_only=True))[0], "main")
+        with self.hub._lock:  # Codex built it, so a Claude account reviews it: the freest, in the list or not
+            self.hub._data["installed"]["cx"] = {"kind": "codex", "dir": "/cx", "model": None, "limited_until": None}
+        built = self.kept("spare", runner="cx")
+        self.assertEqual(self.sup._review_pick("repo/one", [(built, {}, None)], now=True)["name"], "main")
+
+    def test_a_pin_at_its_limit_falls_back_inside_the_list_only(self):
+        self.edit("main", limited_until=R)
+        self.assertEqual(self.pick(self.kept("spare", agent="main"))[0], "spare")
+        name, why = self.pick(self.kept("main", agent="main"))
+        self.assertIsNone(name)
+        self.assertIn("main is at its usage limit", why)
+
+    def test_the_list_survives_a_restart_and_an_account_gone_or_hidden_is_skipped_and_named(self):
+        item = self.kept("main", "spare")
+        repo = item["repo"]
+        self.hub = Hub(self.hub.home, now=self.clock)  # what the first hub saved
+        self.sup = Supervisor(self.hub, port=4321)
+        self.addCleanup(self.sup.stop)
+        self.assertEqual(self.hub.state()["queue"]["repo_agents"], {repo: ["main", "spare"]})
+        self.hub.queue_agent_hide("main", True, None)
+        self.assertEqual(self.pick(item)[0], "spare")
+        self.edit("spare", limited_until=R)
+        self.assertEqual(self.pick(item)[1], "waits: no account set for game (main, spare) can take it: "
+                                             "spare is at its usage limit until 04:20 · main is hidden")
+        with self.hub._lock:
+            del self.hub._data["installed"]["main"]
+        self.assertIn("main is not an installed agent", self.pick(item)[1])
+        self.hub.queue_repo_agents(repo, ["main"], None)  # one saved before may stay; a new one must be there
+        with self.assertRaisesRegex(ValueError, "unknown agent: ghost"):
+            self.hub.queue_repo_agents(repo, ["main", "ghost"], None)
+
+    def test_an_account_the_run_leaves_out_or_the_device_lacks_is_not_used(self):
+        item = self.kept("spare")
+        there = {"name": "laptop", "accounts": ["main"]}
+        with mock.patch.object(hub_relay, "machine_for", return_value=there), \
+                mock.patch.object(hub_relay, "answers", return_value=True):
+            self.assertEqual(self.pick(item), (None, "waits: no account set for game (spare) can take it: "
+                                                     "spare is not signed in on laptop"))
+        self.hub.queue_agents(["main"], None)
+        self.assertEqual(self.pick(item), (None, "waits: no account set for game (spare) can take it: "
+                                                 "spare is not one of the run's accounts"))
 
 
 class StopsTest(PacingCase):
@@ -683,7 +782,7 @@ class PoolUnits:
         self.assertIn("agents spare, main", r.stdout)
 
 
-class UnitTest(FitUnits, StopUnits, BrakeUnits, IdleUsageUnits, ReadingUnits, FixRoundOneUnits, Batch2Units,
+class UnitTest(FitUnits, RepoAgentsUnits, StopUnits, BrakeUnits, IdleUsageUnits, ReadingUnits, FixRoundOneUnits, Batch2Units,
                PoolUnits, LightCase):
     """Every pacing decision, one process for all of them (a class is a process of run_parallel)."""
 

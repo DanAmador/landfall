@@ -1,0 +1,14 @@
+{
+  "body": {
+    "error": "names must be a list of accounts",
+    "ok": false
+  },
+  "contentType": "application/json",
+  "request": {
+    "names": "spare",
+    "repo": "/fixture/repo",
+    "version": null
+  },
+  "route": "POST /api/queue/repo_agents",
+  "status": 400
+}
