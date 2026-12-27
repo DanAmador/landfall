@@ -130,7 +130,8 @@ function Chart({ use }: { use: Usage }): React.JSX.Element {
         ))}
         <div aria-hidden className="ml-18 relative h-4 text-xs text-muted-foreground">
           {use.days.map((d) => (
-            <span key={d.at} className="absolute" style={{ left: `${String(100 * d.left)}%` }}>{new Date(d.at * 1000).toLocaleDateString([], { weekday: "short" })}</span>
+            // just after midnight the new day starts at the right edge: its name ends there, or it would run off the page
+            <span key={d.at} className="absolute" style={d.left > 0.85 ? { right: 0 } : { left: `${String(100 * d.left)}%` }}>{new Date(d.at * 1000).toLocaleDateString([], { weekday: "short" })}</span>
           ))}
         </div>
       </div>
