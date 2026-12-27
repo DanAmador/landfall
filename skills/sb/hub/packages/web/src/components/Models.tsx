@@ -1,20 +1,17 @@
 /**
- * The Agents view: who can work and what still fits, a card per account with its two limits drawn as bars and a menu for
- * the model it runs for each size of work, how well the last three days were used, then how many agents each project runs
- * at once. A read-only page (the phone) shows the models as words.
+ * The toolbar's Models button and its page: who can work and what still fits, a card per account with its models and its
+ * two limits drawn as bars, how well the last three days were used, then how many agents each project runs at once.
  */
-import { IconCopy, IconEyeOff, IconLock, IconRobot } from "@tabler/icons-react";
-import { useState } from "react";
+import { IconCopy, IconCpu, IconEyeOff, IconLock, IconRobot } from "@tabler/icons-react";
 import type * as React from "react";
-import type { AgentsModelsAnswer, Installed, State } from "@sb-hub/contract";
+import type { Installed, State } from "@sb-hub/contract";
 import { Button } from "@/components/ui/button";
 import { Explain } from "@/components/ui/explain";
-import { READONLY } from "@/lib/api.ts";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { itemTitle, poolOf } from "@/lib/board.ts";
-import { useAgentsModels } from "@/lib/hub.ts";
 import { poolWith, repoLines } from "@/lib/night.ts";
 import { say } from "@/lib/notice.ts";
-import { accountNow, agyLine, GATE_5H, GATE_7D, modelName, poolPace, poolStory, resetAt, shutWords, signedOutOf, signIn, type AccountPace, type AccountTone, type Tier } from "@/lib/pace.ts";
+import { accountNow, agyLine, canWork, GATE_5H, GATE_7D, modelWords, poolPace, poolStory, resetAt, shutWords, signedOutOf, signIn, type AccountPace, type AccountTone } from "@/lib/pace.ts";
 import { cn } from "@/lib/utils";
 import { SectionTitle, Toggle } from "./bits.tsx";
 import { useBoard } from "./context.tsx";
@@ -25,8 +22,8 @@ const NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 const OWN_MAX = 4;
 const pct = (x: number): string => `${String(Math.round(100 * x))}%`;
 
-/** What needs a look among the accounts, in a few words, for the dot on the Agents tab; null when nothing does. */
-export function warning(state: State): string | null {
+/** What needs a look among the accounts, in a few words; null when nothing does. */
+function warning(state: State): string | null {
   const out = signedOutOf(state);
   if (out.length > 0) return `${out.join(", ")} signed out`;
   const inPool = poolPace(state).accounts.filter((a) => a.inPool);
@@ -38,14 +35,46 @@ export function warning(state: State): string | null {
   return low.length > 0 ? `${low.join(", ")} almost at the five-hour limit` : null;
 }
 
-export function AgentsView(): React.JSX.Element {
+/** The accounts and what they may do. The button is a small picture of it: one bar an account, as full as its limit. */
+export function Models(): React.JSX.Element {
+  const { state } = useBoard();
+  const why = warning(state);
+  const pool = poolPace(state).accounts.filter((a) => a.inPool);
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="sm" data-testid="models-button" aria-label={why === null ? "Models" : `Models: ${why}`} title={why === null ? "Who works, how full each limit is, and how many run at once" : `Models: ${why}`} className={cn(why !== null && "border-warn/60")}>
+          {pool.length === 0 ? <IconCpu aria-hidden /> : (
+            <span aria-hidden data-testid="models-bars" className="flex h-4 items-end gap-0.5">
+              {pool.map((a) => {
+                const e = state.installed[a.name];
+                const shut = e !== undefined && !canWork(a, e, state.now);
+                return (
+                  <span key={a.name} className="flex h-full w-1 items-end overflow-hidden rounded-xs bg-muted-foreground/30">
+                    <span className={cn("w-full", shut ? "bg-warn" : "bg-brand")} style={{ height: shut ? "100%" : `${String(Math.max(8, Math.min(100, 100 * (a.five?.used ?? 0))))}%` }} />
+                  </span>
+                );
+              })}
+            </span>
+          )}
+          <span className="hidden lg:inline">Models</span>
+          {why !== null && <span className="size-2 rounded-full bg-warn" aria-hidden />}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" collisionPadding={8} data-testid="models" aria-label="Models" className="flex max-h-[min(84dvh,56rem)] w-[min(54rem,calc(100vw-1rem))] flex-col gap-5 overflow-y-auto p-4">
+        <ModelList />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function ModelList(): React.JSX.Element {
   const { state, writes, queueWrite, down, busy } = useBoard();
   const pace = poolPace(state);
   const story = poolStory(state);
-  const models = useAgentsModels().data?.accounts;
   const hidden = Object.entries(state.installed).filter(([, e]) => e.hidden === true).map(([n]) => n);
   return (
-    <div data-testid="agents" className="flex flex-col gap-6">
+    <>
       <section aria-label="Accounts" data-testid="usage" className="flex flex-col gap-3">
         <header>
           <h2 className="text-base font-semibold" data-testid="pool-title">{story.title}</h2>
@@ -56,10 +85,10 @@ export function AgentsView(): React.JSX.Element {
         ) : (
           <>
             <Legend />
-            <ul className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
+            <ul className="grid gap-3 md:grid-cols-2">
               {pace.accounts.map((a) => {
                 const e = state.installed[a.name];
-                return e === undefined ? null : <Account key={a.name} a={a} e={e} models={models?.[a.name]} />;
+                return e === undefined ? null : <Account key={a.name} a={a} e={e} />;
               })}
             </ul>
           </>
@@ -85,7 +114,7 @@ export function AgentsView(): React.JSX.Element {
       </section>
       <UsageHistory />
       <AtOnce />
-    </div>
+    </>
   );
 }
 
@@ -117,11 +146,12 @@ function Legend(): React.JSX.Element {
 const TONES: Record<AccountTone, string> = { bad: "text-destructive", warn: "text-warn", run: "text-brand", ok: "text-ok", off: "text-muted-foreground" };
 const KINDS: Record<Installed["kind"], string> = { claude: "Claude", agy: "Antigravity", codex: "Codex" };
 
-function Account({ a, e, models }: { a: AccountPace; e: Installed; models: AccountModels | undefined }): React.JSX.Element {
+function Account({ a, e }: { a: AccountPace; e: Installed }): React.JSX.Element {
   const { state, ix, queueWrite, down, busy } = useBoard();
   const can = !down && !busy;
   const pool = poolOf(state);
   const now = accountNow(a, e, state.now);
+  const models = modelWords(e);
   const titles = state.queue.items.filter((i) => i.state === "running" && i.runner === a.name).map((i) => itemTitle(i, ix.byKey.get(i.key)));
   const flip = (): void => {
     const next = poolWith(pool, a.name, !a.inPool);
@@ -147,6 +177,7 @@ function Account({ a, e, models }: { a: AccountPace; e: Installed; models: Accou
               <span data-testid="account-now" className={cn("text-xs", TONES[now.tone], now.tone !== "off" && "font-medium")}>{now.words}</span>
             )}
           </p>
+          {models !== null && <p data-testid="account-models" className="text-xs break-words text-muted-foreground">{models}</p>}
         </div>
         <Button
           variant="ghost"
@@ -163,7 +194,6 @@ function Account({ a, e, models }: { a: AccountPace; e: Installed; models: Accou
         </span>
       </div>
       {e.login === "expired" ? <SignIn e={e} /> : <Use a={a} now={state.now} shut={shutWords(a, e, state.now)} metered={e.kind === "claude"} />}
-      <SizeModels name={a.name} e={e} models={models} />
       <div className="mt-auto flex items-center gap-2 text-xs text-muted-foreground">
         Agents at once
         <Explain label={`Agents at once on ${a.name}`}>
@@ -181,55 +211,6 @@ function Account({ a, e, models }: { a: AccountPace; e: Installed; models: Accou
         </span>
       </div>
     </li>
-  );
-}
-
-type AccountModels = AgentsModelsAnswer["accounts"][string];
-const SIZES: readonly (readonly [Tier, string, string])[] = [["opus", "Smart", "hard tickets"], ["sonnet", "Fast", "most tickets"], ["haiku", "Small", "small tickets"]];
-
-/** The model for each size of work: a menu where the hub knows the names, else the name alone and why there is no menu. */
-function SizeModels({ name, e, models }: { name: string; e: Installed; models: AccountModels | undefined }): React.JSX.Element {
-  return (
-    <div role="group" aria-label={`Models of ${name}`} className="flex flex-col gap-1.5 text-xs">
-      {SIZES.map(([tier, word, use]) => {
-        const model = models?.sizes[tier].model ?? e.models?.[tier];
-        return (
-          <div key={tier} data-testid={`model-${tier}`} className="flex min-h-8 items-center gap-2">
-            <span className="w-10 shrink-0 text-muted-foreground sm:w-28"><span className="font-medium text-foreground">{word}</span><span className="max-sm:sr-only">, {use}</span></span>
-            {models !== undefined && models.offered.length > 0 && !READONLY
-              ? <ModelMenu name={name} tier={tier} word={word} models={models} />
-              : <span className="min-w-0 flex-1 font-medium break-words">{model === undefined ? "not known yet" : modelName(model)}</span>}
-          </div>
-        );
-      })}
-      {models?.why != null && <p data-testid="no-models" className="break-words text-muted-foreground">No menu: {models.why}.</p>}
-    </div>
-  );
-}
-
-/** Newest first, then every name the hub offers. A pick shows at once and goes back when the hub refuses it. */
-function ModelMenu({ name, tier, word, models }: { name: string; tier: Tier; word: string; models: AccountModels }): React.JSX.Element {
-  const { writes, down, busy } = useBoard();
-  const { model, picked } = models.sizes[tier];
-  const [asked, setAsked] = useState<string | null>(null);
-  const pick = async (to: string): Promise<void> => {
-    setAsked(to);
-    say(await writes.model(name, tier, to === "" ? null : to, to === "" ? `${name} follows the newest ${word.toLowerCase()} model.` : `${name} runs ${modelName(to)} for ${word.toLowerCase()} work.`));
-    setAsked(null);
-  };
-  // a pick the list no longer names is still what runs
-  const names = picked && !models.offered.includes(model) ? [model, ...models.offered] : models.offered;
-  return (
-    <select
-      aria-label={`${word} model of ${name}`}
-      value={asked ?? (picked ? model : "")}
-      disabled={down || busy || asked !== null}
-      onChange={(ev) => { void pick(ev.currentTarget.value); }}
-      className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs disabled:opacity-50"
-    >
-      <option value="">{picked ? "Newest" : `Newest: ${modelName(model)}`}</option>
-      {names.map((n) => <option key={n} value={n}>{modelName(n)}</option>)}
-    </select>
   );
 }
 

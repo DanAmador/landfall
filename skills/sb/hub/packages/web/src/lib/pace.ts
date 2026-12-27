@@ -237,10 +237,17 @@ function roomOf(a: AccountPace): number | null {
 /** An account that can take another ticket now. */
 export const canWork = (a: AccountPace, e: Installed, now: number): boolean => shutWords(a, e, now) === null && roomOf(a) !== 0;
 
-/** A model as the page names it: "Opus" for Claude's own short names, any other as it is. */
-export const modelName = (m: string): string => (/^[a-z]+$/.test(m) ? m.charAt(0).toUpperCase() + m.slice(1) : m);
+/** Which models an account runs, in one line: "Sonnet for most tickets, Opus for hard ones, Haiku for small ones". */
+export function modelWords(e: Installed): string | null {
+  const m = e.models;
+  if (m == null) return null;
+  const name = (x: string): string => (/^[a-z]+$/.test(x) ? x.charAt(0).toUpperCase() + x.slice(1) : x);
+  const small = m.haiku && m.haiku !== m.sonnet ? `, ${name(m.haiku)} for small ones` : "";
+  const hard = m.opus !== m.sonnet ? `, ${name(m.opus)} for hard ones` : "";
+  return `${name(m.sonnet)} for ${small === "" && hard === "" ? "every ticket" : "most tickets"}${hard}${small}`;
+}
 
-/** The accounts together, as the Agents view opens: who can work, and whether the line fits. */
+/** The accounts together, as the Models page opens: who can work, and whether the line fits. */
 export interface PoolStory {
   readonly able: number;
   readonly total: number;

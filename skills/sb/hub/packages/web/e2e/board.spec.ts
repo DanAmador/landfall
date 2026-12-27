@@ -590,11 +590,9 @@ test("the sidebar picks a map and every view narrows; the pick lives in the page
   await expect(page).not.toHaveURL(/project=/);
   await expect(page.getByRole("region", { name: "Landed", exact: true })).toBeVisible();
 
-  // keys: 1 is Home, 2 is Agents, 3 is History; j then Enter opens a row's panel; Esc closes it; / focuses the search
+  // keys: 1 is Home, 2 is History; j then Enter opens a row's panel; Esc closes it; / focuses the search
   // each key waits for the page to answer the one before: a loaded machine dropped the Enter on 2026-11-18
   await page.keyboard.press("2");
-  await expect(page.getByRole("tab", { name: /^Agents\b/ })).toHaveAttribute("aria-selected", "true");
-  await page.keyboard.press("3");
   await expect(page.getByRole("tab", { name: /^History\b/ })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("1");
   await expect(page.getByRole("tab", { name: /^Home\b/ })).toHaveAttribute("aria-selected", "true");
@@ -769,7 +767,7 @@ test.describe("The live run and its history", () => {
     await page.goto("/next/?view=run");
     // the number keys work once the app has drawn: a press right after load is lost on a loaded machine
     await expect(head(page)).toHaveAttribute("data-live", "true");
-    await page.keyboard.press("3");
+    await page.keyboard.press("2");
     const runs = page.getByRole("list", { name: "Runs" });
     await expect(runs.getByRole("listitem")).toHaveCount(2);
     await expect(runs.getByRole("listitem").first()).toContainText("Night of 2026-11-14, 22:45");
@@ -1514,11 +1512,15 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
   const calls = async (page: Page): Promise<Calls> => (await page.request.get("/api/__calls")).json() as Promise<Calls>;
   const noSideways = (page: Page): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
-  test("a waiting row says what it waits for; a project runs automatically or up to a number, in the Agents view", async ({ page }) => {
+  test("a waiting row says what it waits for; a project runs automatically or up to a number, on the Models button", async ({ page }) => {
     await page.goto("/next/?rt=maps");
     const row = page.locator("li[data-key='demo/board#3']");
     await expect(row.getByTestId("wait-reason")).toHaveText("waits for Run the board against the real hub: both change src/");
-    await page.getByRole("tab", { name: /^Agents\b/ }).click();
+    await page.getByTestId("status-button").click();
+    await expect(page.getByTestId("time-rows")).toBeVisible();
+    await expect(page.getByTestId("repo-line")).toHaveCount(0); // the time left holds no limits
+    await page.keyboard.press("Escape");
+    await page.getByTestId("models-button").click();
     const line = page.getByTestId("repo-line").first();
     await expect(line.getByTestId("repo-words")).toContainText("2 running · 1 shares files with other work");
     const most = line.getByRole("combobox", { name: "Agents at once in demo" });
@@ -1531,26 +1533,25 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
     await expect(most).toHaveValue("2");
   });
 
-  test("the run's head shows the time left, per map and per task, with no time input and no status button; final review lives in the Agents view", async ({ page }) => {
+  test("the toolbar shows the time the run has left, with no time input; each task its own; final review lives on the Models button", async ({ page }) => {
     await page.goto("/next/?view=run");
     await expect(page.locator("input[type=time]")).toHaveCount(0);
-    await expect(page.getByTestId("status-button")).toHaveCount(0);
-    const time = page.getByTestId("run-head").getByTestId("time-left");
-    await expect(time.locator("summary")).toContainText(/^About .+ left, until \d\d:\d\d/);
-    await expect(page.getByTestId("time-rows")).toBeHidden(); // closed, it does not repeat what runs
+    const chip = page.getByTestId("status-button");
+    await expect(chip).toContainText(/^~.+ left$/);
     await expect(page.getByRole("banner")).not.toContainText(/\d+ running/); // the counts are the run head's alone
-    await time.locator("summary").click();
+    await chip.click();
     await expect(page.locator("input[type=time]")).toHaveCount(0);
-    // the map that ends last ends with the run
-    await expect(time.getByTestId("map-time").first()).toContainText(/~.+ left$/);
     // one row a task, the running ones first; at least one of them decides the end
     const rows = page.getByTestId("time-row");
     await expect(rows.first()).toContainText("so far");
     await expect(rows.filter({ hasText: /starts (next|~)/ }).first()).toBeVisible();
     await expect(page.locator('[data-testid=time-row][data-decides="true"]').first()).toBeVisible();
+    await expect(page.getByTestId("status")).toContainText(/About .+ left, until/);
     await expect(page.getByTestId("time-longest")).toContainText(/^Longest: .+/);
-    await expect(page.getByTestId("usage")).toHaveCount(0); // the accounts are the Agents view's
-    await page.getByRole("tab", { name: /^Agents\b/ }).click();
+    await expect(page.getByTestId("status").getByTestId("usage")).toHaveCount(0); // the accounts are the Models button's
+    await page.keyboard.press("Escape");
+    await expect(chip).toBeFocused();
+    await page.getByTestId("models-button").click();
     const box = page.getByRole("checkbox", { name: "Final review after the last ticket" });
     await expect(box).not.toBeChecked();
     await box.click();
@@ -1560,7 +1561,8 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
   });
 
   test("an account's two bars, and its switch calls the agents route", async ({ page }) => {
-    await page.goto("/next/?view=agents");
+    await page.goto("/next/?view=run");
+    await page.getByTestId("models-button").click();
     const spare = page.locator("[data-testid=account-line][data-account='spare']");
     await expect(spare.getByRole("progressbar", { name: "5 hours use" })).toHaveAttribute("aria-valuenow", "90");
     await expect(spare.getByRole("progressbar", { name: "week use" })).toHaveAttribute("aria-valuenow", "70");
@@ -1838,7 +1840,10 @@ test.describe("Run: what needs you first", () => {
     await page.request.post("/api/night/stop", { data: { mode: "after" } });
     await expect(page.getByTestId("run-head")).toHaveAttribute("data-stopping", "true");
     await expect(line).not.toContainText("ends about");
-    await expect(page.getByTestId("time-left")).toHaveCount(0);
+    const chip = page.getByTestId("status-button");
+    await expect(chip).toHaveText("Time left");
+    await chip.click();
+    await expect(page.getByTestId("status")).not.toContainText(/About .+ left/);
   });
 
   test("the graph zooms only with Ctrl or Cmd held; another view starts at the top", async ({ page }) => {
