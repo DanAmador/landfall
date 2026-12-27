@@ -157,10 +157,6 @@ const CLEARED_FOR = 7 * 86400;
 export const useRun = (key: string) =>
   useQuery({ queryKey: ["run", key], queryFn: () => get("GET /api/run", { key }), enabled: key !== "", refetchInterval: TICKETS_MS, retry: 1 });
 
-/** The models each account may run and the one it runs per size: the Agents view alone reads it. */
-export const useAgentsModels = () =>
-  useQuery({ queryKey: ["agents-models"], queryFn: () => get("GET /api/agents/models"), refetchInterval: TICKETS_MS, retry: 1 });
-
 /** The hub's runs, newest first with counts; polled with the state, since the head of the live one follows a stop. */
 export const useNights = () =>
   useQuery({ queryKey: ["nights"], queryFn: () => get("GET /api/nights"), refetchInterval: STATE_MS, placeholderData: keepPreviousData, retry: 1 });
@@ -270,8 +266,6 @@ export interface Writes {
   /** Start every waiting review at once; the maps it started (keys) come with the outcome. */
   reviewNow: (map?: string) => Promise<Outcome & { started: readonly string[] }>;
   scan: () => Promise<Outcome>;
-  /** The model an account runs for one size of work; null follows the newest again. */
-  model: (name: string, tier: RouteBody<"POST /api/agents/model">["tier"], model: string | null, done: string) => Promise<Outcome>;
   /** Mark ended runs seen (`<key>@<ended>` each): they leave Home at once and the hub keeps the mark. */
   seen: (keys: readonly string[]) => Promise<Outcome>;
 }
@@ -425,13 +419,6 @@ export function useWrites(): Writes {
       const out = await post("POST /api/agents/scan", {});
       refresh(false);
       return out.ok ? { ok: true, words: "Agents scanned." } : { ok: false, words: out.error };
-    },
-    async model(name, tier, model, done) {
-      const out = await post("POST /api/agents/model", { name, tier, model });
-      refresh(false);
-      // read again before the menu lets go of what was asked, so it never jumps back
-      await qc.invalidateQueries({ queryKey: ["agents-models"] });
-      return out.ok ? { ok: true, words: done } : { ok: false, words: out.error };
     },
   };
   return writes;

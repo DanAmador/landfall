@@ -1,6 +1,6 @@
 /**
  * What the Run tab lets you set: the account and model of a waiting ticket (one, or every ticked one), a review now,
- * and the words for why a ticket waits. The accounts and how many run at once are AgentsView.tsx's.
+ * and the words for why a ticket waits. The accounts and how many run at once are Models.tsx's.
  */
 import { IconCheck, IconChecklist, IconChevronDown, IconRobot, IconX } from "@tabler/icons-react";
 import { useState, useSyncExternalStore } from "react";

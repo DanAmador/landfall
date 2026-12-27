@@ -22,7 +22,7 @@ test("the bare link opens Home on the run's flow, with what waits a count on its
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("/next/");
-  await expect(views(page).getByRole("tab")).toHaveText([/^Home/, /^Agents/, /^History/]);
+  await expect(views(page).getByRole("tab")).toHaveText([/^Home/, /^History/]);
   await expect(views(page).getByRole("tab", { name: /^Home/ })).toHaveAttribute("aria-selected", "true");
   const home = page.getByTestId("home");
   await expect(tab(page, /^Flow/)).toHaveAttribute("aria-selected", "true");
@@ -267,8 +267,6 @@ test("the search menu offers Ask under whatever matches, and alone when nothing 
 test("on a phone a question and its answer fit on Home", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/next/");
-  // the tickets load after the page and make the run's head taller: asked before that, the answer moved off the screen
-  await expect(page.getByTestId("time-left")).toBeVisible();
   const box = page.getByTestId("ask");
   await box.getByRole("textbox").fill("what landed today?");
   await box.getByRole("button", { name: "Send" }).click();

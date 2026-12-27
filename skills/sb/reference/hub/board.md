@@ -58,9 +58,7 @@ map's tickets by step: title, state, minutes worked, account and model, and a ba
 account's colour, the run's longest ticket filling the row. The tags to other maps sit above and below their
 ticket and open that map; a tap on a ticket opens its sheet. Everything tapped is at least 40 px high. The
 Wi-Fi phone page (below) and the Vertical setting keep one list grouped by map.
-**Agents** (the second view, key 2) holds the accounts: who can work, both limits of each as a bar with one box for every ticket that still fits, sign-in, how many at once, on or off, the model for each size of work, how busy the last days were, and how many agents each project runs at once. Smart, Fast and Small are a menu each: Newest first, then the names of `GET /api/agents/models`; a pick posts `/api/agents/model`, and Newest posts `null`. An account whose list is empty shows the three names and why there is no menu. A dot on the tab says an account is signed out or low. A dotted underline or an (i) explains itself on hover or a tap. The phone page shows it all and changes nothing.
-
-The run's head on Home has the time left in one line ("About 2 h left, until 14:30"); a click opens the time per map and per task. It has no line while the run stops or before the tickets are read. A queue loop that keeps failing is a red line above the head.
+Models holds the accounts: who can work, both limits of each as a bar with one box for every ticket that still fits, how busy the last days were, and how many agents each project runs at once. Its button shows one small bar per account. A dotted underline or an (i) explains itself on hover or a tap.
 
 **Phone page.** `python3 scripts/sbhub_lan.py serve` (port 8766, every interface; the `sb-hub-lan` entry in
 `.claude/launch.json`) serves the same page read-only to a phone on the WiFi: `sbhub_lan.py url` prints its

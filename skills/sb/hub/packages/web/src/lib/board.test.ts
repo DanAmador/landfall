@@ -465,10 +465,11 @@ describe("hubLines", () => {
   it("names the failing queue loop with its start, count and error, and says nothing when it is fine (ticket 224)", () => {
     const since = new Date(2026, 11, 2, 0, 12).getTime() / 1000;
     const tick_error = { error: "KeyError: 'x'", passes: 5755, since };
-    const line = tickErrorLine(tick_error);
-    expect(line?.title).toMatch(/^queue loop failing since .*12/);
-    expect(line?.detail).toMatch(/^KeyError: 'x' \(5755 passes in a row\)/);
-    expect(hubLines({ tick_error })).toEqual([]); // the run's head says it
+    const lines = hubLines({ tick_error });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.bad).toBe(true);
+    expect(lines[0]?.text).toMatch(/^queue loop failing since .*12.*: KeyError: 'x' \(5755 passes in a row\)/);
+    expect(hubLines({})).toEqual([]);
     expect(tickErrorLine(undefined)).toBeNull();
   });
 
