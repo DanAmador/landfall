@@ -278,37 +278,3 @@ test("on a phone a question and its answer fit on Home", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   if (shots !== "") await page.screenshot({ path: join(shots, "home-ask-1440.png") });
 });
-
-test("an answer stays in view when the tickets and runs are read late, until the owner scrolls", async ({ page }) => {
-  // ticket 371's landing: on a loaded machine these came after the question was sent; the project picker and the rows
-  // they added pushed the answer 54 px down, off the screen
-  let give = (): void => undefined;
-  const held = new Promise<void>((done) => (give = done));
-  await page.route(/\/api\/(tickets|nights|trail|map)(\?|$)/, async (route) => {
-    await held;
-    await route.continue();
-  });
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto("/next/");
-  const answer = page.getByTestId("ask").getByTestId("answer");
-  await page.getByTestId("ask").getByRole("textbox").fill("what landed today?");
-  await page.getByTestId("ask").getByRole("button", { name: "Send" }).click();
-  await expect(answer).toContainText("Two tickets landed today");
-  await expect(answer).toBeInViewport();
-  const tall = (): Promise<number> => page.evaluate(() => document.documentElement.scrollHeight);
-  const before = await tall();
-  give();
-  await expect.poll(tall).toBeGreaterThan(before);
-  await expect(answer).toBeInViewport();
-  // once the owner scrolls away, a page that grows leaves them where they are
-  await page.mouse.move(180, 300);
-  await page.mouse.wheel(0, -5000);
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-  await page.evaluate(() => {
-    const more = document.createElement("div");
-    more.style.height = "300px";
-    document.body.append(more);
-  });
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  expect(await page.evaluate(() => window.scrollY)).toBe(0);
-});

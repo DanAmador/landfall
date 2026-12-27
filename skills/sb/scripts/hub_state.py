@@ -245,7 +245,6 @@ class Queue(TypedDict):
     final_review: NotRequired[bool]
     note: NotRequired[str]
     shares: NotRequired[dict[str, int]]  # repo -> its percent of the building time; absent: the defaults (sbqueue.shares_of)
-    repo_agents: NotRequired[dict[str, list[str]]]  # repo -> the accounts its tickets are kept to; one not named: any
 
 
 class Ok(TypedDict):
@@ -4173,33 +4172,6 @@ class Hub:
                 q.pop("shares", None)
         return self._queue_write(version, change)
 
-    def queue_repo_agents(self, repo: str, names: list[str], version: int | None) -> QueueReply:
-        """Keep the new tickets of `repo` to these accounts, of those the run has on (Supervisor._pick); [] for any. A
-        name already saved may stay though its account is gone or hidden since: it is skipped until it is back."""
-        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
-            raise ValueError("names must be a list of accounts")
-        if names and not hub_providers.usable_project(repo):
-            raise ValueError("repo is not a folder here: {}".format(repo))
-
-        def change(q: Queue, rows: list[dict[str, Any]]) -> None:
-            lists = q.get("repo_agents") or {}
-            self._known_agents([n for n in names if n not in lists.get(repo, [])])
-            lists = {**{r: ns for r, ns in lists.items() if r != repo}, **({repo: list(dict.fromkeys(names))} if names else {})}
-            if lists:
-                q["repo_agents"] = lists
-            else:
-                q.pop("repo_agents", None)
-        return self._queue_write(version, change)
-
-    def _known_agents(self, names: Iterable[str]) -> None:
-        """Refuse an account that is not installed, or hidden."""
-        unknown = [n for n in names if n not in self._data["installed"]]
-        if unknown:
-            raise ValueError("unknown agent: {}".format(", ".join(unknown)))
-        hidden = [n for n in names if self._data["installed"][n].get("hidden")]
-        if hidden:
-            raise ValueError("hidden: {}; show it under Models first".format(", ".join(hidden)))
-
     def queue_agent(self, name: str) -> QueueReply:
         """The one agent that runs tonight's items unless an item names its own (a pool of one)."""
         def change(q: Queue, rows: list[dict[str, Any]]) -> None:
@@ -4214,7 +4186,12 @@ class Hub:
         def change(q: Queue, rows: list[dict[str, Any]]) -> None:
             if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
                 raise ValueError("name one or more agents")
-            self._known_agents(names)
+            unknown = [n for n in names if n not in self._data["installed"]]
+            if unknown:
+                raise ValueError("unknown agent: {}".format(", ".join(unknown)))
+            hidden = [n for n in names if self._data["installed"][n].get("hidden")]
+            if hidden:
+                raise ValueError("hidden: {}; show it under Models first".format(", ".join(hidden)))
             q["agents"] = list(dict.fromkeys(names))
             q["agent"] = q["agents"][0]
         return self._queue_write(version, change)
@@ -4510,7 +4487,6 @@ EVENT_KINDS: dict[str, Callable[[Hub, dict[str, Any]], Mapping[str, Any]]] = {
     "queue/agent_hide": lambda h, d: h.queue_agent_hide(d["name"], d["hidden"], d["version"]),
     "queue/agent": lambda h, d: h.queue_agent(d["name"]),
     "queue/agents": lambda h, d: h.queue_agents(d["names"], d["version"]),
-    "queue/repo_agents": lambda h, d: h.queue_repo_agents(d["repo"], d["names"], d["version"]),
     "queue/options": lambda h, d: h.queue_options(d.get("stop_at"), d.get("final_review", False), d["version"]),
     "queue/job": lambda h, d: h.queue_job(d["project"], d["prompt"], d.get("agent"), d.get("model"), d.get("name"),
                                           d.get("at") or None),
