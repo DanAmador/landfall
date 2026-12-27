@@ -37,22 +37,22 @@ describe("the ticket's last run", () => {
   });
 });
 
-describe("a finished worker's dot", () => {
+describe("a finished worker's row among the agents", () => {
   it("is not the running one", async () => {
     // the hub's recorded state: repo/one#1's session reported done; its item is put at work, as in the minutes between
-    const s = (JSON.parse(readFileSync(join(import.meta.dirname, "../../../contract/fixtures/state.json"), "utf8")) as { body: { now: number; agents: Record<string, { state?: string }>; queue: { items: { key: string; state: string; started: number | null }[] } } }).body;
+    const s = (JSON.parse(readFileSync(join(import.meta.dirname, "../../../contract/fixtures/state.json"), "utf8")) as { body: { now: number; agents: Record<string, { state?: string }>; queue: { items: { key: string; state: string; agent?: string; started: number | null }[] } } }).body;
     expect(s.agents["repo/one#1"]?.state).toBe("done");
     const one = s.queue.items[0];
     if (one === undefined) throw new Error("no item recorded");
-    s.queue.items = [{ ...one, key: "repo/one#1", state: "running", started: s.now - 60 }];
+    s.queue.items = [{ ...one, key: "repo/one#1", state: "running", agent: "main", started: s.now - 60 }];
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: true, media: q, addEventListener: () => undefined, removeEventListener: () => undefined }));
     const was = fetch;
     vi.stubGlobal("fetch", vi.fn((input: string) => (input.startsWith("/api/state") ? Promise.resolve(json(addLinks("GET /api/state", s, bare))) : was(input))));
     render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
-    const dot = await screen.findByTestId("worker-dot");
-    expect(dot.dataset.health).toBe("finished");
-    expect(dot.className).not.toContain("animate-pulse");
-    expect(dot.className).not.toContain("bg-ok");
+    const row = (await screen.findByTestId("crew")).querySelector<HTMLElement>("[data-health]");
+    expect(row?.dataset.health).toBe("finished");
+    expect(row?.innerHTML).not.toContain("animate-spin");
+    expect(row?.textContent).toContain("finished, its checks run next");
   });
 });
 

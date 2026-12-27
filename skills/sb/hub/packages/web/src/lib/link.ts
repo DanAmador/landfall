@@ -4,28 +4,31 @@ import { SHOWS, type Show } from "./board.ts";
 import { Store } from "./store.ts";
 
 /**
- * Home is the landing view: how the run goes and the one list of what waits for you (tickets 334, 347); the old
- * ?view=waits lands on that list. Run is the night map by map;
- * the old ?view=runs and ?view=queue land on it, and so does a link with no view that names something only Run shows
- * (a Run tab, a session, a project or map, the ticket table's filters), as every such link did before Home.
+ * Home is the landing view and holds the live run: its flow, what waits for you and the queue, as tabs. It was two
+ * views until 2026-12-27, so the old links to the Run view (?view=run, runs, queue, sessions, waits) land on Home's tab
+ * that shows the same thing now.
  */
-export const VIEWS = ["home", "run", "history"] as const;
+export const VIEWS = ["home", "history"] as const;
 export type View = (typeof VIEWS)[number];
 export const DEFAULT_VIEW: View = "home";
-/** The link keys only the Run view reads: a link with one of them and no view opens Run, not Home. */
-const RUN_KEYS = ["rt", "fm", "sess", "project", "map", "mv", "ms", "ts", "tt", "tp", "sort", "page", "s"] as const;
 
-/** The Run view's own tabs: the graph (the main one), what runs now, the night map by map, and the queue. */
-export const RUN_TABS = ["flow", "running", "maps", "queue"] as const;
+/** Home's own tabs: the graph with its agents (the main one), what waits for you, and the queue; "maps" is the Queue tab, map by map. */
+export const RUN_TABS = ["flow", "todo", "queue", "maps"] as const;
 export type RunTab = (typeof RUN_TABS)[number];
 export const DEFAULT_RUN_TAB: RunTab = "flow";
 
+/** Which maps the flow's cards show: the ones at work, the ones not finished, or every one. "" is the page's own choice. */
+export const FLOW_SHOWS = ["work", "left", "all"] as const;
+export type FlowShow = (typeof FLOW_SHOWS)[number];
+
 export interface Link {
   readonly view: View;
-  /** The Run view's open tab. The old ?view=queue lands on Queue, ?view=sessions on Running. */
+  /** Home's open tab. The old ?view=queue lands on Queue, ?view=waits on To do. */
   readonly rt: RunTab;
   /** The map opened from its card in the run's graph (groupOf in nightGraphLayers.ts); "" shows the cards. */
   readonly fm: string;
+  /** Which of the run's maps the cards show (FLOW_SHOWS). */
+  readonly fs: FlowShow | "";
   /** The Queue's search words, and which open tickets. */
   readonly q: string;
   /** The sidebar's pick: a project, and one of its maps. Both empty is Everything. */
@@ -45,7 +48,7 @@ export interface Link {
   readonly model: string;
   /** History: the open run's id (a night). */
   readonly night: string;
-  /** The open session's id: the Run tab opens its panel. */
+  /** The open session's id: Home opens its panel. */
   readonly sess: string;
   /** A map's landing: "table" for the ticket table, else the graph. */
   readonly mv: string;
@@ -59,7 +62,7 @@ export interface Link {
   readonly page: string;
 }
 
-const KEYS = ["view", "rt", "fm", "q", "project", "map", "s", "t", "run", "night", "pic", "range", "out", "pics", "acct", "model", "sess", "mv", "ms", "ts", "tt", "tp", "sort", "page"] as const;
+const KEYS = ["view", "rt", "fm", "fs", "q", "project", "map", "s", "t", "run", "night", "pic", "range", "out", "pics", "acct", "model", "sess", "mv", "ms", "ts", "tt", "tp", "sort", "page"] as const;
 
 export function readLink(search: string): Link {
   const s = new URLSearchParams(search);
@@ -67,9 +70,10 @@ export function readLink(search: string): Link {
   const show = s.get("s");
   const rt = s.get("rt");
   return {
-    view: v === "waits" ? "home" : v === "runs" || v === "queue" || v === "sessions" ? "run" : (VIEWS.find((x) => x === v) ?? (RUN_KEYS.some((k) => s.has(k)) ? "run" : DEFAULT_VIEW)),
-    rt: RUN_TABS.find((x) => x === rt) ?? (v === "queue" ? "queue" : v === "sessions" ? "running" : DEFAULT_RUN_TAB),
+    view: VIEWS.find((x) => x === v) ?? DEFAULT_VIEW,
+    rt: RUN_TABS.find((x) => x === rt) ?? (v === "queue" ? "queue" : v === "waits" ? "todo" : DEFAULT_RUN_TAB),
     fm: s.get("fm") ?? "",
+    fs: FLOW_SHOWS.find((x) => x === s.get("fs")) ?? "",
     q: s.get("q") ?? "",
     project: s.get("project") ?? "",
     map: s.get("map") ?? "",
@@ -100,14 +104,9 @@ export function writeLink(link: Link): string {
     const v = link[k];
     if (v && !(k === "view" && v === DEFAULT_VIEW) && !(k === "rt" && v === DEFAULT_RUN_TAB) && !(k === "s" && v === "ready")) s.set(k, v);
   }
-  // Home with a Run key kept (a project picked before) names itself, or the link would reopen on Run
-  if (link.view === DEFAULT_VIEW && RUN_KEYS.some((k) => s.has(k))) s.set("view", DEFAULT_VIEW);
   const qs = s.toString();
   return qs ? `?${qs}` : "";
 }
-
-/** Did the page open from an old link to the Waits for you tab: Home then scrolls to its list. */
-export const wantsList = (): boolean => new URLSearchParams(location.search).get("view") === "waits";
 
 const link = new Store<Link>(typeof location === "undefined" ? readLink("") : readLink(location.search));
 
@@ -128,10 +127,7 @@ export function setLink(change: Partial<Link>, quiet = false): void {
   const now = link.get();
   // a new project drops the map, which belonged to the old one
   const pChanged = change.project !== undefined && change.project !== now.project && change.map === undefined;
-  // a project or map picked on Home (the sidebar, the menu) is shown by Run: go there
-  const picks = (change.project !== undefined && change.project !== "") || (change.map !== undefined && change.map !== "");
-  const toRun = picks && change.view === undefined && now.view === "home" ? { view: "run" as const } : {};
-  const to: Link = { ...now, ...change, ...(pChanged ? { map: "" } : {}), ...toRun };
+  const to: Link = { ...now, ...change, ...(pChanged ? { map: "" } : {}) };
   // the map opened in the graph belongs to one run seen one way: another view, run, project or map starts at the cards
   const next: Link = change.fm === undefined && (["view", "night", "project", "map"] as const).some((k) => to[k] !== now[k]) ? { ...to, fm: "" } : to;
   // Going somewhere (another view, opening a run, a ticket or a picture) is a step Back returns from; a filter is not.

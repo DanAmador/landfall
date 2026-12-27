@@ -52,59 +52,41 @@ async function between(page: Page): Promise<void> {
   });
 }
 
-test("with no run live, the Now panel still shows the queued job and today's runs, and folds away", async ({ page }) => {
+test("with no run live, the Queue tab still shows the queued job and History today's runs, hour by hour", async ({ page }) => {
   await between(page);
-  await page.goto("/next/?rt=running");
+  await page.goto("/next/?rt=queue");
   await expect(page.getByTestId("run-head")).toContainText("No run is live");
   // the waiting close-off is nearly always there: the run head does not name it
   await expect(page.getByTestId("outside-run")).toHaveCount(0);
-  const panel = page.getByRole("complementary", { name: "Now and next" });
-  await expect(page.getByTestId("run-running")).toContainText("No worker is running.");
-  // Run has its own tabs for what the panel lists: the panel is Home's
-  await expect(panel).toHaveCount(0);
-  await page.goto("/next/");
-  const queued = panel.getByRole("region", { name: "Queued" });
+  const queued = page.getByRole("region", { name: "Queued" });
   // the close-off is one quiet line under the queue, not an item in it
   await expect(queued.getByRole("listitem")).toHaveCount(1);
   await expect(queued.getByRole("listitem").first()).toContainText("waits for Start");
   await expect(queued).not.toContainText("Close off the night");
   await expect(queued.getByTestId("close-off-next")).toHaveText(/^Morning note at /);
-  const clock = panel.getByTestId("today-clock");
+
+  await page.goto("/next/?view=history");
+  // one list of the queue on the whole page: History has none
+  await expect(page.getByRole("region", { name: "Queued" })).toHaveCount(0);
+  const clock = page.getByTestId("today-clock");
+  await expect(clock).toBeHidden(); // folded until opened
+  await page.getByTestId("today-fold").locator(":scope > summary").click();
   await expect(clock.locator("[data-outcome=done]")).toHaveCount(1);
   await expect(clock.locator("[data-outcome=short]")).toHaveCount(1);
   // the two runs overlap, so they sit side by side
   const [a, b] = await Promise.all([clock.locator("[data-outcome=done]").boundingBox(), clock.locator("[data-outcome=short]").boundingBox()]);
   expect(a && b && Math.abs(a.x - b.x) > 10).toBe(true);
-  await page.screenshot({ path: test.info().outputPath("now-1440.png") });
+  await page.screenshot({ path: test.info().outputPath("today-1440.png") });
 
-  // a block opens its run in History
+  // a block opens its run
   await clock.locator("[data-outcome=short]").click();
   await expect(page).toHaveURL(/view=history/);
   await expect(page).toHaveURL(/run=other%2Fsite%234/);
-
-  // folded, it stays folded after a reload, with the count on its button
-  await panel.getByRole("button", { name: "Hide Now" }).click();
-  await expect(panel.getByRole("region", { name: "Queued" })).toHaveCount(0);
-  await page.reload();
-  await panel.getByRole("button", { name: "Show Now: 1 queued" }).click();
-  await expect(panel.getByRole("region", { name: "Queued" })).toContainText("Morning note at");
 });
 
-test("on a phone the Now panel is a fold on History", async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 800 });
-  await between(page);
-  await page.goto("/next/?view=history");
-  await expect(page.getByRole("complementary", { name: "Now and next" })).toHaveCount(0);
-  const fold = page.getByTestId("now-panel");
-  await expect(fold.locator(":scope > summary")).toContainText("Now1 queued");
-  await expect(fold.getByRole("region", { name: "Queued" })).toContainText("Morning note at");
-  await fold.locator(":scope > summary").click();
-  await expect(fold.getByRole("region", { name: "Queued" })).toBeHidden();
-  await page.screenshot({ path: test.info().outputPath("now-375.png"), fullPage: true });
-});
-
-/** A worker on Codex and one on Claude, and two tickets in their checks, one of them on Antigravity. */
+/** Workers on Codex and on Claude, and two tickets in their checks, one of them on Antigravity. */
 async function running(page: Page): Promise<void> {
+  await page.request.post("/api/__restore");
   await page.request.post("/api/__between");
   await page.route("**/api/state", async (route) => {
     const res = await route.fetch();
@@ -123,38 +105,30 @@ async function running(page: Page): Promise<void> {
 }
 
 for (const width of [1440, 375]) {
-  test(`each running row and row in checks says model, program, state and time, at ${String(width)} px`, async ({ page }) => {
+  test(`each row in checks says model, program, state and time, at ${String(width)} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width < 500 ? 800 : 900 });
     await running(page);
-    await page.goto("/next/?rt=running");
-    const list = page.getByRole("list", { name: "Running now" });
+    await page.goto("/next/");
+    await page.getByRole("button", { name: /to review$|^In checks$/ }).click();
     const checks = page.getByTestId("run-checks").getByRole("list");
-    await expect(list.locator(":scope > li")).toHaveCount(3);
     await expect(checks.locator(":scope > li")).toHaveCount(2);
     const reads = async (key: string, model: string, program: string, state: string, time: RegExp, doing: string | RegExp): Promise<void> => {
-      const row = list.or(checks).locator(`:scope > li[data-key='${key}']`);
+      const row = checks.locator(`:scope > li[data-key='${key}']`);
       await expect(row.getByTestId("who-model")).toHaveText(model);
       await expect(row.getByTestId("who-program")).toHaveText(program);
       await expect(row.getByTestId("row-state")).toHaveText(state);
       await expect(row.getByTestId("row-meta")).toHaveText(time);
       await expect(row.getByTestId("row-doing")).toContainText(doing);
     };
-    await reads("demo/board#5", "gpt-6.3-astra", "Codex", "running", /^codex · \d+ min · try 3 of 5$/, "running the tests");
-    await reads("demo/board#8", "sonnet", "Claude Code", "running", /^main · \d+ min$/, "reading the usage file");
     await reads("other/site#5", "gemini-4-neon-medium", "Antigravity", "in checks", /^agy · \d+ min$/, "its worker ended; its checks run");
     await reads("demo/board#4", "opus", "Claude Code", "in checks", /^main · \d+ min$/, "the review runs on main");
-    // Report and Log are in the ticket panel; a worker's row keeps Message
-    await expect(list.getByRole("link", { name: /^(Report|Review|Log)$/ })).toHaveCount(0);
-    await expect(list.locator(":scope > li[data-key='demo/board#5']").getByRole("button", { name: /^Message the worker on/ })).toBeVisible();
     // no label is cut off
-    const cut = await list.locator("[data-testid=who-model], [data-testid=who-program], [data-testid=row-state], [data-testid=row-meta]").evaluateAll((all) => {
+    const cut = await checks.locator("[data-testid=who-model], [data-testid=who-program], [data-testid=row-state], [data-testid=row-meta]").evaluateAll((all) => {
       const edge = (e: Element): DOMRect => (e.closest("ul") as Element).getBoundingClientRect();
       return all.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > edge(e).right + 1).map((e) => e.textContent);
     });
     expect(cut).toEqual([]);
-    // tall enough that the whole list is on screen, clear of the sticky header
-    await page.setViewportSize({ width, height: 1300 });
-    await list.screenshot({ path: test.info().outputPath(`running-${String(width)}.png`) });
+    await page.getByTestId("run-checks").screenshot({ path: test.info().outputPath(`checks-${String(width)}.png`) });
     await page.request.post("/api/__restore");
   });
 }

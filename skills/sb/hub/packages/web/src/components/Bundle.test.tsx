@@ -30,18 +30,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const app = (name: string, rt: "running" | "queue"): void => {
+const app = (name: string, rt: "maps" | "queue"): void => {
   vi.stubGlobal("fetch", vi.fn((input: string) =>
     Promise.resolve(input.startsWith("/api/state") ? json(state(name)) : input.startsWith("/api/tickets") ? json(tickets()) : json({ ok: false }, 404))));
-  // a running bundle shows on Run's Running tab, a queued one on its Queue tab
-  setLink({ view: "run", rt });
+  // a running bundle shows on Home's queue by map, a queued one in the line
+  setLink({ view: "home", rt });
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
 };
 
-/** The bundle rows of Run's Running tab, or of its queue: [title, [ticket title, state][]] each. */
+/** The bundle rows of the run map by map, or of the line: [title, [ticket title, state][]] each. */
 const rows = (section: "Running" | "Queued"): [string, [string, string][]][] => {
-  act(() => { setLink({ rt: section === "Running" ? "running" : "queue" }); });
-  const box = screen.getByTestId(section === "Running" ? "run-running" : "queue-line");
+  act(() => { setLink({ rt: section === "Running" ? "maps" : "queue" }); });
+  const box = screen.getByTestId(section === "Running" ? "blocks" : "queue-line");
   return within(box).queryAllByTestId("bundle").map((b) => [
     b.querySelector("summary")?.textContent ?? "",
     within(b).getAllByTestId("bundle-ticket").map((l): [string, string] => [within(l).getAllByRole("button")[0]?.textContent ?? "", l.dataset.state ?? ""]),
@@ -57,14 +57,14 @@ describe("a bundle on the board (ticket 118)", () => {
   });
 
   it("running: one row in Running, its tickets working", async () => {
-    app("bundle-running.json", "running");
+    app("bundle-running.json", "maps");
     await screen.findAllByTestId("bundle");
     expect(rows("Running")).toEqual([["trio · 3 tickets", [["A", "working"], ["B", "working"], ["C", "working"]]]]);
     expect(rows("Queued")).toEqual([]);
   });
 
   it("judged: the first landed, the two after it back in the queue, and a ticket's title opens its sheet", async () => {
-    app("bundle-judged.json", "running");
+    app("bundle-judged.json", "maps");
     const b = (await screen.findAllByTestId("bundle"))[0];
     if (b === undefined) throw new Error("no bundle row");
     expect(rows("Running")).toEqual([["trio · 3 tickets", [["A", "landed"], ["B", "back in queue"], ["C", "back in queue"]]]]);

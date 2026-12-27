@@ -1,5 +1,5 @@
 /** Cmd-K: jump to a project, map or ticket, or ask what was typed; New job, Message, the views, the projects' panels; and the two forms it opens. */
-import { IconActivity, IconHelpCircle, IconFolder, IconHome, IconMail, IconMap2, IconMessage, IconTerminal2, IconTicket } from "@tabler/icons-react";
+import { IconHelpCircle, IconFolder, IconHome, IconListCheck, IconListNumbers, IconMail, IconMap2, IconMessage, IconTerminal2, IconTicket } from "@tabler/icons-react";
 import { defaultFilter } from "cmdk";
 import { useState } from "react";
 import type * as React from "react";
@@ -27,8 +27,8 @@ export function CommandMenu({ open, onClose, go, tree }: { open: boolean; onClos
   const send = (words: string): void => {
     setSearch("");
     onClose();
-    setLink({ view: "home" });
-    window.scrollTo(0, 0);
+    // the answer shows under the box on Home's Flow tab, which scrolls to it
+    setLink({ view: "home", rt: "flow" });
     void ask(words, scope).then((out) => {
       if (!out.ok) say(out);
     });
@@ -92,13 +92,17 @@ export function CommandMenu({ open, onClose, go, tree }: { open: boolean; onClos
               </CommandGroup>
             )}
             <CommandGroup heading="Go to">
-              <CommandItem onSelect={() => { run(() => { setLink({ view: "home" }); }); }}>
+              <CommandItem onSelect={() => { run(() => { setLink({ view: "home", rt: "flow" }); }); }}>
                 <IconHome aria-hidden />
                 Home
               </CommandItem>
-              <CommandItem onSelect={() => { run(() => { setLink({ view: "run" }); }); }}>
-                <IconActivity aria-hidden />
-                Run
+              <CommandItem onSelect={() => { run(() => { setLink({ view: "home", rt: "todo" }); }); }}>
+                <IconListCheck aria-hidden />
+                To do
+              </CommandItem>
+              <CommandItem onSelect={() => { run(() => { setLink({ view: "home", rt: "queue" }); }); }}>
+                <IconListNumbers aria-hidden />
+                Queue
               </CommandItem>
             </CommandGroup>
             {Object.keys(state.providers).length > 0 && (

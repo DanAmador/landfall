@@ -31,9 +31,9 @@ const must = (el: HTMLElement | null | undefined): HTMLElement => {
   if (!el) throw new Error("not on the page");
   return el;
 };
-const app = (view: "run" | "history", loose = false): void => {
+const app = (rt: "maps" | "flow", loose = false): void => {
   vi.stubGlobal("fetch", vi.fn((input: string) => Promise.resolve(input.startsWith("/api/state") ? json(state(loose)) : json({ ok: false }, 404))));
-  setLink({ view, rt: "maps" });
+  setLink({ view: "home", rt });
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
 };
 /** The branch line of an element: its words and whether the Tabler git-branch icon leads it. */
@@ -44,21 +44,21 @@ const branchIn = (el: HTMLElement): { words: string; icon: boolean } => {
 
 describe("the branch each agent works in", () => {
   it("stands on the run row, with the git-branch icon", async () => {
-    app("run");
+    app("maps");
     const [block] = await screen.findAllByTestId("map-block");
     const row = must(block).querySelector<HTMLElement>('li[data-key="repo/one#3"]');
     expect(branchIn(must(row))).toEqual({ words: "Branch: sb/one-3", icon: true });
   });
 
-  it("stands on the Now card, with the git-branch icon", async () => {
-    app("history");
-    const list = await screen.findByRole("list", { name: "Running now" });
-    const card = list.querySelector<HTMLElement>('li[data-key="repo/one#3"]');
+  it("stands on what an agent works on now, with the git-branch icon", async () => {
+    app("flow");
+    const crew = await screen.findByTestId("crew");
+    const card = crew.querySelector<HTMLElement>('button[data-key="repo/one#3"]');
     expect(branchIn(must(card))).toEqual({ words: "Branch: sb/one-3", icon: true });
   });
 
   it("names the main folder for a joined chat that works there", async () => {
-    app("history", true);
+    app("flow", true);
     const chats = await screen.findByTestId("other-chats");
     expect(branchIn(chats)).toEqual({ words: "Branch: main folder · main", icon: true });
   });

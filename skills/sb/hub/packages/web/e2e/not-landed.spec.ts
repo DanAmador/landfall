@@ -23,7 +23,7 @@ async function open(page: Page): Promise<unknown[]> {
     posted.push(r.request().postDataJSON());
     return r.fulfill({ json: recorded("queue-land").body });
   });
-  await page.goto("/next/");
+  await page.goto("/next/?rt=todo");
   return posted;
 }
 

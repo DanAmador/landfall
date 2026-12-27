@@ -27,13 +27,14 @@ import { TicketTable } from "./TicketTable.tsx";
 
 export const WIDE = "(min-width: 768px)";
 const subscribe = (fn: () => void): (() => void) => {
+  if (typeof matchMedia !== "function") return () => undefined;
   const m = matchMedia(WIDE);
   m.addEventListener("change", fn);
   return () => {
     m.removeEventListener("change", fn);
   };
 };
-export const useWide = (): boolean => useSyncExternalStore(subscribe, () => matchMedia(WIDE).matches, () => true);
+export const useWide = (): boolean => useSyncExternalStore(subscribe, () => typeof matchMedia === "function" && matchMedia(WIDE).matches, () => true);
 
 export const TONE: Readonly<Record<MapState, string>> = {
   done: "border-ok/40 bg-ok/5 text-muted-foreground",

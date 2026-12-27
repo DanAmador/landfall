@@ -3,7 +3,7 @@
  * opens (?night=<id>) to its graph, the tickets it did with outcome, report, review and log links, and the
  * tickets its stop never reached, which can be queued again. The ticket filters work inside the open run.
  */
-import { IconArrowLeft, IconBan, IconCircleCheck, IconCircleDashed, IconGitCommit, IconHourglass, IconLoader2, IconMessages, IconPhoto, IconRobot, IconX } from "@tabler/icons-react";
+import { IconArrowLeft, IconBan, IconChevronRight, IconCircleCheck, IconCircleDashed, IconGitCommit, IconHourglass, IconLoader2, IconMessages, IconPhoto, IconRobot, IconX } from "@tabler/icons-react";
 import type * as React from "react";
 import type { Night, QueueItem } from "@sb-hub/contract";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +21,7 @@ import { Empty, ToneIcon } from "./bits.tsx";
 import { useBoard } from "./context.tsx";
 import { NightGraph } from "./NightGraph.tsx";
 import { RunViewer } from "./RunViewer.tsx";
+import { Today } from "./Today.tsx";
 
 const stamp = (sec: number): string => {
   const d = new Date(sec * 1000);
@@ -46,6 +47,13 @@ export function HistoryView(): React.JSX.Element {
             {nights.isPending ? "Reading the runs…" : nights.isError ? "The runs could not be read." : plural(list.length, "run")}
           </p>
           {nights.data !== undefined && list.length === 0 && <Empty>No run yet. Queue a map and one starts.</Empty>}
+          <details data-testid="today-fold" className="group/today rounded-xl border bg-card">
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-sm font-medium [&::-webkit-details-marker]:hidden">
+              <IconChevronRight className="size-4 shrink-0 transition-transform group-open/today:rotate-90" aria-hidden />
+              Today, hour by hour
+            </summary>
+            <div className="border-t px-4 py-3"><Today /></div>
+          </details>
           {list.length > 0 && (
             <ul aria-label="Runs" className="flex flex-col divide-y rounded-xl border bg-card">
               {list.map((n) => (
@@ -145,7 +153,7 @@ function NightDetail({ night }: { night: Night }): React.JSX.Element {
     const keys: string[] = [...state.queue.items.filter((i) => i.state === "queued" && i.kind === "ticket").map((i) => i.key)];
     for (const k of again) for (const b of withBlockers(k, ix)) if (!keys.includes(b)) keys.push(b);
     void queueWrite("POST /api/queue/set", { keys, version: state.queue.version }, `Queued ${plural(again.length, "ticket")} again.`).then((o) => {
-      if (o.ok) setLink({ view: "run", night: "" });
+      if (o.ok) setLink({ view: "home", rt: "flow", night: "" });
     });
   };
   return (
@@ -160,8 +168,8 @@ function NightDetail({ night }: { night: Night }): React.JSX.Element {
         </div>
         <p className="text-xs text-muted-foreground">{`${stamp(night.started)}${night.ended !== null ? ` to ${stamp(night.ended)}` : ""} · ${runWords(night, state)}`}</p>
         {night.state !== "ended" && (
-          <Button variant="ghost" size="sm" className="w-fit px-0 text-brand" onClick={() => { setLink({ view: "run", night: "" }); }}>
-            This run is live: open it on the Run tab
+          <Button variant="ghost" size="sm" className="w-fit px-0 text-brand" onClick={() => { setLink({ view: "home", rt: "flow", night: "" }); }}>
+            This run is live: open it on Home
           </Button>
         )}
       </div>

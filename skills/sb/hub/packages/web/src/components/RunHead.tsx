@@ -17,7 +17,8 @@ import { useNights } from "@/lib/hub.ts";
 import { setLink } from "@/lib/link.ts";
 import { nightWords } from "@/lib/history.ts";
 import { nowNext } from "@/lib/now.ts";
-import { freshAsk, headLine, liveItems, liveRecord, stateWords, stopAsk, stoppingWords } from "@/lib/night.ts";
+import { freshAsk, liveItems, liveRecord, stateWords, stopAsk, stoppingWords } from "@/lib/night.ts";
+import { ENDED_KINDS, LIVE_KINDS, statusLine, tallyStatus } from "@/lib/status.ts";
 import { useBoard } from "./context.tsx";
 
 const when = (sec: number): string => {
@@ -41,7 +42,7 @@ function NoRun({ last }: { last: Night | null }): React.JSX.Element {
   const { state, ix, writes, down, busy } = useBoard();
   const waiting = state.queue.items.filter((i) => i.state === "queued" && !i.night && !(i.kind === "job" && (i.close_off === true || i.hub === true))).length;
   // what runs or waits outside any run, a hub job say, which the count above leaves out: it still runs. The waiting
-  // morning close-off is not named: it is nearly always queued, and the Now panel gives it its own line
+  // morning close-off is not named: it is nearly always queued, and the Queue tab gives it its own line
   const n = nowNext(state.queue.items);
   const outside = [...n.running, ...n.checks, ...n.queued.filter((i) => i.kind === "job" && (i.close_off === true || i.hub === true))];
   return (
@@ -88,6 +89,9 @@ function Live({ rec }: { rec: Night | null }): React.JSX.Element {
   // the counts take the chats' tickets too; Stop asks only about what the hub itself runs
   const items = liveItems(state.queue, state);
   const hubItems = liveItems(state.queue);
+  const counts = tallyStatus(items);
+  const going = statusLine(counts, LIVE_KINDS);
+  const ended = statusLine(counts, ENDED_KINDS);
   const [asking, setAsking] = useState(false);
   const [freshing, setFreshing] = useState(false);
   const [naming, setNaming] = useState<string | null>(null);
@@ -151,7 +155,12 @@ function Live({ rec }: { rec: Night | null }): React.JSX.Element {
         )}
       </div>
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <p className="text-sm" data-testid="head-counts">{headLine(items)}</p>
+        {/* what happens now first; what ended, which only grows, stands back */}
+        <p className="text-sm" data-testid="head-counts">
+          <span className="font-medium">{going || (ended === "" ? "nothing queued yet" : "nothing at work or queued")}</span>
+          {ended !== "" && <span className="text-muted-foreground">{` · ${ended}`}</span>}
+        </p>
+        {state.queue.paused && !stopping && <Badge tone="warn" data-testid="head-paused">paused: nothing new starts</Badge>}
         {rec !== null && (
           <p className="text-xs text-muted-foreground" data-testid="run-started">
             {`Started ${when(rec.started)}`}

@@ -3,7 +3,7 @@
  * opens a new Code chat in Claude with `/sb` and the words filled in, not sent. The last few questions stay.
  */
 import { IconExternalLink, IconSend } from "@tabler/icons-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
@@ -39,8 +39,16 @@ export function AskBox(): React.JSX.Element {
     if (out.ok) setWords("");
   };
   const [newest, ...older] = asked;
+  // a question just asked, here or from the search menu: bring its answer into view, as the box sits under the graph
+  const box = useRef<HTMLElement>(null);
+  const seen = useRef(newest?.id);
+  useEffect(() => {
+    if (newest === undefined || newest.id === seen.current) return;
+    seen.current = newest.id;
+    box.current?.scrollIntoView({ block: "nearest" });
+  }, [newest]);
   return (
-    <section aria-label="Ask sb" data-testid="ask" className="flex flex-col gap-2 rounded-xl border bg-card px-4 py-2.5">
+    <section ref={box} aria-label="Ask sb" data-testid="ask" className="flex flex-col gap-2 rounded-xl border bg-card px-4 py-2.5">
       <form
         className="flex flex-col gap-2 sm:flex-row sm:items-center"
         autoComplete="off"

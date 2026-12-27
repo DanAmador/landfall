@@ -73,7 +73,7 @@ describe("each outcome", () => {
     const waiting = Outcome.options.filter((o) => OUTCOMES[o].waits);
     expect(w.failed.map((i) => i.outcome).sort()).toEqual([...waiting].sort());
     expect(w.count).toBe(waiting.length);
-    const h = homeOf(state, w, []);
+    const h = homeOf(state, w);
     // a failed run with its commit still on its branch is under Not landed; the rest are grouped by outcome
     expect(byOutcome(h.fellShort).map((g) => g.title)).toEqual(["Needs you", "Partly met", "Not met", "Failed", "Failed, no commit", "Failed, out of time"]);
     expect(h.notLanded.map((r) => r.run?.item.outcome)).toEqual(["broken_checkout"]);

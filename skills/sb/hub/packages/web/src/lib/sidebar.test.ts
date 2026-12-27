@@ -153,7 +153,7 @@ describe("sidebarTree", () => {
   });
 
   it("ignores legacy act=1 links without breaking readLink", () => {
-    expect(readLink("?view=run&act=1").view).toBe("run");
+    expect(readLink("?view=run&act=1").view).toBe("home");
     expect(readLink("?act=1").view).toBe("home");
   });
 });

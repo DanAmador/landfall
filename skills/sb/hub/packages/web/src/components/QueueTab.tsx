@@ -1,41 +1,26 @@
-/**
- * Run, in four tabs under the run's head. Flow is the main one: the run's graph (or the picked map's) with the agents
- * and the open ticket beside it. Running: every worker, then what is in its checks or waits for a review, then the
- * joined chats. Maps: a block per map, a checklist of its tickets in run order. Queue: the line in the order it starts,
- * and the search that finds a ticket or a map to add. What needs you and the review button drop down from the tabs' row.
- */
-import { IconAlertTriangle, IconBell, IconChecklist, IconListNumbers, IconMap, IconTopologyStar3, IconArrowBackUp, IconBan, IconChevronDown, IconChevronRight, IconChevronUp, IconCircleCheck, IconCircleDashed, IconClock, IconGitCommit, IconGripVertical, IconHourglass, IconLoader2, IconMail, IconMessages, IconPlus, IconRobot, IconX, IconZzz } from "@tabler/icons-react";
+/** Home's Queue tab: the line in the order it starts, or the live run map by map, and what can still be added. */
+import { IconArrowBackUp, IconBan, IconChevronDown, IconChevronRight, IconChevronUp, IconCircleCheck, IconCircleDashed, IconClock, IconGitCommit, IconGripVertical, IconHourglass, IconLoader2, IconMail, IconMessages, IconPlus, IconRobot, IconX, IconZzz } from "@tabler/icons-react";
 import { useState } from "react";
 import type * as React from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ago, sessionOf, brokenBuilds, hubLines, type HubFields, dur, firstLine, hm, itemTitle, mapTitle, plainReason, plural, projOf, tryOf, showOf, ticketInScope, type Waits } from "@/lib/board.ts";
+import { ago, sessionOf, dur, firstLine, hm, itemTitle, mapTitle, plainReason, plural, projOf, tryOf, showOf, ticketInScope } from "@/lib/board.ts";
 import { HEALTH_TONE, HEALTH_WORDS, itemStatus, STATUS_TONE, type StatusTone } from "@/lib/status.ts";
 import { healthOf, liveRecord, liveState, MARK_WORDS, nightBlocks, nightLine, pairNight, type MapPair, type Mark, type NightBlock, type NightRow, type Pairing } from "@/lib/night.ts";
 import { helperCards, sessionCards, type SessionCard } from "@/lib/sessions.ts";
-import { RUN_TABS, setLink, useLink } from "@/lib/link.ts";
-import { nowNext } from "@/lib/now.ts";
+import { setLink, useLink, type RunTab } from "@/lib/link.ts";
 import { endsAt } from "@/lib/plan.ts";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { BranchTag, Empty, FileLinks, Fold, SectionTitle, ToneIcon } from "./bits.tsx";
 import { endedIcon, NextStep } from "./EndedRuns.tsx";
 import { RowTitle } from "./BundleTitle.tsx";
 import { bundleOf } from "@/lib/bundle.ts";
-import { ReviewNow, RowMenu, TickBar, TickBox, WaitReason } from "./RunControls.tsx";
-import { NeedsYou } from "./NeedsYou.tsx";
-import { FlowDesk } from "./FlowDesk.tsx";
-import { InChecks } from "./InChecks.tsx";
-import { QueuedList } from "./NowPanel.tsx";
-import { JoinedChats, RunningNow, runningOf } from "./NowRunning.tsx";
-import { RunHead } from "./RunHead.tsx";
+import { RowMenu, TickBar, TickBox, WaitReason } from "./RunControls.tsx";
+import { QueuedList } from "./QueuedList.tsx";
 import { useNights } from "@/lib/hub.ts";
 import { holdWords } from "@/lib/nightGraph.ts";
 import { TicketTable } from "./TicketTable.tsx";
 import { useBoard } from "./context.tsx";
-
-
 
 /** The map a block drags: its name. */
 const DRAG_MAP = "application/x-sb-map";
@@ -61,149 +46,75 @@ function DueNext(): React.JSX.Element | null {
   );
 }
 
-export function RunView({ w }: { w: Waits }): React.JSX.Element {
+/**
+ * Home's Queue tab. In order: what is due next and the line in the order it starts, beside the search that finds a
+ * ticket or a map to add. By map (?rt=maps): a block per map of the run, a checklist of its tickets in run order, where
+ * a map is moved or taken out and a ticket gets its account and model.
+ */
+export function QueueTab({ byMap }: { byMap: boolean }): React.JSX.Element {
+  const { scope } = useBoard();
+  const link = useLink();
+  const pick = (on: boolean, words: string, rt: RunTab): React.JSX.Element => (
+    <Button size="xs" variant={on ? "secondary" : "ghost"} aria-pressed={on} onClick={() => { setLink({ rt }); }}>
+      {words}
+    </Button>
+  );
+  const sort = (
+    <div role="group" aria-label="Show the queue" className="flex w-fit items-center gap-0.5 rounded-lg border bg-card p-0.5">
+      {pick(!byMap, "In order", "queue")}
+      {pick(byMap, "By map", "maps")}
+    </div>
+  );
+  if (byMap) {
+    return (
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
+        {sort}
+        <RunMaps />
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-6 xl:flex-row xl:items-start xl:gap-4">
+      <div className="flex min-w-0 flex-col gap-4 xl:order-2 xl:w-72 xl:shrink-0">
+        {sort}
+        <DueNext />
+        <div data-testid="queue-line" className="max-h-96 overflow-y-auto rounded-xl border bg-card px-4 py-3 xl:max-h-[calc(100dvh-18.5rem)]">
+          <QueuedList />
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-6">
+        {scope.map !== "" && link.mv === "table" ? <Empty>This map&rsquo;s tickets are in the table on the Flow tab.</Empty> : <TicketTable />}
+        <QueueAMap />
+      </div>
+    </div>
+  );
+}
+
+/** The live run map by map, with when its queue ends. */
+function RunMaps(): React.JSX.Element {
   const { state, ix, scope, agents, tickets } = useBoard();
   const nights = useNights();
-  const link = useLink();
+  if (state.queue.night === null) return <Empty>No run is live: queue a map or a ticket, then press Start run.</Empty>;
   // the live run only: nothing from an ended one
   const night = nightBlocks(liveState(state), ix, scope, true);
   const pairing = pairNight(state, night, sessionCards(state, ix, agents), helperCards(state, ix, agents));
   // no end before the ticket list is read: it says what waits for what
   const stop = tickets === null ? 0 : endsAt(state, ix, liveRecord(nights.data?.nights ?? [], state.queue.night)?.state === "stopping");
-  const live = state.queue.night !== null;
-  const table = !(scope.map !== "" && link.mv === "table");
-  const busy = runningOf(state, ix, scope);
-  const landed = state.queue.items.filter((i) => i.kind === "ticket" && i.state === "landed").length;
-  const narrow = "mx-auto flex w-full max-w-4xl flex-col gap-6";
   return (
-    <div className="flex flex-col gap-4">
-      <h2 className="sr-only">Run</h2>
-      {brokenBuilds(state.queue.builds, (k) => ix.byKey.get(k)?.title ?? k).map((line) => (
-        <p key={line} role="alert" data-testid="build-broken" className="flex items-center gap-2 rounded-xl bg-destructive-soft px-3 py-2 text-sm text-destructive">
-          <IconAlertTriangle className="size-4 shrink-0" aria-hidden />
-          {line}
-        </p>
-      ))}
-      {hubLines(state.queue as HubFields, state.agents).map((l) => (
-        <p key={l.text} role="status" data-testid="hub-update" className={cn("flex items-center gap-2", l.bad ? "rounded-xl bg-destructive-soft px-3 py-2 text-sm text-destructive" : "text-xs text-muted-foreground")}>
-          {l.bad ? <IconAlertTriangle className="size-4 shrink-0" aria-hidden /> : <IconHourglass className="size-4 shrink-0" aria-hidden />}
-          {l.text}
-        </p>
-      ))}
-      <RunHead />
-      <Tabs
-        value={link.rt}
-        onValueChange={(v) => {
-          const rt = RUN_TABS.find((x) => x === v);
-          if (rt) setLink({ rt });
-        }}
-        className="flex flex-col gap-4"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <TabsList aria-label="Run" className="w-full max-w-full justify-start overflow-x-auto sm:w-auto">
-            <TabsTrigger value="flow" className="px-2 sm:px-3">
-              <IconTopologyStar3 aria-hidden className="hidden size-4 sm:block" />
-              Flow
-            </TabsTrigger>
-            <TabsTrigger value="running" className="px-2 sm:px-3">
-              <IconRobot aria-hidden className="hidden size-4 sm:block" />
-              Running
-              <Count n={busy.rows.length} />
-            </TabsTrigger>
-            <TabsTrigger value="maps" className="px-2 sm:px-3">
-              <IconMap aria-hidden className="hidden size-4 sm:block" />
-              Maps
-              <Count n={night.blocks.length} />
-            </TabsTrigger>
-            <TabsTrigger value="queue" className="px-2 sm:px-3">
-              <IconListNumbers aria-hidden className="hidden size-4 sm:block" />
-              Queue
-              <Count n={nowNext(state.queue.items).queued.length} />
-            </TabsTrigger>
-          </TabsList>
-          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-            {w.count > 0 && (
-              <Drop words={`${String(w.count)} ${w.count === 1 ? "needs" : "need"} you`} icon={IconBell} label="Needs you">
-                <NeedsYou w={w} />
-              </Drop>
-            )}
-            {live && landed > 0 && (
-              <Drop words={`${String(landed)} to review`} icon={IconChecklist} label="Waiting for a review">
-                <ReviewNow />
-              </Drop>
-            )}
-          </div>
-        </div>
-        <TabsContent value="flow" className="outline-none">
-          <FlowDesk />
-        </TabsContent>
-        <TabsContent value="running" className={cn(narrow, "outline-none")}>
-          <section aria-labelledby="running-title" data-testid="run-running" className="flex flex-col gap-1">
-            <SectionTitle>
-              <span id="running-title">Running now</span>
-            </SectionTitle>
-            <div className="rounded-xl border bg-card px-4 py-1.5">
-              <RunningNow workers />
-            </div>
-          </section>
-          <InChecks />
-          <JoinedChats />
-        </TabsContent>
-        <TabsContent value="maps" className={cn(narrow, "outline-none")}>
-          {live ? (
-            <>
-              <p data-testid="night-line" className="flex flex-wrap items-center gap-x-2 text-sm empty:hidden">
-                {/* the head counts the whole run: only a picked project or map has counts of its own */}
-                {scope.project !== "" && <span className="font-medium">{nightLine(night)}</span>}
-                {stop > state.now && (
-                  <span className="inline-flex items-center gap-1 text-muted-foreground">
-                    <IconClock className="size-3.5" aria-hidden />
-                    the queue ends about {hm(stop)}
-                  </span>
-                )}
-                {state.queue.paused && <Badge tone="warn">paused</Badge>}
-              </p>
-              <MapBlocks night={night} pairing={pairing} />
-              <TickBar items={state.queue.items} />
-            </>
-          ) : (
-            <Empty>No run is live: queue a map or a ticket and a run starts by itself.</Empty>
-          )}
-        </TabsContent>
-        <TabsContent value="queue" className="flex flex-col gap-6 outline-none xl:flex-row xl:items-start xl:gap-4">
-          <div className="flex min-w-0 flex-col gap-4 xl:order-2 xl:w-72 xl:shrink-0">
-            <DueNext />
-            <div data-testid="queue-line" className="max-h-96 overflow-y-auto rounded-xl border bg-card px-4 py-3 xl:max-h-[calc(100dvh-15.5rem)]">
-              <QueuedList />
-            </div>
-          </div>
-          <div className="flex min-w-0 flex-1 flex-col gap-6">
-            {table ? <TicketTable /> : <Empty>This map&rsquo;s tickets are in the table on the Flow tab.</Empty>}
-            <QueueAMap />
-          </div>
-        </TabsContent>
-      </Tabs>
-    </div>
-  );
-}
-
-const Count = ({ n }: { n: number }): React.JSX.Element | null => (n > 0 ? <span className="text-xs text-muted-foreground tabular-nums">{n}</span> : null);
-
-/** A button on the tabs' row that drops a short list down, on every tab: the graph keeps the page. */
-function Drop({ words, icon: Ic, label, children }: { words: string; icon: typeof IconBell; label: string; children: React.ReactNode }): React.JSX.Element {
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button variant="outline" size="sm">
-          <Ic aria-hidden />
-          {words}
-          <IconChevronDown aria-hidden />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent aria-label={label} className="max-h-[70dvh] w-[min(40rem,calc(100vw-2rem))] overflow-y-auto">
-        {children}
-      </PopoverContent>
-    </Popover>
+    <>
+      <p data-testid="night-line" className="flex flex-wrap items-center gap-x-2 text-sm empty:hidden">
+        {/* the head counts the whole run: only a picked project or map has counts of its own */}
+        {scope.project !== "" && <span className="font-medium">{nightLine(night)}</span>}
+        {stop > state.now && (
+          <span className="inline-flex items-center gap-1 text-muted-foreground">
+            <IconClock className="size-3.5" aria-hidden />
+            the queue ends about {hm(stop)}
+          </span>
+        )}
+      </p>
+      <MapBlocks night={night} pairing={pairing} />
+      <TickBar items={state.queue.items} />
+    </>
   );
 }
 

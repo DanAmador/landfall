@@ -1,13 +1,10 @@
 /**
- * Home: the first thing the page shows. One sentence on how the run is going (or how the last one ended), the one list
- * of what waits for the owner, and the work that has not landed. Pure: no React, no DOM; it reads
- * only what the page already fetches (state, nights, the cleared history, tickets).
+ * Home's To do tab: the one list of what waits for the owner, and the work that has not landed. Pure: no React, no DOM;
+ * it reads only what the page already fetches (state, the cleared history, tickets).
  */
-import type { Night, QueueItem, State, TicketRow } from "@sb-hub/contract";
-import { ago, EVERYTHING, folder, foldBehind, isScoped, landedShort, mapInScope, plural, queueView, scopeItems, seenKey, tkey, type FailedRow, type Scope, type Waits } from "./board.ts";
-import { nightWords } from "./history.ts";
-import { liveItems } from "./night.ts";
-import { OUTCOMES, statusLine, tallyStatus, workKept } from "./status.ts";
+import type { QueueItem, State, TicketRow } from "@sb-hub/contract";
+import { EVERYTHING, folder, foldBehind, landedShort, mapInScope, queueView, scopeItems, seenKey, tkey, type FailedRow, type Scope, type Waits } from "./board.ts";
+import { OUTCOMES, workKept } from "./status.ts";
 
 export type Unlanded = NonNullable<State["unlanded"]>[number];
 
@@ -34,14 +31,6 @@ export interface NotLanded {
 }
 
 export interface Home {
-  /** How the run is going, or how the last one ended, in one sentence. */
-  readonly sentence: string;
-  /** "live", "paused", "stopping" or "none": the tone of the sentence. */
-  readonly run: "live" | "paused" | "stopping" | "none";
-  /** The failed runs whose commit is kept and not on main: Run lists them first. */
-  readonly unlanded: readonly FailedRow[];
-  /** The other failed or stopped runs: they fell short, or someone stopped them. */
-  readonly short: readonly FailedRow[];
   readonly questions: Waits["questions"];
   /** Tickets only the owner can decide; one whose run is listed above is not repeated here. */
   readonly decisions: readonly TicketRow[];
@@ -53,45 +42,15 @@ export interface Home {
   readonly runs: readonly QueueItem[];
   /** Every ticket whose work sits on a branch and is not being worked on, newest first. */
   readonly notLanded: readonly NotLanded[];
-  /** `short` without the runs `notLanded` already shows. */
+  /** Branches of tickets the queue no longer holds: old work, kept apart so it does not bury today's. */
+  readonly oldBranches: readonly NotLanded[];
+  /** The failed or stopped runs `notLanded` does not already show. */
   readonly fellShort: readonly FailedRow[];
-  /** Nothing runs and nothing waits (design tickets aside): Home says so and offers Start a run. */
-  readonly quiet: boolean;
 }
 
-/** An item still at work: anything not queued and not ended. */
-const ENDED: ReadonlySet<string> = new Set(["done", "failed", "skipped"]);
-const atWork = (i: QueueItem): boolean => i.state !== "queued" && !ENDED.has(i.state);
 /** The hub_git.UNLANDED_REASONS that `queue/land` takes; with any other the ticket is still in the queue. */
 const LANDABLE: ReadonlySet<string> = new Set(["failed", "stopped", "done, but not on the session branch", "no queue item"]);
 const housekeeping = (i: QueueItem): boolean => i.kind === "job" && (i.close_off === true || i.hub === true);
-
-/** The run's counts, the same line as the Run head. */
-const counts = (items: readonly QueueItem[]): string => statusLine(tallyStatus(items)) || "nothing in it yet";
-
-/** The sentence and its tone, from the queue and the run records (null while nights load). */
-export function runSentence(state: State, nights: readonly Night[] | null): { sentence: string; run: Home["run"] } {
-  const id = state.queue.night;
-  const list = nights ?? [];
-  if (id === null || (id === undefined && queueView(state).running.length === 0 && queueView(state).next.length === 0)) {
-    const last = list.find((n) => n.state === "ended") ?? null;
-    // still loading: say only what the state itself says
-    if (nights === null) return { sentence: "No run is live.", run: "none" };
-    if (last === null) return { sentence: "No run is live, and none has ended yet.", run: "none" };
-    return { sentence: `No run is live. The last one, ${last.name}, ended ${ago(state.now, last.ended)}: ${nightWords(last.counts)}.`, run: "none" };
-  }
-  const items = liveItems(state.queue, state);
-  const rec = list.find((n) => n.id === id) ?? null;
-  const name = rec?.name ?? "The run";
-  if (rec?.state === "stopping") {
-    const left = items.filter(atWork).length;
-    return { sentence: `${name} is stopping: ${left > 0 ? `${plural(left, "ticket")} still at work` : "nothing still at work"}, nothing new starts.`, run: "stopping" };
-  }
-  if (state.queue.paused) {
-    return { sentence: `${name} is paused, so nothing new starts: ${counts(items)}.`, run: "paused" };
-  }
-  return { sentence: `${name} is going: ${counts(items)}.`, run: "live" };
-}
 
 /** Done runs the owner has not looked at, newest first, once each. */
 export function landedOf(state: State, seen: ReadonlySet<string>): QueueItem[] {
@@ -179,9 +138,8 @@ export function byOutcome(rows: readonly FailedRow[]): OutcomeGroup[] {
   return groups;
 }
 
-/** Everything Home shows. `w` is what waits (scopeWaits' answer when a project is picked), `scope` that pick. */
-export function homeOf(state: State, w: Waits, nights: readonly Night[] | null, scope: Scope = EVERYTHING): Home {
-  const { sentence, run } = runSentence(state, nights);
+/** Everything the To do tab shows. `w` is what waits (scopeWaits' answer when a project is picked), `scope` that pick. */
+export function homeOf(state: State, w: Waits, scope: Scope = EVERYTHING): Home {
   const rows = foldBehind(w.failed);
   // landed work the review judged partly or not met waits for you by its outcome; without one it sits under Landed
   const look = rows.filter((r) => landedShort(r.item) && r.item.outcome === undefined);
@@ -189,25 +147,17 @@ export function homeOf(state: State, w: Waits, nights: readonly Night[] | null, 
   const kept = (r: FailedRow): boolean => workKept(r.item);
   const done = scopeItems(scope, landedOf(state, new Set(state.seen)));
   const listed = new Set(w.failed.map((i) => i.key));
-  const short = failed.filter((r) => !kept(r));
-  const unlanded = failed.filter(kept);
-  const notLanded = notLandedOf(state, failed, unlanded, scope);
-  const shown = new Set(notLanded.filter((r) => r.run !== null).map((r) => r.id));
-  const anyAtWork = run === "live" || run === "stopping" || queueView(state).running.length > 0;
+  const branches = notLandedOf(state, failed, failed.filter(kept), scope);
+  const old = (r: NotLanded): boolean => r.reason === "no queue item" && r.run === null;
+  const shown = new Set(branches.filter((r) => r.run !== null).map((r) => r.id));
   return {
-    sentence,
-    run,
-    unlanded,
-    short,
-    notLanded,
-    fellShort: short.filter((r) => !shown.has(r.item.key)),
+    notLanded: branches.filter((r) => !old(r)),
+    oldBranches: branches.filter(old),
+    fellShort: failed.filter((r) => !kept(r) && !shown.has(r.item.key)),
     questions: w.questions,
     decisions: w.tickets.filter((t) => !listed.has(tkey(t))),
     landed: [...look, ...done.map((item) => ({ item, behind: [] }))],
     look: look.length,
     runs: [...w.failed, ...done],
-    // design tickets wait days, not minutes: as in the tab's count, they do not make the page busy. With a project
-    // picked the page sees only a part, so it never says that nothing waits at all.
-    quiet: !anyAtWork && run !== "paused" && w.count === 0 && notLanded.length === 0 && !isScoped(scope),
   };
 }

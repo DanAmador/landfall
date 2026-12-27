@@ -211,6 +211,8 @@ export function statusLine(c: Readonly<Partial<StatusCounts>>, only: readonly St
 
 /** The statuses of a run that ended: what History and the map head count. */
 export const ENDED_KINDS: readonly StatusKind[] = ["done", "landed", "short", "stopped"];
+/** The others: what is at work or still to come. */
+export const LIVE_KINDS: readonly StatusKind[] = STATUS_KINDS.filter((k) => !ENDED_KINDS.includes(k));
 
 /** A run as /api/runs tells it: its outcome and whether its work landed. A vault run nobody judged reads 'unknown'. */
 export function runStatus(r: Pick<Run, "outcome" | "landed_at">): { readonly kind: StatusKind | "unknown"; readonly words: string; readonly tone: StatusTone } {

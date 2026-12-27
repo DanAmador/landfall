@@ -6,9 +6,9 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { HistoryPage, NightsAnswer, State, addLinks, type QueueItem } from "@sb-hub/contract";
+import { HistoryPage, State, addLinks, type QueueItem } from "@sb-hub/contract";
 import { foldBehind, ticketIndex, waitsFor, withCleared } from "./board.ts";
-import { byOutcome, homeOf, runSentence, type Home } from "./home.ts";
+import { byOutcome, homeOf, type Home } from "./home.ts";
 
 const FIX = join(import.meta.dirname, "../../../contract/fixtures");
 const SCRIPTS = join(import.meta.dirname, "../../../../../scripts");
@@ -22,12 +22,11 @@ const real = (name: string): unknown => {
 };
 
 const state = (): State => State.parse(real("state.json"));
-const nights = NightsAnswer.parse(real("nights.json")).nights;
 const cleared = HistoryPage.parse(real("history.json")).items;
 
 function build(s: State): ReturnType<typeof homeOf> {
   const ix = ticketIndex([], s);
-  return homeOf(s, waitsFor(s, [], ix, new Set(s.seen)), nights);
+  return homeOf(s, waitsFor(s, [], ix, new Set(s.seen)));
 }
 
 /** What hub_git.unlanded_rows makes of these branches and items: called, not copied. */
@@ -37,20 +36,15 @@ function unlandedRows(scan: object[], items: object[]): State["unlanded"] {
 }
 
 describe("Home from the hub's recorded state", () => {
-  it("says the live run is paused, lists the open question, and nothing landed or stuck", () => {
+  it("lists the open question, and nothing landed or stuck", () => {
     const s = withCleared(state(), cleared);
     const h = build(s);
-    const live = nights.find((n) => n.id === s.queue.night);
-    expect(live?.name).toBeTruthy();
-    expect(h.run).toBe("paused");
-    expect(h.sentence).toBe(`${live?.name ?? ""} is paused, so nothing new starts: 6 next.`);
     // the open question needs you; the one answered a while ago does not
     expect(h.questions.filter(([, q]) => q.answer === null).map(([id, q]) => [id, q.q])).toEqual([["00000001", "Which port?"]]);
-    expect([...h.unlanded, ...h.short]).toEqual([]);
+    expect(h.fellShort).toEqual([]);
     // the cleared close-off job is housekeeping, the skipped one did not land
     expect(h.landed).toEqual([]);
     expect(h.notLanded).toEqual([]);
-    expect(h.quiet).toBe(false);
   });
 
   it("lists a ticket that ended done with its pictures, newest first, and drops it once seen", () => {
@@ -74,12 +68,10 @@ describe("Home from the hub's recorded state", () => {
     expect(keys(after.landed)).toEqual(["repo/one#2"]);
   });
 
-  it("counts the recorded night as the Run head does, and its landed ticket as landed, not as a run that fell short", () => {
+  it("puts a landed ticket the review judged partly met under that outcome, not under Landed", () => {
     const night = (name: string): unknown => JSON.parse(readFileSync(join(FIX, "night", name), "utf8"));
     const s = State.parse(addLinks("GET /api/state", night("state.json"), ctx));
-    const its = NightsAnswer.parse(night("nights.json")).nights;
-    const h = homeOf(s, waitsFor(s, [], ticketIndex([], s), new Set()), its);
-    expect(h.sentence).toBe(`${its[0]?.name ?? ""} is going: 1 done · 1 landed, need your look.`);
+    const h = homeOf(s, waitsFor(s, [], ticketIndex([], s), new Set()));
     // the review judged it partly met, so it waits under that outcome, not folded under Landed (ticket 056)
     expect(byOutcome(h.fellShort).map((g) => [g.title, keys(g.rows)])).toEqual([["Partly met", ["repo/one#1"]]]);
     expect([h.look, keys(h.landed).includes("repo/one#1")]).toEqual([0, false]);
@@ -101,16 +93,14 @@ describe("Home from the hub's recorded state", () => {
       { branch: "sb/one-4", state: "recheck", key: "repo/one#4" },
     ]);
     const h = build({ ...s, unlanded: rows });
-    expect(h.notLanded.map((r) => [r.key, r.reason, r.commits, r.canLand])).toEqual([
-      // no run of these is known here: the higher number is the newer ticket
-      ["repo/old#9", "no queue item", 5, true],
-      ["repo/one#4", "waiting", 1, false],
-      ["repo/one#2", "done, but not on the session branch", 2, true],
-      [null, "no queue item", 1, false],
-    ]);
+    const told = (rows: Home["notLanded"]): unknown[] => rows.map((r) => [r.key, r.reason, r.commits, r.canLand]);
+    // no run of these is known here: the higher number is the newer ticket
+    expect(told(h.notLanded)).toEqual([["repo/one#4", "waiting", 1, false], ["repo/one#2", "done, but not on the session branch", 2, true]]);
+    // the ones the queue no longer holds stand apart, so they never bury today's
+    expect(told(h.oldBranches)).toEqual([["repo/old#9", "no queue item", 5, true], [null, "no queue item", 1, false]]);
     // a project picked lists its own alone
-    const one = homeOf({ ...s, unlanded: rows }, waitsFor(s, [], ticketIndex([], s), new Set()), nights, { project: "other", map: "" });
-    expect(one.notLanded).toEqual([]);
+    const one = homeOf({ ...s, unlanded: rows }, waitsFor(s, [], ticketIndex([], s), new Set()), { project: "other", map: "" });
+    expect([...one.notLanded, ...one.oldBranches]).toEqual([]);
   });
 
   it("puts the ticket whose run moved last first, in the hub's recorded state of a failed and a waiting one", () => {
@@ -121,24 +111,8 @@ describe("Home from the hub's recorded state", () => {
       ["repo/one#1", "failed", 3, true, "repo/one#1"],
     ]);
     expect(h.fellShort).toEqual([]);
-    expect(h.quiet).toBe(false);
     const later: State = { ...s, queue: { ...s.queue, items: s.queue.items.map((i) => (i.key === "repo/one#1" ? { ...i, ended: (i.ended ?? 0) + 60 } : i)) } };
     expect(build(later).notLanded.map((r) => r.key)).toEqual(["repo/one#1", "repo/one#2"]);
-  });
-
-  it("with no run live and nothing waiting says how the last run ended and is quiet", () => {
-    const s = state();
-    const idle: State = { ...s, questions: {}, queue: { ...s.queue, night: null, paused: false, items: [] } };
-    const h = build(idle);
-    const last = nights.find((n) => n.state === "ended");
-    expect(h.run).toBe("none");
-    expect(h.sentence).toMatch(new RegExp(`^No run is live\\. The last one, ${(last?.name ?? "").replace(/[()]/g, "\\$&")}, ended .+ ago: 1 done\\.$`));
-    expect(h.runs).toEqual([]);
-    expect(h.quiet).toBe(true);
-    // with a project picked the page sees only a part of it all, so it never claims that nothing waits
-    expect(homeOf(idle, waitsFor(idle, [], ticketIndex([], idle), new Set()), nights, { project: "repo", map: "" }).quiet).toBe(false);
-    // the run records still loading: no claim about the last run
-    expect(runSentence(idle, null).sentence).toBe("No run is live.");
   });
 
   it("folds the tickets the hub itself stopped behind a failed one under it, and counts them once", () => {
@@ -155,14 +129,14 @@ describe("Home from the hub's recorded state", () => {
     const s = state();
     const failed: State = { ...s, questions: {}, queue: { ...s.queue, items } };
     const w = waitsFor(failed, [], ticketIndex([], failed), new Set());
-    const h = homeOf(failed, w, nights);
-    expect(h.short.map((r) => [r.item.key, r.behind.map((b) => b.key).sort()])).toEqual([["r/a#1", ["r/a#2", "r/a#3"]]]);
+    const h = homeOf(failed, w);
+    expect(h.fellShort.map((r) => [r.item.key, r.behind.map((b) => b.key).sort()])).toEqual([["r/a#1", ["r/a#2", "r/a#3"]]]);
     expect(w.count).toBe(1);
     expect(h.runs).toHaveLength(3);
     // its commit kept and not on main: finished but not landed, the fold with it
     const kept: State = { ...failed, queue: { ...failed.queue, items: items.map((i) => (i.key === "r/a#1" ? { ...i, commit: "89abcdef01234567", tree: "/t" } : i)) } };
-    const k = homeOf(kept, waitsFor(kept, [], ticketIndex([], kept), new Set()), nights);
-    expect([keys(k.unlanded), keys(k.short)]).toEqual([["r/a#1"], []]);
+    const k = homeOf(kept, waitsFor(kept, [], ticketIndex([], kept), new Set()));
+    expect([k.notLanded.map((r) => r.key), keys(k.fellShort)]).toEqual([["r/a#1"], []]);
     // the failed one looked at and gone: the tickets behind it keep rows of their own
     expect(foldBehind(items.filter((i) => i.key !== "r/a#1")).map((r) => r.item.key)).toEqual(["r/a#2", "r/a#3"]);
   }, 60_000); // it starts a real hub in python: ~3 s alone, past the 5 s default while check.py runs every suite at once

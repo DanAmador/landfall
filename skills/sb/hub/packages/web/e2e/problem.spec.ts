@@ -25,7 +25,7 @@ for (const [name, width, height] of [["375", 375, 812], ["1440", 1440, 900]] as 
     await page.request.post("/api/__short");
     try {
       await page.setViewportSize({ width, height });
-      await page.goto("/next/");
+      await page.goto("/next/?rt=todo");
       await page.getByTestId("home-landed").locator("summary").first().click();
       const row = page.getByTestId("home-list").locator("li[data-key='other/site#1']");
       const finish = row.getByRole("button", { name: "Finish it" });

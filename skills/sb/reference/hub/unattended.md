@@ -53,7 +53,7 @@ notifications use `notify-send`.
   rebuilds it at once. One that changes the hub (its server, the scripts `sbhub.py` imports, the templates it
   fills) waits until nothing a restart would cut runs: a ticket landing or rechecking, or its checks or hand-off
   running, in any repo; a worker of the hub's own repo; a Unity stage or a review anywhere. Every hub change that
-  lands meanwhile joins the same wait and they switch on in one build and one restart. The Run tab says
+  lands meanwhile joins the same wait and they switch on in one build and one restart. Home says
   `hub update waiting: N changes, switches on when X ends`. Reviews go on while it waits.
   After 20 minutes the restart goes first: no landing, Unity stage or review starts in any repo, and no worker in
   the hub's own, until it has gone (`Rebuild.first`; not while a worker of the hub's repo runs, which can take
@@ -68,7 +68,7 @@ notifications use `notify-send`.
   reads the log for 90 s for a `contract mismatch`. Its record is `$SB_HUB_HOME/hub-switch.json`. When the check
   fails the hub goes back to the previous build: a worktree of that commit in `$SB_HUB_HOME/hub-previous` (the main
   checkout's packages linked in, its page built), named in `$SB_HUB_HOME/hub-pinned.json`, which the service's
-  server and `sbhub.py serve` follow; the Run tab and Home say so. The next hub change that lands drops
+  server and `sbhub.py serve` follow; Home says so. The next hub change that lands drops
   the pin and tries the new code; to try it at once, delete `hub-pinned.json` and run `sbhub_service.sh restart`.
 - To keep one account out of a night, set the pool without it (`sbhub queue agents assembio`); an
   item already running there finishes.

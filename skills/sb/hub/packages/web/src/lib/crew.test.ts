@@ -82,9 +82,6 @@ describe("where an open ticket shows", () => {
   it("is beside the graph on Flow, and a sheet everywhere else", () => {
     expect(docks(readLink("?view=run&t=p%2Fa%231"))).toBe(true);
     expect(docks(readLink("?view=run&map=p%2Fa&t=p%2Fa%231"))).toBe(true);
-    for (const l of ["?view=run&rt=running&t=p%2Fa%231", "?view=home&t=p%2Fa%231", "?view=run&map=p%2Fa&mv=table&t=p%2Fa%231", "?view=run&t=p%3A%2Fdemo"]) expect(docks(readLink(l))).toBe(false);
-  });
-  it("opens the old sessions link on Running", () => {
-    expect(readLink("?view=sessions").rt).toBe("running");
+    for (const l of ["?rt=todo&t=p%2Fa%231", "?rt=queue&t=p%2Fa%231", "?view=history&t=p%2Fa%231", "?view=run&map=p%2Fa&mv=table&t=p%2Fa%231", "?view=run&t=p%3A%2Fdemo"]) expect(docks(readLink(l))).toBe(false);
   });
 });

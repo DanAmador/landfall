@@ -15,10 +15,10 @@ test.afterEach(async ({ request }) => {
 });
 
 test("a running bundle is one row; opened, it lists each ticket with its state", async ({ page }) => {
-  await page.goto("/next/?rt=running");
-  const running = page.getByTestId("run-running");
-  const row = running.getByTestId("bundle");
-  await expect(row).toHaveCount(1);
+  await page.goto("/next/?rt=maps");
+  const block = page.locator("li[data-key='demo/batch#1'][data-mark]");
+  await expect(block).toHaveCount(1);
+  const row = block.getByTestId("bundle");
   await expect(row.locator("summary")).toHaveText("batch trio · 3 tickets");
   const lines = row.getByTestId("bundle-ticket");
   await expect(lines.first()).toBeHidden(); // folded until opened
@@ -30,7 +30,7 @@ test("a running bundle is one row; opened, it lists each ticket with its state",
     await expect(lines.nth(n)).toHaveAttribute("data-state", state);
   }
   // none of the bundle's other tickets is a row of its own
-  await expect(running.locator("ul[aria-label='Running now'] > li[data-key^='demo/batch']")).toHaveCount(1);
+  await expect(page.locator("li[data-mark][data-key^='demo/batch#2'], li[data-mark][data-key^='demo/batch#3']")).toHaveCount(0);
 
   // a ticket's title opens its sheet, as any ticket's does
   if (SHOTS) {
@@ -48,13 +48,4 @@ test("a running bundle is one row; opened, it lists each ticket with its state",
   await expect(pair.locator("summary")).toHaveText("batch pair · 2 tickets");
   await pair.locator("summary").click();
   await expect(pair.getByTestId("bundle-ticket")).toHaveText([/Batch D\s*waiting/, /Batch E\s*waiting/]);
-
-  // the Run view's Maps tab draws the same one row
-  await page.goto("/next/?rt=maps");
-  const block = page.locator("li[data-key='demo/batch#1'][data-mark]");
-  await expect(block).toHaveCount(1);
-  await expect(page.locator("li[data-mark][data-key^='demo/batch#2'], li[data-mark][data-key^='demo/batch#3']")).toHaveCount(0);
-  await block.getByTestId("bundle").locator("summary").click();
-  await expect(block.getByTestId("bundle-ticket")).toHaveText([/Batch A\s*landed/, /Batch B\s*back in queue/, /Batch C\s*working/]);
-  if (SHOTS) await block.screenshot({ path: join(SHOTS, "bundle-run-view-390.png") });
 });

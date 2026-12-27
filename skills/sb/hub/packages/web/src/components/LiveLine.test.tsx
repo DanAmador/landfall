@@ -47,7 +47,7 @@ const app = (more: Record<string, unknown> = {}): string[] => {
     return Promise.resolve(input.startsWith("/api/state") ? json(stateWith(more)) : json({ ok: false }, 404));
   }));
   // the run opens on a card per map: the running ticket's box is inside its map
-  setLink({ view: "run", rt: "flow", fm: groupOf(recorded()) });
+  setLink({ view: "home", rt: "flow", fm: groupOf(recorded()) });
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
   return asked;
 };

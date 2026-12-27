@@ -16,13 +16,14 @@ import type { MapTicket } from "@sb-hub/contract";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { agentLabel, workerOf } from "@/lib/crew.ts";
 import { useMapRoutes } from "@/lib/hub.ts";
-import { setLink, useLink } from "@/lib/link.ts";
+import { setLink, useLink, type FlowShow } from "@/lib/link.ts";
 import { liveItems } from "@/lib/night.ts";
 import { NODE_H, NODE_W, type MapNode } from "@/lib/map.ts";
 import { atOnceOf, CLOCK_W, DONE_ID, focusOf, frozenInfo, HEAD, infoOf, nightGraph, spanOf, stageTip, type NightBox, type NightDone, type NightFold, type NightFoldable, type NightFrame, type NightMemo } from "@/lib/nightGraph.ts";
 import { roundedPath, chainOf, type Point } from "@/lib/layers.ts";
 import { mapCardGraph, nearCards, CARD_H, CARD_W, type MapCard, type MapCardGraph, type MapEdge } from "@/lib/mapCards.ts";
 import { collator, groupOf, HOUR_H, keptOf, LAYER_H, layerGraph, workOf, STEP_W, TAG_ASIDE, TAG_DOWN, TAG_H, TAG_UP, whoColour, type LayerBox, type LayerEdge, type LayerGraph, type LayerStep, type LayerTag, type Work } from "@/lib/nightGraphLayers.ts";
+import { flowPick, type FlowPick } from "@/lib/flowShow.ts";
 import { useGraphLayout } from "@/lib/layout.ts";
 import { IN_PHONE } from "@/lib/api.ts";
 import { useWheelZoom } from "@/lib/wheel.ts";
@@ -434,8 +435,35 @@ function showRunning(rf: Pick<ReactFlowInstance, "setCenter">, running: readonly
 
 const readingWords = (n: number): string => `Reading the links of ${String(n)} ${n === 1 ? "map" : "maps"}`;
 
+const SHOWS: readonly [FlowShow, string, string][] = [
+  ["work", "At work", "Maps with a ticket running, in its checks or in review"],
+  ["left", "Unfinished", "Maps with a ticket that is not done yet"],
+  ["all", "All", "Every map of this run, the finished ones too"],
+];
+/** Which of the run's maps the cards show, each choice with how many it has. */
+function ShowMaps({ pick, className }: { pick: FlowPick; className?: string }): React.JSX.Element {
+  return (
+    <div role="group" aria-label="Maps to show" className={cn("inline-flex h-8 items-center rounded-full border bg-card p-0.5 text-xs shadow-sm", className)}>
+      {SHOWS.map(([id, words, title]) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={pick.show === id}
+          title={title}
+          disabled={pick.maps[id].size === 0}
+          onClick={() => { setLink({ fs: id }); }}
+          className={cn("inline-flex h-full items-center gap-1.5 rounded-full px-3 whitespace-nowrap focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50", pick.show === id ? "bg-foreground text-background" : "hover:bg-accent")}
+        >
+          {words}
+          <span className="tabular-nums">{pick.maps[id].size}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** The graph's own bar: the way back up from one map, what runs now, and which maps show. */
-function GraphBar({ up, unread, running, linked, room, frames, hide, boxes, chips, folds }: { /** The open map's name, when a card opened it. */ up: string | null; /** Maps whose links are still on their way. */ unread: number; running: readonly Spot[]; linked: ReadonlySet<string>; room: () => Room; frames: readonly NightFrame[]; hide: (map: string) => void; boxes: readonly Spot[]; chips: React.JSX.Element; folds: React.JSX.Element | null }): React.JSX.Element {
+function GraphBar({ up, shows, unread, running, linked, room, frames, hide, boxes, chips, folds }: { /** The open map's name, when a card opened it. */ up: string | null; /** Which cards show; null where the choice is not there. */ shows: FlowPick | null; /** Maps whose links are still on their way. */ unread: number; running: readonly Spot[]; linked: ReadonlySet<string>; room: () => Room; frames: readonly NightFrame[]; hide: (map: string) => void; boxes: readonly Spot[]; chips: React.JSX.Element; folds: React.JSX.Element | null }): React.JSX.Element {
   const rf = useReactFlow();
   const off = frames.filter((f) => f.hidden).length;
   const pill = "inline-flex h-8 items-center gap-1.5 rounded-full border bg-card px-3 text-xs shadow-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
@@ -451,13 +479,14 @@ function GraphBar({ up, unread, running, linked, room, frames, hide, boxes, chip
           <span data-testid="open-map" className="max-w-72 truncate rounded-full bg-card px-2 text-sm leading-8 font-semibold">{up}</span>
         </>
       )}
-      {running.length > 0 && (
+      {shows !== null && <ShowMaps pick={shows} />}
+      {running.length > 0 && shows?.show !== "work" && (
         <button type="button" className={pill} onClick={() => { showRunning(rf, running, linked, room(), 300); }}>
           <IconFocusCentered className="size-3.5" aria-hidden />
           Show running
         </button>
       )}
-      {up === null && <Popover>
+      {up === null && shows === null && <Popover>
         <PopoverTrigger className={pill}>
           <IconFilter className="size-3.5" aria-hidden />
           Choose maps
@@ -620,7 +649,7 @@ const FRAME_PAD = 12;
  */
 export function NightGraphDown({ items: given, title, frozen, empty, ...rest }: NightGraphProps): React.JSX.Element | null {
   const wheel = useWheelZoom();
-  const { t: picked, fm } = useLink();
+  const { t: picked, fm, fs } = useLink();
   const { state, tickets, scope, ix } = useBoard();
   const wide = useWide();
   const live = liveItems(state.queue, state);
@@ -684,12 +713,15 @@ export function NightGraphDown({ items: given, title, frozen, empty, ...rest }: 
   }, [opened]);
   // a map picked in the sidebar is one map already: its steps, as before
   const cards = steps && scope.map === "" && opened === "";
+  // the live run's cards only: an ended run shows whole
+  const shows = useMemo(() => (cards && given === undefined ? flowPick(items.filter((i) => itemInScope(scope, i)), fs) : null), [cards, given, items, scope, fs]);
   const drawn = useMemo(() => {
-    const input = { items, maps: order ?? [], info, scope, hidden, atOnce, now: minute, kept };
-    if (cards) return { is: "cards" as const, g: mapCardGraph({ ...input, prev: memo.get(true) }) };
+    const on = shows === null || shows.show === "all" ? null : shows.maps[shows.show];
+    const input = { items: on === null ? items : items.filter((i) => on.has(groupOf(i))), maps: order ?? [], info, scope, hidden, atOnce, now: minute, kept };
+    if (cards) return { is: "cards" as const, g: mapCardGraph({ ...input, prev: memo.get(true), ...(shows?.show === "work" && { across: 2 }) }) };
     if (steps) return { is: "steps" as const, g: layerGraph({ ...input, prev: memo.get(true), ...(opened !== "" && { only: opened }) }) };
     return { is: "timeline" as const, g: nightGraph({ ...input, fold: true, open, prev: memo.get(false) }) };
-  }, [cards, steps, opened, items, order, info, scope, hidden, open, atOnce, minute, memo, kept]);
+  }, [cards, steps, opened, shows, items, order, info, scope, hidden, open, atOnce, minute, memo, kept]);
   const g = drawn.g;
   const boxes: readonly NightBox[] = drawn.is === "cards" ? NO_BOXES : drawn.g.boxes;
   useEffect(() => {
@@ -868,11 +900,11 @@ export function NightGraphDown({ items: given, title, frozen, empty, ...rest }: 
         {frozen !== undefined && <span className="text-xs font-normal text-muted-foreground" data-testid="run-counts">{g.line}</span>}
       </h2>
       {wide ? (
-        <div data-testid="night-graph" className={cn("flex min-h-96 w-full flex-col overflow-hidden rounded-xl border bg-card", frozen === undefined ? "h-[calc(100dvh-16.5rem)]" : "h-[calc(100dvh-17rem)]")}>
+        <div data-testid="night-graph" className={cn("flex min-h-96 w-full flex-col overflow-hidden rounded-xl border bg-card", frozen === undefined ? "h-[calc(100dvh-20.5rem)]" : "h-[calc(100dvh-17rem)]")}>
           <div ref={frame} className="min-h-0 flex-1">
           <ReactFlow
             {...wheel}
-            key={steps ? `steps:${opened}` : "timeline"}
+            key={steps ? `steps:${opened}:${shows?.show ?? ""}` : "timeline"}
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
@@ -897,7 +929,7 @@ export function NightGraphDown({ items: given, title, frozen, empty, ...rest }: 
           >
             <Background gap={24} />
             <GraphBar
-              up={up}
+              up={up} shows={shows}
               unread={unread} linked={linked}
               running={frozen === undefined ? running : []} room={room} frames={g.frames} hide={hide} boxes={spots} chips={chips}
               folds={drawn.is === "timeline" && drawn.g.foldable.length > 0 ? <FoldChips maps={drawn.g.foldable} toggle={toggle} /> : null}
@@ -907,16 +939,19 @@ export function NightGraphDown({ items: given, title, frozen, empty, ...rest }: 
             <Follow id={picked} />
             {people.length > 0 && <Hour h={60 * minuteH} />}
             <Controls showInteractive={false} />
-            <MiniMap
-              pannable
-              zoomable
-              ariaLabel="Overview of the run"
-              className="!bg-card"
-              style={{ width: 150, height: 100 }}
-              maskColor="color-mix(in oklab, var(--background) 70%, transparent)"
-              nodeColor={(n) => (n.type === "box" || n.type === "fold" || n.type === "card" ? ((n.data as { tint?: string }).tint ?? (n.data as { hue?: string }).hue ?? "var(--muted-foreground)") : n.type === "head" ? "var(--muted)" : "transparent")}
-              nodeStrokeWidth={0}
-            />
+            {/* the few maps at work are all in view: an overview of them says nothing new */}
+            {shows?.show !== "work" && (
+              <MiniMap
+                pannable
+                zoomable
+                ariaLabel="Overview of the run"
+                className="!bg-card"
+                style={{ width: 150, height: 100 }}
+                maskColor="color-mix(in oklab, var(--background) 70%, transparent)"
+                nodeColor={(n) => (n.type === "box" || n.type === "fold" || n.type === "card" ? ((n.data as { tint?: string }).tint ?? (n.data as { hue?: string }).hue ?? "var(--muted-foreground)") : n.type === "head" ? "var(--muted)" : "transparent")}
+                nodeStrokeWidth={0}
+              />
+            )}
           </ReactFlow>
           </div>
           {people.length > 0 && <Legend people={people} colourOf={colourOf} picked={chosen} pick={setWho} />}
@@ -924,7 +959,7 @@ export function NightGraphDown({ items: given, title, frozen, empty, ...rest }: 
       ) : layered ? (
         // everything tapped is at least 40 px high, and the project chips' counts are not faded below what reads
         <div ref={lists} className="flex scroll-mt-20 flex-col gap-3 [&_button]:min-h-10 [&_button>.opacity-70]:opacity-100">
-          {up === null ? chips : (
+          {up === null ? <>{chips}{shows !== null && <ShowMaps pick={shows} className="h-auto self-start rounded-full" />}</> : (
             <div className="flex items-center gap-2">
               <button type="button" className="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-4 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" onClick={() => { setLink({ fm: "", t: "" }); }}>
                 <IconArrowLeft className="size-4" aria-hidden />

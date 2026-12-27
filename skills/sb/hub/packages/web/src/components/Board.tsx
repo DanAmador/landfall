@@ -6,8 +6,7 @@ import type { RouteBody, State } from "@sb-hub/contract";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { sidebarTree } from "@/lib/sidebar.ts";
-import { itemInScope, itemProject, plural, projOf, queueView, scopeWaits, splitAgents, ticketIndex, waitsFor, withBlockers, withCleared } from "@/lib/board.ts";
-import { liveItems } from "@/lib/night.ts";
+import { itemProject, plural, projOf, queueView, scopeWaits, splitAgents, ticketIndex, waitsFor, withBlockers, withCleared } from "@/lib/board.ts";
 import { resetAt } from "@/lib/pace.ts";
 import { READONLY } from "@/lib/api.ts";
 import { useCleared, useHubState, useTickets, useWrites, type Outcome } from "@/lib/hub.ts";
@@ -22,9 +21,7 @@ import { BoardContext, type BoardData } from "./context.tsx";
 import { Breadcrumb, MenuButton, SidebarColumn, SidebarSheet, useOpenRest } from "./Sidebar.tsx";
 import { HistoryView } from "./HistoryView.tsx";
 import { HomeView } from "./HomeView.tsx";
-import { NowPanel } from "./NowPanel.tsx";
 import { SessionSheet } from "./SessionPanel.tsx";
-import { RunView } from "./RunView.tsx";
 import { DetailSheet } from "./TicketSheet.tsx";
 import { Toolbar } from "./Toolbar.tsx";
 
@@ -60,7 +57,7 @@ function openRow(ev: KeyboardEvent, el: HTMLElement | null): void {
   go?.click();
 }
 
-const VIEW_WORDS: Readonly<Record<View, string>> = { home: "Home", run: "Run", history: "History" };
+const VIEW_WORDS: Readonly<Record<View, string>> = { home: "Home", history: "History" };
 
 export function Board(): React.JSX.Element {
   const stateQ = useHubState();
@@ -94,13 +91,8 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
   const tree = sidebarTree(state, tickets, scope, openRest);
   const waits = scopeWaits(allWaits, scope, state);
   const alerts = waits.count;
-  // the projects with something waiting, counted before the page is narrowed, for Home's project chips
+  // the projects with something waiting, counted before the page is narrowed, for the To do tab's project chips
   const waitProjects = tally([...allWaits.failed, ...allWaits.done].map((i) => itemProject(i, ix.byKey.get(i.key))).concat(allWaits.tickets.map((t) => projOf(t.map))));
-  const counts: Readonly<Record<View, number>> = {
-    home: alerts,
-    run: liveItems(state.queue, state).filter((i) => i.state === "running" && itemInScope(scope, i)).length,
-    history: 0,
-  };
 
   const queueWrite: BoardData["queueWrite"] = async (route, body, done, opts) => {
     setBusy(true);
@@ -150,14 +142,14 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
     },
   };
 
-  // a new view starts at its top, not where the last one was scrolled to; a view's own jump (an old link to Home's
-  // list) runs after this and still wins
-  const shown = useRef(link.view);
+  // a new view or tab starts at its top, not where the last one was scrolled to
+  const at = `${link.view}:${link.rt}`;
+  const shown = useRef(at);
   useLayoutEffect(() => {
-    if (shown.current === link.view) return;
-    shown.current = link.view;
+    if (shown.current === at) return;
+    shown.current = at;
     window.scrollTo(0, 0);
-  }, [link.view]);
+  }, [at]);
 
   useEffect(() => {
     document.title = allWaits.count > 0 ? `(${String(allWaits.count)}) sb hub` : "sb hub";
@@ -173,7 +165,7 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
       } else if (typing || ev.metaKey || ev.ctrlKey || ev.altKey || document.querySelector("[role=dialog]:not([data-docked]), [data-row-menu]")) {
         return;
       } else if (ev.key === "/") {
-        // the search sits in Run's Queue tab: with none on the page, open that tab first
+        // the search sits in Home's Queue tab: with none on the page, open that tab first
         ev.preventDefault();
         // the tab can take a while to draw on a busy machine: look again for up to a second
         const focus = (n = 0): void => {
@@ -181,7 +173,7 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
           if (box) box.focus();
           else if (n < 40) setTimeout(() => { focus(n + 1); }, 25);
         };
-        if (!document.querySelector("input[data-find]")) setLink({ view: "run", rt: "queue" });
+        if (!document.querySelector("input[data-find]")) setLink({ view: "home", rt: "queue" });
         focus();
       } else if (ev.key >= "1" && ev.key <= String(VIEWS.length)) {
         const view = VIEWS[Number(ev.key) - 1];
@@ -229,14 +221,11 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
               {VIEWS.map((v) => (
                 <TabsTrigger key={v} value={v}>
                   {VIEW_WORDS[v]}
-                  {v === "home" ? (
-                    alerts > 0 && (
-                      <span className="min-w-5 rounded-full bg-destructive px-1.5 text-xs leading-5 font-medium text-white tabular-nums" aria-label={`${String(alerts)} waiting`}>
-                        {alerts}
-                      </span>
-                    )
-                  ) : (
-                    counts[v] > 0 && <span className="text-xs text-muted-foreground tabular-nums">{counts[v]}</span>
+                  {/* on Home its To do tab has the count */}
+                  {v === "home" && link.view !== "home" && alerts > 0 && (
+                    <span className="min-w-5 rounded-full bg-destructive px-1.5 text-xs leading-5 font-medium text-white tabular-nums" aria-label={`${String(alerts)} waiting`}>
+                      {alerts}
+                    </span>
                   )}
                 </TabsTrigger>
               ))}
@@ -255,9 +244,6 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
         <main className={cn("flex min-w-0 flex-1 flex-col gap-6 px-4 py-5 sm:px-6", down && "opacity-60")}>
           <Breadcrumb scope={scope} items={state.queue.items} />
           {down && <Offline lastOk={lastOk} why={why} />}
-          {/* Home says how the run goes in its own first line: the phone's Now panel there would push what needs you off the first screen */}
-          {/* Run has the queue and what runs in tabs of its own */}
-          {link.view === "history" && <NowPanel at="top" />}
           {state.queue_lock?.mine === false && (
             <div role="alert" className="flex items-center gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
               <IconAlertTriangle className="size-4 shrink-0" aria-hidden />
@@ -268,14 +254,10 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
           <TabsContent value="home" className="outline-none">
             <HomeView w={waits} projects={waitProjects} />
           </TabsContent>
-          <TabsContent value="run" className="flex flex-col gap-6 outline-none">
-            <RunView w={waits} />
-          </TabsContent>
           <TabsContent value="history" className="outline-none">
             <HistoryView />
           </TabsContent>
         </main>
-        {link.view !== "run" && <NowPanel at="side" />}
         </div>
       </Tabs>
       <SidebarSheet tree={tree} scope={scope} open={menu} onOpenChange={setMenu} />

@@ -75,7 +75,8 @@ interface Pair {
   holds: boolean;
 }
 
-export function mapCardGraph(input: WorkInput): MapCardGraph {
+/** `across`: how many cards side by side in a project whose maps wait for nothing; fewer keep a short list in one view. */
+export function mapCardGraph(input: WorkInput & { across?: number }): MapCardGraph {
   const { after, scoped, mapOrder, cardOf, frames, shown } = cardsOf(input);
   const items = [...shown].sort((a, b) => collator.compare(a.key, b.key));
   const byKey = new Map(items.map((i) => [i.key, i]));
@@ -175,7 +176,7 @@ export function mapCardGraph(input: WorkInput): MapCardGraph {
     let w = l.w;
     let bottom = HEAD + l.h;
     if (loose.length > 0) {
-      const across = Math.min(loose.length, Math.max(LOOSE_ACROSS, Math.floor((l.w + GAP) / (CARD_W + GAP))));
+      const across = Math.min(loose.length, Math.max(input.across ?? LOOSE_ACROSS, Math.floor((l.w + GAP) / (CARD_W + GAP))));
       let top = HEAD;
       w = Math.max(w, across * (CARD_W + GAP) - GAP);
       if (linked.length > 0) {

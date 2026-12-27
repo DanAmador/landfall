@@ -29,10 +29,10 @@ test("a running ticket's panel shows its worker live, and a steer is sent and sh
   expect(errors).toEqual([]);
 });
 
-test("the Live block shows the worker's session map: open on a wide screen, folded on a phone until tapped", async ({ page }) => {
+test("the Live block shows the worker's session map: open in a wide sheet, folded on a phone until tapped", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto("/next/?t=demo%2Fboard%235");
+  await page.goto("/next/?rt=todo&t=demo%2Fboard%235");
   const live = page.getByRole("dialog").getByRole("region", { name: "Live" });
   const map = live.getByTestId("live-map");
   await expect(map).toHaveAttribute("open", "");

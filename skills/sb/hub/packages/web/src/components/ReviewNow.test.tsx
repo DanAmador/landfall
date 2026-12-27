@@ -33,8 +33,8 @@ const app = (landed: number, posts: string[] = [], rt: "maps" | "flow" = "maps")
     }
     return Promise.resolve(input.startsWith("/api/state") ? json(stateWith(landed)) : json({ ok: false }, 404));
   }));
-  // the button drops down from Run's tabs, so every tab has it
-  setLink({ view: "run", rt });
+  // the button drops down from Home's tabs, so every tab has it
+  setLink({ view: "home", rt });
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
 };
 /** Opens the list the button is in. */

@@ -231,7 +231,7 @@ export function RunLine({ row, project, brief, land }: { row: FailedRow; project
   const main = finish ? "finish it" : land !== undefined ? "land" : own ? "outcome" : done ? "looks good" : open && st.action === "good enough" ? "good enough" : open && st.action === "land again" ? "land again" : again ? "run again" : "open";
   const reason = done ? "" : plainReason(i);
   const meta = (
-    <span className="shrink-0 text-muted-foreground">
+    <span className="min-w-0 text-muted-foreground sm:shrink-0">
       {i.outcome !== undefined && (
         <>
           <span data-outcome={i.outcome} className={cn("font-medium", TONE_TEXT[st.tone])}>{st.words}</span>
@@ -249,10 +249,11 @@ export function RunLine({ row, project, brief, land }: { row: FailedRow; project
     </span>
   );
   const line = (
-    <span className="flex min-w-0 items-baseline gap-1.5" title={reason || undefined}>
+    // on a phone the reason goes under the facts: beside them neither fits
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 sm:flex-nowrap" title={reason || undefined}>
       {meta}
-      {reason !== "" && <span className="text-muted-foreground">·</span>}
-      {reason !== "" && <span className={cn("min-w-0 truncate", st.tone === "bad" ? "text-destructive" : "text-warn")}>{reason}</span>}
+      {reason !== "" && <span className="hidden text-muted-foreground sm:inline">·</span>}
+      {reason !== "" && <span className={cn("line-clamp-2 min-w-0 sm:block sm:truncate", st.tone === "bad" ? "text-destructive" : "text-warn")}>{reason}</span>}
     </span>
   );
   return (

@@ -372,24 +372,15 @@ describe("open tickets", () => {
 describe("the page link", () => {
   it("keeps the view, the search and the open ticket, and leaves the defaults out", () => {
     const link = readLink("?view=queue&q=rope&project=sb&map=sb%2Fone&s=later&t=sb%2Fone%231");
-    expect(link).toEqual({ view: "run", rt: "queue", q: "rope", project: "sb", map: "sb/one", s: "later", t: "sb/one#1", run: "", night: "", fm: "", pic: "", range: "", out: "", pics: "", acct: "", model: "", sess: "", mv: "", ms: "", ts: "", tt: "", tp: "", sort: "", page: "" });
+    expect(link).toEqual({ view: "home", rt: "queue", q: "rope", project: "sb", map: "sb/one", s: "later", t: "sb/one#1", run: "", night: "", fm: "", fs: "", pic: "", range: "", out: "", pics: "", acct: "", model: "", sess: "", mv: "", ms: "", ts: "", tt: "", tp: "", sort: "", page: "" });
     expect(readLink(writeLink(link))).toEqual(link);
     const table = readLink("?map=sb%2Fone&mv=table&ts=queued&tt=task&tp=A&sort=-title&page=2");
     expect(table).toMatchObject({ mv: "table", ts: "queued", tt: "task", tp: "A", sort: "-title", page: "2" });
     expect(readLink(writeLink(table))).toEqual(table);
     expect(readLink("?mv=other").mv).toBe("");
     expect(readLink("").view).toBe("home");
-    // a link with no view that names something only Run shows still opens Run, as before Home (ticket 334)
-    expect(readLink("?rt=maps").view).toBe("run");
-    expect(readLink("?view=sessions").view).toBe("run");
-    expect(readLink("?project=sb").view).toBe("run");
-    expect(readLink("?t=sb%2Fone%231").view).toBe("home");
-    const home = { ...readLink(""), project: "sb" };
-    expect(readLink(writeLink(home)).view).toBe("home");
-    expect(readLink("?view=runs").view).toBe("run");
-    // the old Waits for you tab is Home's list now, a picked project included
-    expect(readLink("?view=waits").view).toBe("home");
-    expect(readLink("?view=waits&project=sb")).toMatchObject({ view: "home", project: "sb" });
+    // a picked project stays on the old Waits for you link
+    expect(readLink("?view=waits&project=sb")).toMatchObject({ view: "home", rt: "todo", project: "sb" });
     expect(writeLink(readLink("?view=bogus"))).toBe("");
   });
 });

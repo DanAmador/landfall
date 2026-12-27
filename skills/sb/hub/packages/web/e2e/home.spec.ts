@@ -1,6 +1,6 @@
 /**
- * Home (tickets 334, 347): the bare link opens it, it is the one list of what waits for you, old links still open Run,
- * the list and History, and on a phone the sentence and what needs you sit on the first screen. HOME_SHOTS=<folder> saves a picture at 375 and 1440 px.
+ * Home (tickets 334, 347; one page with Run since 2026-12-27): the bare link opens the run's flow, To do is the one list
+ * of what waits for you, old links open the tab that shows the same thing, and on a phone the list is on the first screen. HOME_SHOTS=<folder> saves a picture at 375 and 1440 px.
  */
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -13,16 +13,25 @@ test.beforeEach(async ({ request }) => {
 });
 
 const views = (page: Page) => page.getByRole("tablist", { name: "Views" });
+/** Home's own tabs. */
+const tab = (page: Page, name: RegExp) => page.getByRole("tablist", { name: "Run" }).getByRole("tab", { name });
+const TODO = "/next/?rt=todo";
 const shots = process.env.HOME_SHOTS ?? "";
 
-test("the bare link opens Home: the run's sentence, what needs you, what landed with its pictures, what has not landed", async ({ page }) => {
+test("the bare link opens Home on the run's flow, with what waits a count on its tab; To do lists it, with what landed and what has not", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("/next/");
+  await expect(views(page).getByRole("tab")).toHaveText([/^Home/, /^History/]);
   await expect(views(page).getByRole("tab", { name: /^Home/ })).toHaveAttribute("aria-selected", "true");
-  await expect(views(page).getByRole("tab").first()).toHaveText(/^Home/);
   const home = page.getByTestId("home");
-  await expect(home.getByTestId("home-sentence")).toHaveText(/ is going: .*\d+ running/);
+  await expect(tab(page, /^Flow/)).toHaveAttribute("aria-selected", "true");
+  await expect(home.getByTestId("night-graph")).toBeVisible();
+  await expect(home.getByTestId("home-list")).toHaveCount(0);
+  // who works is beside the graph and nowhere else, and the count of what waits is on one tab
+  await expect(home.getByTestId("crew")).toHaveCount(1);
+  await expect(page.getByLabel(/ waiting$/)).toHaveCount(1);
+  await tab(page, /^To do/).click();
   // what needs you: the open question with its answers, the failed runs
   const needs = home.getByTestId("home-list");
   await expect(needs.getByText("Ship the new board tonight?")).toBeVisible();
@@ -47,7 +56,7 @@ test("the bare link opens Home: the run's sentence, what needs you, what landed 
 
 test("Waits for you is grouped by outcome, each row with its words and next step; the rest do not wait", async ({ page, request }) => {
   await request.post("/api/__outcomes");
-  await page.goto("/next/");
+  await page.goto(TODO);
   const list = page.getByTestId("home").getByTestId("home-list");
   await expect(list.locator("section h2")).toHaveText(["Not landed", "Needs you", "Partly met", "Not met", "Failed", "Failed, no commit", "Failed, out of time", "Questions", "Tickets that need a decision", "Landed"]);
   const row = (key: string) => list.locator(`li[data-key='${key}']`);
@@ -65,10 +74,9 @@ test("Waits for you is grouped by outcome, each row with its words and next step
   }
   await list.getByRole("heading", { name: "Landed", exact: true }).click();
   await expect(row("other/site#3").getByRole("button", { name: "Mark finished" })).toBeVisible();
-  // the Run view keeps every ended run, with its outcome's words and its own next step
-  await page.goto("/next/?view=run");
+  // the queue map by map keeps every ended run, with its outcome's words and its own next step
+  await page.goto("/next/?rt=maps");
   const ran = (key: string) => page.locator(`li[data-key='${key}']`).first();
-  await page.getByRole("tab", { name: /^Maps/ }).click();
   // a project whose maps all finished is folded, and so is each finished map in it
   const night = page.getByRole("region", { name: "The night, map by map" });
   for (const fold of ["demo", "Finished, nothing left to run"]) await night.locator("summary", { hasText: fold }).first().click();
@@ -86,15 +94,14 @@ test("Waits for you is grouped by outcome, each row with its words and next step
 
 const pictureSizes = [["home-1440.png", 1440, 900], ["home-375.png", 375, 812]] as const;
 
-test("three tabs; each waiting ticket once; tickets behind a failed one fold under it; one button a row, the rest in its menu", async ({ page, request }) => {
+test("each waiting ticket once; tickets behind a failed one fold under it; one button a row, the rest in its menu", async ({ page, request }) => {
   await request.post("/api/__behind");
-  await page.goto("/next/");
-  await expect(views(page).getByRole("tab")).toHaveText([/^Home/, /^Run/, /^History/]);
+  await page.goto(TODO);
   const home = page.getByTestId("home");
   const list = home.getByTestId("home-list");
   await expect(list.locator("section h2")).toHaveText(["Not landed", "Fell short", "Questions", "Tickets that need a decision", "Landed"]);
-  // the count is on Home's tab: four rows and a question, not the two tickets that only wait
-  await expect(views(page).getByRole("tab", { name: /^Home/ })).toContainText("5");
+  // the count is on the list's tab: four rows and a question, not the two tickets that only wait
+  await expect(tab(page, /^To do/)).toContainText("5");
 
   // the folded rows are in the page too, so a title shown twice anywhere on Home fails here
   for (const title of ["Draw the header", "Batch A", "Batch B", "Batch C", "Fix the sheet's focus", "Check the shop's checkout", "Decide the colour scheme", "Pick the shop's fonts", "Show who runs what"]) {
@@ -136,63 +143,34 @@ test("three tabs; each waiting ticket once; tickets behind a failed one fold und
   await menu.getByRole("menuitem", { name: "Set aside" }).click();
   await expect(batch).toHaveCount(0);
   await expect(home.getByText("Batch B")).toHaveCount(0);
-  await expect(views(page).getByRole("tab", { name: /^Home/ })).toContainText("4");
+  await expect(tab(page, /^To do/)).toContainText("4");
 });
 
-test("an old link to Waits for you opens Home, scrolled to its list", async ({ page, request }) => {
-  await request.post("/api/__behind");
-  // a phone's first screen: the list starts under the run's card, so the page has to move to reach it
-  await page.setViewportSize({ width: 375, height: 600 });
-  await page.goto("/next/?view=waits");
-  await expect(views(page).getByRole("tab", { name: /^Home/ })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("home-list").getByText("Batch A", { exact: true })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
-  // its top is on the screen, below the header that stays, not under it
-  const top = await page.getByTestId("home-list").evaluate((el) => el.getBoundingClientRect().top);
-  const header = await page.locator("header").first().evaluate((el) => el.getBoundingClientRect().bottom);
-  expect(top).toBeGreaterThanOrEqual(header - 1);
-  expect(top).toBeLessThan(300);
-});
-
-test("old links keep their views: ?view=run, ?rt=maps, ?view=waits, ?view=history; Home's tab goes back", async ({ page }) => {
-  await page.goto("/next/?view=run");
-  await expect(views(page).getByRole("tab", { name: /^Run/ })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("run-head")).toBeVisible();
-  await page.goto("/next/?rt=maps");
-  await expect(views(page).getByRole("tab", { name: /^Run/ })).toHaveAttribute("aria-selected", "true");
-  await page.goto("/next/?view=waits");
-  await expect(views(page).getByRole("tab", { name: /^Home/ })).toHaveAttribute("aria-selected", "true");
+test("old links open the tab that shows the same thing; Home's tab goes back to the flow", async ({ page }) => {
+  for (const [q, name] of [["?view=run", /^Flow/], ["?view=sessions", /^Flow/], ["?rt=running", /^Flow/], ["?rt=maps", /^Queue/], ["?view=queue", /^Queue/], ["?view=waits", /^To do/]] as const) {
+    await page.goto(`/next/${q}`);
+    await expect(views(page).getByRole("tab", { name: /^Home/ }), q).toHaveAttribute("aria-selected", "true");
+    await expect(tab(page, name), q).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("run-head"), q).toBeVisible();
+  }
   await page.goto("/next/?view=history");
   await expect(views(page).getByRole("tab", { name: /^History/ })).toHaveAttribute("aria-selected", "true");
   await views(page).getByRole("tab", { name: /^Home/ }).click();
   await expect(page).toHaveURL(/\/next\/$/);
-  await expect(page.getByTestId("home-sentence")).toBeVisible();
+  await expect(page.getByTestId("night-graph")).toBeVisible();
 });
 
-test("picking a map on Home opens it in Run", async ({ page }) => {
-  await page.goto("/next/");
-  await page.keyboard.press("Control+k");
-  await page.getByPlaceholder("Type a command").fill("map demo/board");
-  await page.getByRole("option", { name: /demo\/board/ }).first().click();
-  await expect(views(page).getByRole("tab", { name: /^Run/ })).toHaveAttribute("aria-selected", "true");
-  await expect(page).toHaveURL(/view=run/);
-});
-
-test("on a phone the sentence and what needs you are on the first screen", async ({ page }) => {
+test("on a phone To do starts with its first row on the first screen", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto("/next/");
-  const sentence = page.getByTestId("home-sentence");
-  const needs = page.getByTestId("home-list");
+  await page.goto(TODO);
   // work not landed is listed first, so it is what the first screen holds; the question follows it
-  const first = needs.getByTestId("home-not-landed").locator("li[data-key]").first();
+  const first = page.getByTestId("home-not-landed").locator("li[data-key]").first();
   await expect(first).toBeVisible();
-  await expect(sentence).toHaveText(/^Night of /);
-  const s = await sentence.boundingBox();
   const q = await first.boundingBox();
-  expect(s).not.toBeNull();
-  expect(q).not.toBeNull();
   expect((q?.y ?? 9999) + (q?.height ?? 0)).toBeLessThanOrEqual(812);
-  expect((s?.y ?? 9999) + (s?.height ?? 0)).toBeLessThanOrEqual(812);
+  // no word of a row runs past the screen
+  const past = await page.getByTestId("home-list").locator("li span").evaluateAll((all) => all.filter((e) => e.checkVisibility() && e.getBoundingClientRect().right > window.innerWidth + 0.5).map((e) => e.textContent));
+  expect(past).toEqual([]);
 });
 
 test("with nothing running and nothing waiting Home says so and offers Start a run", async ({ page, request }) => {
@@ -200,9 +178,11 @@ test("with nothing running and nothing waiting Home says so and offers Start a r
   await page.goto("/next/");
   await request.post("/api/__idle");
   await page.reload();
-  await expect(page.getByTestId("home-sentence")).toHaveText(/^No run is live\./);
-  await expect(page.getByText("Nothing is running and nothing waits for you.")).toBeVisible();
-  await expect(page.getByTestId("home-start")).toBeEnabled();
+  await expect(page.getByTestId("run-head")).toContainText("No run is live");
+  await expect(page.getByTestId("run-start")).toBeEnabled();
+  await expect(page.getByLabel(/ waiting$/)).toHaveCount(0);
+  await tab(page, /^To do/).click();
+  await expect(page.getByText("Nothing waits for you.")).toBeVisible();
   if (shots !== "") await page.screenshot({ path: join(shots, "home-quiet-1440.png") });
 });
 
@@ -254,7 +234,7 @@ test("the search menu offers Ask under whatever matches, and alone when nothing 
     const more = Array.from({ length: 18 }, (_, n) => ({ ...rows[0], num: 100 + n, title: "The board shows work that has not landed, with why" }));
     await route.fulfill({ response: res, json: [...rows, ...more] });
   });
-  await page.goto("/next/?view=run");
+  await page.goto(TODO);
   await expect(page.getByTestId("run-head")).toBeVisible();
   await page.keyboard.press("Control+k");
   const search = page.getByPlaceholder("Type a command");

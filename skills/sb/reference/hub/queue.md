@@ -210,7 +210,7 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   `waits: the hub could not start it: <error>`. No try is spent on it, because a hub error is not the ticket's fault.
   The same error in one repo's step three passes in a row **holds that repo**: nothing new starts there, its
   queued items show `waits: the hub could not <step>: <error>` (wait kind `hub`), `queue.repo_holds` names it on
-  the Run tab, and one question goes to Home. **Retry** lifts the hold and the next pass tries again;
+  Home, and one question goes to its To do tab. **Retry** lifts the hold and the next pass tries again;
   a hub restart lifts every hold too. An error outside any repo still ends the pass and reaches the whole-pass
   handler (three in a row: restart onto newer code, or tell the owner).
 - **Review that cannot start**: the landed commit stays on its branch, unreviewed, and the ticket ends `failed` with

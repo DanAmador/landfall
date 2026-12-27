@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-// Run's Flow tab: the graph with one panel beside it, which lists the agents or shows the open ticket.
+// Home's Flow tab: the graph with one panel beside it, which lists the agents or shows the open ticket.
 test.beforeEach(async ({ request }) => {
   await request.post("/api/__restore");
 });
@@ -161,7 +161,7 @@ for (const scheme of ["light", "dark"] as const) {
     const { default: AxeBuilder } = await import("@axe-core/playwright");
     await request.post("/api/__many");
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
-    await page.goto("/next/?view=run&fm=shop%2Fcatalogue");
+    await page.goto("/next/?fs=all&fm=shop%2Fcatalogue");
     const g = page.getByTestId("night-graph");
     const legend = g.getByRole("group", { name: "Who worked" });
     await expect(legend.getByRole("button")).toHaveText([/^main/, /^spare/, /^agy/]);
@@ -242,6 +242,7 @@ test.describe("the run opens on one card per map", () => {
       const { default: AxeBuilder } = await import("@axe-core/playwright");
       await request.post("/api/__many");
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await page.setViewportSize({ width: 1440, height: 1100 }); // a picked ticket and the tags above it stay in view together
       await page.goto("/next/?view=run&fm=shop%2Fbasket");
       const g = page.getByTestId("night-graph");
       const tag = (name: string) => g.getByTestId("map-tag").filter({ hasText: name });
@@ -306,7 +307,7 @@ test.describe("the run opens on one card per map", () => {
       await request.post("/api/__many");
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
       await page.setViewportSize({ width: 1440, height: 1500 }); // tall enough that the whole run opens in view
-      await page.goto("/next/?view=run");
+      await page.goto("/next/?fs=all");
       const g = page.getByTestId("night-graph");
       await expect(g.getByTestId("map-card")).toHaveCount(12);
       await expect(card(page, "shop/basket")).toContainText("Basket");
@@ -369,7 +370,7 @@ test.describe("at 375 px the run goes from maps to steps to a ticket", () => {
       await request.post("/api/__many");
       await request.post("/api/__windows"); // the hub sends these once it has sampled
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
-      await page.goto("/next/?view=run");
+      await page.goto("/next/?fs=all");
       const cards = list(page).getByTestId("map-card");
       await expect(cards).toHaveCount(12);
       await expect(page.getByTestId("models-button")).toBeVisible();

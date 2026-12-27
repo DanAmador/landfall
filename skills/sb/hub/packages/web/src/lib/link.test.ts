@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readLink, writeLink } from "./link.ts";
 
 describe("the map opened in the run's graph (fm)", () => {
-  it("a link keeps it, and opens Run", () => {
+  it("a link keeps it, on Home", () => {
     const l = readLink("?fm=p%2Fa");
-    expect([l.view, l.fm]).toEqual(["run", "p/a"]);
+    expect([l.view, l.fm]).toEqual(["home", "p/a"]);
     expect(readLink(writeLink(l))).toEqual(l);
     const past = readLink("?view=history&night=n1&fm=p%2Fa");
     expect(readLink(writeLink(past))).toEqual(past);
@@ -25,12 +25,12 @@ describe("the map opened in the run's graph (fm)", () => {
     it("opening a map and going back up are steps Back returns from; the page's own settling is not", async () => {
       const { setLink } = await import("./link.ts");
       setLink({ fm: "p/a" });
-      expect(push).toHaveBeenLastCalledWith(null, "", "/next/?view=run&fm=p%2Fa");
+      expect(push).toHaveBeenLastCalledWith(null, "", "/next/?fm=p%2Fa");
       setLink({ fm: "" });
       expect(push).toHaveBeenCalledTimes(2);
       setLink({ fm: "p/b" }, true);
       expect(push).toHaveBeenCalledTimes(2);
-      expect(replace).toHaveBeenLastCalledWith(null, "", "/next/?view=run&fm=p%2Fb");
+      expect(replace).toHaveBeenLastCalledWith(null, "", "/next/?fm=p%2Fb");
     });
 
     it("another view, run, project or map starts at the cards; a ticket keeps the open map", async () => {
@@ -47,5 +47,20 @@ describe("the map opened in the run's graph (fm)", () => {
         expect(last()).not.toContain("fm=");
       }
     });
+  });
+});
+
+describe("the old Run view's links", () => {
+  it("land on the Home tab that shows the same thing now", () => {
+    const at = (q: string): string[] => { const l = readLink(q); return [l.view, l.rt]; };
+    for (const q of ["", "?view=run", "?view=runs", "?view=sessions", "?rt=running", "?project=sb"]) expect(at(q), q).toEqual(["home", "flow"]);
+    expect(at("?view=waits")).toEqual(["home", "todo"]);
+    expect(at("?view=queue")).toEqual(["home", "queue"]);
+    expect(at("?rt=maps")).toEqual(["home", "maps"]);
+    expect(at("?view=history")).toEqual(["history", "flow"]);
+  });
+  it("keeps which maps the flow shows, and drops a word it does not know", () => {
+    expect(writeLink(readLink("?fs=all"))).toBe("?fs=all");
+    expect(readLink("?fs=other").fs).toBe("");
   });
 });

@@ -26,7 +26,7 @@ test("Open the run on a landed ticket on Home shows its title and report, surviv
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
 
-  await page.goto("/next/");
+  await page.goto("/next/?rt=todo");
   const landed = page.getByTestId("home-landed");
   await landed.getByRole("heading", { name: "Landed", exact: true }).click();
   await expect(landed.getByText("Show who runs what")).toBeVisible();
@@ -46,15 +46,15 @@ test("Open the run on a landed ticket on Home shows its title and report, surviv
   await page.reload();
   await expect(page.getByRole("region", { name: "Run", exact: true }).getByRole("heading", { name: "Show who runs what" })).toBeVisible();
 
-  // Done runs are still marked seen when opened, so it leaves Home's landed list
-  await page.goto("/next/");
+  // Done runs are still marked seen when opened, so it leaves the landed list
+  await page.goto("/next/?rt=todo");
   await expect(page.getByTestId("home").getByText("Check the shop's checkout")).toBeVisible();
   await expect(page.getByTestId("home-landed")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
 test("Open the run on a failed ticket on Home opens the run and keeps the ticket on Home when going back", async ({ page }) => {
-  await page.goto("/next/");
+  await page.goto("/next/?rt=todo");
   const needs = page.getByTestId("home-list");
   const failedRow = needs.getByRole("listitem").filter({ hasText: "Check the shop's checkout" });
   await expect(failedRow).toBeVisible();

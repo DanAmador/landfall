@@ -4,15 +4,15 @@ import type { QueueItem } from "@sb-hub/contract";
 import { itemMapKey, mapTitle, plural } from "@/lib/board.ts";
 import { Fold, SectionTitle } from "./bits.tsx";
 import { useBoard } from "./context.tsx";
-import { CheckLine, runningOf } from "./NowRunning.tsx";
+import { CheckLine, inChecks } from "./NowRunning.tsx";
 import { MapReview } from "./RunControls.tsx";
 
 /** More tickets than this and each map folds its own: the maps and their review buttons stay on one screen. */
 const LONG = 8;
 
 export function InChecks(): React.JSX.Element | null {
-  const { state, ix, scope, tickets } = useBoard();
-  const { between } = runningOf(state, ix, scope);
+  const { state, scope, tickets } = useBoard();
+  const between = inChecks(state, scope);
   if (between.length === 0) return null;
   const maps = new Map<string, QueueItem[]>();
   for (const i of between) maps.set(itemMapKey(i), [...(maps.get(itemMapKey(i)) ?? []), i]);
