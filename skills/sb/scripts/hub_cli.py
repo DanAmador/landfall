@@ -23,6 +23,7 @@ import hub_events
 import sbinbox
 import sbqueue
 import hub_base
+import hub_project
 
 
 class TrailEntry(TypedDict):
@@ -1348,6 +1349,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     add("take", ("key", {}), ("--agent", {}))
     add("done", ("key", {}), ("--agent", {}), ("--note", {}), ("--wait", {"type": float, "default": 900.0}))
     add("review-now", ("--map", {}))
+    add("project", ("action", {"choices": ("check",)}), ("folder", {}))
     add("trust", ("project", {}))
     add("untrust", ("project", {}))
     add("hook", ("--event", {}))
@@ -1379,6 +1381,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("sbhub compiled: name the compile command after --", file=sys.stderr)
             return 2
         return hub_run.record_compile(a.file, held)
+    if a.cmd == "project":
+        try:
+            project = hub_project.load_project(Path(a.folder).resolve())
+        except hub_project.ProjectError as error:
+            print(error, file=sys.stderr)
+            return 1
+        print(json.dumps(project, indent=2) if project is not None else "No committed project file")
+        return 0
     if a.cmd in ("trust", "untrust"):
         return cmd_trust(a, a.cmd == "trust")
     if a.cmd == "ask":
