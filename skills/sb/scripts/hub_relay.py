@@ -44,8 +44,7 @@ SSH = ("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "Ser
        "-o", "ServerAliveCountMax=12")
 # reads relay_worker.py from the connection and runs it: no quote inside, so PowerShell, cmd and sh pass it on alike
 BOOT = '{} -c "import sys;exec(sys.stdin.buffer.read(int(sys.stdin.buffer.readline())))"'
-RELAYED_ENV = ("SB_HUB_AGENT", "SB_HUB_PARENT", "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
-               "SB_HUB_UNITY")
+RELAYED_ENV = ("SB_HUB_AGENT", "SB_HUB_PARENT", "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW")
 LOST = "relay_lost"  # the log line of a run its computer failed
 ANSWER_STALE = 300  # seconds after which an old answer says nothing: the computer may sleep by now
 HOLDS = (60, 120, 300, 600)  # seconds a computer rests after each failure in a row
@@ -62,8 +61,7 @@ or a note names (a path with `{vault}` or from `wiki/` or `wayfinder/`), never o
 A note for your map's research folder: write it in your run folder, then `{sbmap} vault put <that file> <name>.md`. Only `N.md`, `N-progress.md` and `N-media/`
 come back from your run folder (N your ticket's number). Commit as you go: each commit goes to the hub at once. Packages are not installed in this fresh folder: install what the
 repo's lockfile names when you need it. The hub's tools and the owner's live messages do not reach you here. The hub's
-own checks run on the hub's Mac after you end. When `SB_EDITOR_FOLDER` is set, it is this computer's copy of the project
-for the Unity editor, and it is only for reading: never write, build or run anything in it.
+own checks run on the hub's Mac after you end.
 """
 _READ: dict[str, tuple[float, dict[str, dict[str, Any]]]] = {}  # machines.json -> (its mtime, what it says)
 _ANSWERS: dict[str, tuple[float, bool]] = {}  # host -> (when it was tried, whether it answered)
@@ -175,21 +173,6 @@ def why_not(repo: str | os.PathLike[str]) -> str | None:
     return None
 
 
-def main_folder(tree: str | os.PathLike[str]) -> str:
-    """The checkout a worktree belongs to (`machines.json` knows a project by it)."""
-    common = os.path.realpath(relay_worker.git(str(tree), "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    return common[:-5] if common.endswith("/.git") else common
-
-
-def editor_folder(machine: Mapping[str, Any], tree: str | os.PathLike[str]) -> str | None:
-    """The editor folder recorded on `machine` for the project of `tree` (hub_devices.set_editor), or None."""
-    recorded = machine.get("editors")
-    if not isinstance(recorded, dict) or not recorded:
-        return None
-    want = main_folder(tree)
-    return next((str(f) for r, f in recorded.items() if f and os.path.realpath(os.path.expanduser(str(r))) == want), None)
-
-
 def job_command(machine: Mapping[str, Any], brief: str, tree: str | os.PathLike[str], claude: Sequence[str], guard_tools: str,
                 env: Mapping[str, str], log: str | os.PathLike[str], nums: Sequence[int], tickets: Sequence[str],
                 sbmap: Sequence[str], vault: str | os.PathLike[str], base: str | None = None) -> list[str]:
@@ -198,14 +181,10 @@ def job_command(machine: Mapping[str, Any], brief: str, tree: str | os.PathLike[
     why = why_not(tree)
     if why:
         raise ValueError("this project cannot run on {}: {}".format(machine["name"], why))
-    sent = {k: env[k] for k in RELAYED_ENV if env.get(k)}
-    folder = editor_folder(machine, tree)
-    if folder:
-        sent["SB_EDITOR_FOLDER"] = folder
     f = _job_file(log)
     f.write_text(json.dumps({"machine": dict(machine), "tree": str(tree), "folder": env["SB_HUB_RUN"],
                              "brief": brief + NOTE.format(name=machine["name"], host=machine["host"], sbmap=" ".join(sbmap), vault=vault), "claude": list(claude), "guard_tools": guard_tools,
-                             "env": sent,
+                             "env": {k: env[k] for k in RELAYED_ENV if env.get(k)},
                              "nums": list(nums), "tickets": list(tickets), "sbmap": list(sbmap), "vault": str(vault),
                              "research": env.get("SB_HUB_RESEARCH"), "base": base}, indent=1), encoding="utf-8")
     return [sys.executable, str(Path(__file__).resolve()), "run", str(f)]
@@ -281,7 +260,8 @@ def talk(spec: Mapping[str, Any], p: subprocess.Popen[bytes], log: IO[bytes], ra
     assert p.stdin and p.stdout
     tree, folder, nums = str(spec["tree"]), Path(spec["folder"]), list(spec["nums"])
     git = relay_worker.git
-    repo, slug = slug_of(main_folder(tree), os.path.realpath(tree))
+    common = os.path.realpath(git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    repo, slug = slug_of(common[:-5] if common.endswith("/.git") else common, os.path.realpath(tree))
     scratch = Path(git(tree, "rev-parse", "--path-format=absolute", "--git-path", "sb-relay"))
     loose: list[str] = []
     head, wip = relay_worker.snapshot(tree, str(scratch) + ".index", loose)

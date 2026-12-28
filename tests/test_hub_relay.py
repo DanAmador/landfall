@@ -16,11 +16,9 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills" / "sb" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import hub_devices  # noqa: E402
 import hub_git  # noqa: E402
 import hub_relay  # noqa: E402
 import hub_run  # noqa: E402
-import hub_unity  # noqa: E402
 import hub_usage  # noqa: E402
 import relay_vault  # noqa: E402
 import relay_worker  # noqa: E402
@@ -80,10 +78,10 @@ class RelayCase(unittest.TestCase):
         self.env = {**os.environ, "SB_RELAY_CLAUDE": str(claude), "OWNER_TOKEN": "hidden"}
         self.home = self.root / "there"
 
-    def job(self, brief="Build it.", command=THERE, base=None, machine=None, env=None):
-        machine = {**(machine or {"name": "laptop", "host": "me@laptop"}), "command": command, "home": str(self.home)}
+    def job(self, brief="Build it.", command=THERE, base=None):
+        machine = {"name": "laptop", "host": "me@laptop", "command": command, "home": str(self.home)}
         return hub_relay.job_command(machine, brief, self.tree, ["-p", "--model", "sonnet"], "Bash",
-                                     {"SB_HUB_RUN": str(self.folder), "SB_HUB_AGENT": "repo/map#7", **(env or {})},
+                                     {"SB_HUB_RUN": str(self.folder), "SB_HUB_AGENT": "repo/map#7"},
                                      self.folder / "7.log", [7], ["repo/map#7"], [sys.executable, str(self.said)], self.vault, base)
 
     def go(self, worker, brief="Build it."):
@@ -92,37 +90,6 @@ class RelayCase(unittest.TestCase):
             code = subprocess.run(self.job(brief), stdout=log, stderr=log, env={**self.env, "WORKER": worker},
                                   timeout=LONG).returncode
         return code, (self.folder / "7.log").read_text()
-
-    def test_a_unity_projects_worker_there_is_refused_unity_by_the_guard(self):
-        env: dict[str, str] = {}
-        hub_unity.UnityKind.worker_brief(None, {}, env)  # what the hub sets for a Unity project's ticket
-        self.env.pop("SB_HUB_UNITY", None)
-        worker = """
-hook = json.load(open(sys.argv[sys.argv.index("--settings") + 1]))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-for line in ("unity command editor status", "unity.exe command editor play", "'C:\\\\Unity\\\\Unity.exe' -batchmode"):
-    r = subprocess.run(hook, shell=True, input=json.dumps({"tool_name": "Bash", "tool_input": {"command": line}, "cwd": os.getcwd()}),
-                       capture_output=True, text=True)
-    said = json.loads(r.stdout or "{}").get("hookSpecificOutput", {})
-    assert said.get("permissionDecision") == "deny" and "is refused for a ticket worker" in said["permissionDecisionReason"], (line, r.stdout, r.stderr)
-"""
-        with open(self.folder / "7.log", "wb") as log:
-            code = subprocess.run(self.job(env=env), stdout=log, stderr=log, env={**self.env, "WORKER": worker},
-                                  timeout=LONG).returncode
-        self.assertEqual(code, 0, (self.folder / "7.log").read_text())
-
-    def test_a_run_there_is_told_the_recorded_editor_folder_and_none_when_none_is_recorded(self):
-        hub = self.root / "hub"
-        hub.mkdir()
-        hub_relay.config(hub).write_text(json.dumps({"laptop": {"host": "me@laptop", "repos": [str(self.repo)]}}))
-        self.env.pop("SB_EDITOR_FOLDER", None)
-        for folder in (None, "C:\\Dev\\sk4te"):
-            if folder:
-                hub_devices.set_editor(hub, "laptop", str(self.repo), folder)
-            worker = "assert os.environ.get('SB_EDITOR_FOLDER') == {!r} and 'only for reading' in brief".format(folder)
-            with open(self.folder / "7.log", "wb") as log:
-                code = subprocess.run(self.job(machine=hub_relay.machine_for(hub, self.repo)), stdout=log, stderr=log,
-                                      env={**self.env, "WORKER": worker}, timeout=LONG).returncode
-            self.assertEqual(code, 0, (self.folder / "7.log").read_text())
 
     def head(self):
         return sh("git", "rev-parse", "HEAD", cwd=self.tree)

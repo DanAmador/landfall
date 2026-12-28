@@ -420,7 +420,7 @@ def unity_refusal(command, env=os.environ, cwd=None):
         return None
     for toks in segments(command):
         toks = _bare(toks)
-        if toks and (_program(toks[0]).lower() == "unity" or "/Unity.app/" in toks[0]):
+        if toks and (toks[0].rsplit("/", 1)[-1] == "unity" or "/Unity.app/" in toks[0]):
             return "`{}` is refused for a ticket worker. {}{}".format(
                 " ".join(toks[:3]), UNITY_WAY_OUT, COMPILE_HERE_WAY_OUT if _has_compile_here(cwd) else "")
     return None
