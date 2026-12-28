@@ -20,7 +20,6 @@ from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, NotRe
 import sbhub_snapshot
 import sbqueue
 import hub_base
-import hub_editors
 import hub_relay
 import hub_project
 
@@ -213,7 +212,6 @@ class Supervisor:
         hub.supervisor = self  # POST /api/review/now reaches the reviews through it
         self.streak = (None, 0)  # the failure class of the last failed items in a row, and how many
         self.kinds = self.runner.kinds  # each repo's kind (hub_kinds): its stage, its lock, what it watches
-        self.copies = hub_editors.Copies(hub)
         self.stopped = False
         self.tick_error = [None, 0, None]  # the last pass's error, how many passes in a row it ended, since when
         self._timers_at = 0.0  # when the scheduler last passed
@@ -464,7 +462,6 @@ class Supervisor:
             step(self._held_builds)
             step(self._kinds_watch)
             step(self._undo_watch)
-            step(self.copies.watch, name="editor copies")  # another computer's editor folder follows main's finished landings
             step(self._wave_release)
             step(self._rechecks)
             step(self.hub.orphans, name="orphans")  # a hand-off whose chat is gone goes on before anything waits on it

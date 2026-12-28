@@ -89,25 +89,6 @@ connection and incremental git bundle; sets `core.autocrlf=input` (files are wri
 with Windows line endings still counts as unchanged) and `core.longpaths=true`. A switched-off device is refused without
 contacting it. A transfer cut off midway leaves the folder untouched at its previous commit.
 
-**The folder follows `main` by itself** (`hub_editors.Copies`, a step of the hub's tick), once it is recorded, for a
-trusted project with `[tool].lock` and `[elsewhere].ready`. It goes to main's newest finished commit, never to a landing
-that is still checked or was taken back, and then runs `after_update` there (the game: a compile).
-- When: 30 s after main last changed, so landings close together make one copy; when the computer is switched on; after a
-  hub restart; and after a play left the folder at another commit. It takes the same lock and idle check as a command
-  there (below), and lets a play that waits for them go first.
-- It could not start (no answer, Unity busy, the folder in use): again after a minute. It began and failed: after 1 minute,
-  then twice as long each time, up to 30 minutes.
-- Before it moves, `before_update` saves what the tool holds unsaved into the dated folder (the game: a scene Unity shows
-  as unsaved, then opened again from disk). When that cannot be done now (Unity plays), nothing moves.
-- From the first change until `after_update` is through, `<folder>.sb-editor-unusable` lies beside the folder. Cut off or
-  over its time limit (5 minutes for each command, 10 for the transfer), the file stays and nothing plays there; the next
-  copy repairs the folder. Do not delete that file by hand.
-- `after_update` ended with 1: that version does not build there. The compiler's lines are kept with the commit, plays of
-  that commit answer with them, and the next commit is tried. Any other failure counts as cut off.
-- `GET /api/devices` has `copies` for each device: `commit`, `at`, `usable`, `why`, `errors`, `copying`, `kept`. The record
-  is `editor-copies.json` in the hub home; deleting it costs one more copy.
-- Moved by hand with `machines editor`, the folder gets one copy after it, for the `after_update` that command does not run.
-
 **You may work in that folder too.** Before it moves to another commit:
 - Your edits go to `edits.patch`, and new files Git does not know to `new/<their path>`, in one dated folder beside the
   copy: `<folder>-kept-<date>`. A file that differs only in line endings is no edit. What an earlier such folder already
@@ -132,7 +113,6 @@ this call. On the device it checks `ready`, updates only when the commit differs
 verifies HEAD and file content (CRLF and LF count alike), runs the command, and waits for `ready` again. The result
 has `status: played`, `commit`, `output` (combined stdout/stderr), `exit_code`, and `pictures` (base64 by relative path).
 A command's nonzero exit is returned as such. Infrastructure failures return `status: not played` and a `reason`.
-`wait=SECONDS` waits for the editor there when it is in use; without it that is `not played` at once.
 `leave` allows extra untracked paths, and `stays_here` excludes matching requested pictures from the return.
 
 A dropped connection keeps its reservation in `editor-reservations/` in the hub home. The device also holds an OS

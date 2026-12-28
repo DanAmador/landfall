@@ -1618,25 +1618,6 @@ export const PhoneAnswer = z.strictObject({
 export type PhoneAnswer = z.infer<typeof PhoneAnswer>;
 
 /**
- * A project's editor folder on another computer. commit, at: the version there and since when. usable: a command may
- * play there. why: why it may not, or why it is behind. errors: the compiler's lines for `commit`. copying: the commit
- * on its way. kept: what the last copy that found work of the owner's set aside, and the commands that bring it back.
- */
-export const DeviceCopy = z.strictObject({
-  path: z.string(),
-  name: z.string(),
-  folder: z.string(),
-  commit: z.string().nullable(),
-  at: Seconds.nullable(),
-  usable: z.boolean(),
-  copying: z.string().nullable(),
-  why: z.string().nullable(),
-  errors: z.array(z.string()),
-  kept: z.array(z.string()),
-});
-export type DeviceCopy = z.infer<typeof DeviceCopy>;
-
-/**
  * One other computer the hub can run tickets on. state: ready; setup (it needs `fix`); off (it does not answer);
  * resting (its last run failed there); new (not looked at yet). where: the device `fix` is run on (there, here), or
  * `key` when it needs this computer's SSH key.
@@ -1657,8 +1638,6 @@ export const Device = z.strictObject({
   at: Seconds.nullable(),
   running: z.number().int(),
   claude: z.string().nullable(),
-  /** Each project's editor folder there and how it follows main; absent when it has none. */
-  copies: z.array(DeviceCopy).optional(),
 });
 export type Device = z.infer<typeof Device>;
 /**

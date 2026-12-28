@@ -6,9 +6,7 @@ Reuses the relay's SSH invocation (`hub_relay.SSH` and `hub_relay.BOOT`) and its
 folder too: before it moves, edits and new files go into `<folder>-kept-<date>` beside it and a commit on no branch gets
 `refs/sb/kept/<date>`; a folder on another branch than main is left as it is. Files Git ignores (Unity's `Library`) and
 those under the project file's `leave` stay. A switched-off device is refused before connecting. A transfer cut off
-midway leaves the folder untouched at its previous commit; an update cut off later leaves `<folder>.sb-editor-unusable`
-beside it, and nothing plays there until a later one is through. `Copies` keeps each folder at main's newest finished
-commit by itself. The folder path is recorded per project under the machine's
+midway leaves the folder untouched at its previous commit. The folder path is recorded per project under the machine's
 `editors` map in `$SB_HUB_HOME/machines.json`.
 """
 from __future__ import annotations
@@ -24,12 +22,10 @@ import subprocess
 import tempfile
 import sys
 import threading
-import time
 from pathlib import Path
 from typing import Any, IO, Callable, Sequence
 
 import hub_devices
-import hub_git
 import hub_project
 import hub_providers
 import hub_relay
@@ -39,7 +35,7 @@ EDITOR_DIR = "sb-editor"
 
 # What runs on the other computer over hub_relay.SSH + hub_relay.BOOT: Python 3.8+, standard library only.
 REMOTE = r'''
-import base64, datetime, filecmp, fnmatch, hashlib, json, os, shlex, shutil, subprocess, sys, tempfile, time
+import base64, datetime, filecmp, fnmatch, hashlib, json, os, shlex, shutil, subprocess, sys, time
 from pathlib import Path
 
 def run(where, *args):
@@ -152,17 +148,8 @@ def kept_place(folder):
         stamp = "{}-{}".format(first, n)
     return stamp, folder.parent / (prefix + stamp)
 
-def tree_of(folder, commit):
-    """{path: blob} of a commit."""
-    tree = {}
-    for line in names(folder, "ls-tree", "-r", "-z", commit):
-        about, path = line.split("\t", 1)
-        tree[path] = about.split()[2]
-    return tree
-
-def set_aside(folder, commit, leave, kept, stamp, place, half):
-    """Bring everything the owner made here to safety before the folder moves to `commit`; `kept` says what went where.
-    `half`: the tree an earlier move was cut off on the way to; a file it already wrote is no work of the owner's."""
+def set_aside(folder, commit, leave, kept, stamp, place):
+    """Bring everything the owner made here to safety before the folder moves to `commit`; `kept` says what went where."""
     prefix = folder.name + "-kept-"
     earlier = sorted((d for d in folder.parent.iterdir() if d != place and d.name.startswith(prefix) and d.is_dir()), reverse=True)
     call = "git -C {} ".format(quoted(folder))
@@ -177,8 +164,6 @@ def set_aside(folder, commit, leave, kept, stamp, place, half):
         patches = [(d, (d / "edits.patch").read_bytes()) for d in earlier if (d / "edits.patch").is_file()]
         fresh = {}
         for path, patch in edits(folder).items():
-            if path in half and is_blob(folder / path, half[path]):
-                continue
             # A patch names both whole files by hash, so finding it again means the same edit of the same version.
             old = next((d for d, text in patches if patch in text), None)
             if old:
@@ -193,16 +178,17 @@ def set_aside(folder, commit, leave, kept, stamp, place, half):
             kept["edits"] = sorted(fresh)
             kept["back"].append(call + "apply --3way --ignore-whitespace {}".format(quoted(kept["patch"])))
 
-    tree = tree_of(folder, commit)
+    tree = {}
+    for line in names(folder, "ls-tree", "-r", "-z", commit):
+        about, path = line.split("\t", 1)
+        tree[path] = about.split()[2]
     new, left = new_files(folder, leave)
     for path in sorted(in_the_way(folder, tree).union(new)):
         here = folder / path
         if path in tree and is_blob(here, tree[path]):
             continue  # the commit brings the very same file
         old = next((d for d in earlier if same(here, d / "new" / path)), None)
-        if path in half and is_blob(here, half[path]):
-            here.unlink()
-        elif old:
+        if old:
             here.unlink()
             kept["again"][path] = old.as_posix()
         else:
@@ -240,37 +226,6 @@ def move(folder, commit, on_main):
 
 KEPT = {"folder": None, "patch": None, "edits": [], "new": [], "before_update": [], "again": {}, "ref": None, "back": []}
 
-# Beside the folder from the moment an update starts to change it until its `after_update` is through. While it is
-# there nothing plays in the folder: it may hold half of one version, or a version the tool never took in.
-# {phase, to, owed, at, errors}. phase: keeping (the owner's work), moving (Git), updating (`after_update`), built (it
-# ran and answered 1: the project's own no). owed: an `after_update` must still run before the folder counts.
-AT = {"folder": None, "errors": None}
-
-def mark_file(folder):
-    return Path(str(folder) + ".sb-editor-unusable")
-
-def mark(folder, phase, to, owed, errors=None):
-    new = Path(str(mark_file(folder)) + ".new")
-    new.write_text(json.dumps({"phase": phase, "to": to, "owed": owed, "at": time.time(), "errors": errors}), encoding="utf-8")
-    os.replace(str(new), str(mark_file(folder)))
-
-def marked(folder):
-    try:
-        said = json.loads(mark_file(folder).read_text(encoding="utf-8"))
-        return said if isinstance(said, dict) else {"owed": True}
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
-        return {"owed": True}
-
-def mend(folder, was):
-    """What a move cut off midway can leave in the way of the next one: Git's lock, and files it had taken away."""
-    lock = folder / git(folder, "rev-parse", "--git-path", "index.lock")
-    # Only a lock made after that move began, and old by now: a git the owner runs is left alone.
-    if lock.exists() and was["at"] - 1 <= lock.stat().st_mtime < time.time() - 30:
-        lock.unlink()
-    git(folder, "checkout-index", "-q", "--all")  # writes only the files that are missing; the scripts below need them
-
 def guard(folder):
     # The remote process keeps this OS lock even if its SSH client disappears.
     folder.parent.mkdir(parents=True, exist_ok=True)
@@ -279,15 +234,12 @@ def guard(folder):
         f.write(b"0")
         f.flush()
     f.seek(0)
-    try:
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        raise RuntimeError("another update or play still runs in " + folder.as_posix())
+    if os.name == "nt":
+        import msvcrt
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     return f
 
 def git_bash():
@@ -312,14 +264,9 @@ def command(folder, args, settings, timeout):
         argv = [git_bash(), file.as_posix(), *args[1:]]
     elif settings.get("shell"):
         argv = [settings["shell"], "-c", " ".join(shlex.quote(a) for a in [file.as_posix(), *args[1:]])]
-    with tempfile.TemporaryFile() as said:  # no pipe: a child it leaves behind would hold that open past the limit
-        try:
-            code = subprocess.run(argv, cwd=str(folder), stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT,
-                                  timeout=timeout).returncode
-        except subprocess.TimeoutExpired:
-            raise RuntimeError("{} took longer than {:g} s and was stopped".format(args[0], timeout))
-        said.seek(0)
-        return code, said.read().decode("utf-8", "replace")
+    result = subprocess.run(argv, cwd=str(folder), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+    return result.returncode, result.stdout.decode("utf-8", "replace")
 
 def ready(folder, settings, timeout):
     code, output = command(folder, [settings["ready"]], settings, timeout)
@@ -374,17 +321,6 @@ def main(stdin, out):
     settings = req.get("settings")
     # All operations on this folder, including manual sync, exclude a detached remote process.
     reservation = guard(folder)
-    AT["folder"] = folder
-    was = marked(folder)
-    if was and was.get("phase") == "moving" and head_of(folder):
-        mend(folder, was)
-    if settings and was and not req.get("copy") and not req.get("recover"):
-        if was.get("phase") != "built":
-            raise RuntimeError("the folder is unusable: an update to {} did not finish; the next copy of main repairs it"
-                               .format(str(was.get("to"))[:9]))
-        if was.get("to") == commit:
-            AT["errors"] = was.get("errors")
-            raise RuntimeError("{} failed for this commit: {}".format(settings.get("after_update"), was.get("errors")))
     if settings:
         ready(folder, settings, req["timeout"])
         if req.get("recover"):
@@ -437,14 +373,9 @@ def main(stdin, out):
         if pack is not None and pack.exists():
             pack.unlink()
 
-    if settings and head == commit and not req.get("copy"):
+    if settings and head == commit:
         result = play(folder, commit, settings, req)
         reply(out, {"ok": True, "folder": folder.as_posix(), "commit": commit, **result})
-        return
-    leave = (settings or req).get("leave") or []
-    # `known`: the hub saw this very commit finish here, so with nothing changed since there is nothing to do.
-    if req.get("copy") and req.get("known") and head == commit and not was and not edits(folder) and not new_files(folder, leave)[0]:
-        reply(out, {"ok": True, "folder": folder.as_posix(), "commit": commit, "status": "copied"})
         return
     stamp, place = kept_place(folder)
     if settings and settings.get("before_update"):
@@ -457,35 +388,17 @@ def main(stdin, out):
                 KEPT["before_update"] = sorted(p.relative_to(place).as_posix() for p in place.rglob("*") if p.is_file())
                 if KEPT["before_update"]:
                     KEPT["folder"] = place.as_posix()
-                else:
-                    shutil.rmtree(str(place))  # made, and nothing to put in it
-    owed = bool(settings and settings.get("after_update")) or bool(was and was.get("owed"))
-    half = tree_of(folder, was["to"]) if was and was.get("phase") == "moving" else {}
-    # A move cut off twice is still a move cut off: its files are told from the owner's until they are dealt with.
-    mark(folder, *(("moving", was["to"]) if half else ("keeping", commit)), owed=owed)
-    set_aside(folder, commit, leave, KEPT, stamp, place, half)
-    mark(folder, "moving", commit, owed)
+    set_aside(folder, commit, (settings or req).get("leave") or [], KEPT, stamp, place)
     move(folder, commit, req.get("on_main"))
     git(folder, "update-ref", "refs/sb/editor/current", commit)
     result = {}
-    if settings and settings.get("after_update"):
-        mark(folder, "updating", commit, owed)
-        code, output = command(folder, [settings["after_update"]], settings, req["timeout"])
-        if code == 1:  # it did its work and says no: the version is there, and is broken there
-            AT["errors"] = output.strip()[-8000:] or "it said nothing"
-            mark(folder, "built", commit, owed, AT["errors"])
-        if code:
-            raise RuntimeError("after_update failed: " + output)
-    if settings or not owed:
-        mark_file(folder).unlink()
-    else:
-        mark(folder, "updating", commit, owed)  # moved by hand, with no `after_update`: the next copy runs it
     if settings:
-        if req.get("copy"):
-            result = {"status": "copied"}
-        else:
-            ready(folder, settings, req["timeout"])
-            result = play(folder, commit, settings, req)
+        if settings.get("after_update"):
+            code, output = command(folder, [settings["after_update"]], settings, req["timeout"])
+            if code:
+                raise RuntimeError("after_update failed: " + output)
+        ready(folder, settings, req["timeout"])
+        result = play(folder, commit, settings, req)
     reply(out, {"ok": True, "folder": folder.as_posix(), "commit": commit, "patch": KEPT["patch"],
                 "kept": KEPT if KEPT["folder"] or KEPT["again"] or KEPT["ref"] else None, **result})
 
@@ -496,9 +409,7 @@ except Exception as e:
     if KEPT["folder"] or KEPT["ref"]:  # still say where the saved work is
         said += "; set aside before that: {}. To bring it back: {}".format(
             " and ".join(x for x in (KEPT["folder"], KEPT["ref"]) if x), " ; ".join(KEPT["back"]))
-    sys.stdout.buffer.write(json.dumps({
-        "ok": False, "error": said, "errors": AT["errors"], "commit": head_of(AT["folder"]) if AT["folder"] else None,
-        "unusable": bool(AT["folder"] and marked(AT["folder"]))}).encode("utf-8", "replace") + b"\n")
+    sys.stdout.buffer.write(json.dumps({"ok": False, "error": said}).encode("utf-8", "replace") + b"\n")
     sys.stdout.buffer.flush()
     sys.exit(1)
 '''
@@ -541,12 +452,8 @@ def _read_json_line(stream: IO[bytes]) -> dict[str, Any]:
     return said
 
 
-def _exchange(p: subprocess.Popen[bytes], repo_path: str, commit: str, target_folder: str | None, request: dict[str, Any] | None = None,
-              timeout: float = 600, seen: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Run the handshake + incremental bundle transfer over an already-started remote Python process. `seen` learns what
-    a caller needs when this raises: `met` (that computer agreed to begin; before it nothing there is touched) and
-    `said`, its own last answer (`unusable`, `errors`, `commit`)."""
-    seen = {} if seen is None else seen
+def _exchange(p: subprocess.Popen[bytes], repo_path: str, commit: str, target_folder: str | None, request: dict[str, Any] | None = None, timeout: float = 600) -> dict[str, Any]:
+    """Run the handshake + incremental bundle transfer over an already-started remote Python process."""
     assert p.stdin is not None and p.stdout is not None
     script = REMOTE.encode("utf-8")
     on_main = subprocess.run(["git", "-C", repo_path, "merge-base", "--is-ancestor", commit, "refs/heads/main"],
@@ -557,10 +464,8 @@ def _exchange(p: subprocess.Popen[bytes], repo_path: str, commit: str, target_fo
 
     hello = _read_json_line(p.stdout)
     if hello.get("ok") is False:
-        seen["said"] = hello
         raise RuntimeError(str(hello.get("error") or "the other computer could not inspect the editor folder"))
 
-    seen["met"] = True
     temp_ref = "refs/sb/editor/tmp-" + secrets.token_hex(8)
     with tempfile.TemporaryDirectory(prefix="sb-editor-") as tmp:
         pack = Path(tmp) / "sync.bundle"
@@ -586,7 +491,6 @@ def _exchange(p: subprocess.Popen[bytes], repo_path: str, commit: str, target_fo
 
     done = _read_json_line(p.stdout)
     if not done.get("ok"):
-        seen["said"] = done
         raise RuntimeError(str(done.get("error") or "the other computer could not update the editor folder"))
     return {
         "folder": str(done["folder"]),
@@ -620,8 +524,6 @@ def sync(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], 
         result = _transport(m, repo_path, sha, target_folder, {"leave": project.get("elsewhere", {}).get("leave") or []})
     except RuntimeError as exc:
         raise RuntimeError(f"editor sync to {name} failed: {exc}") from exc
-    finally:
-        hub_devices.set_copy(home, name, repo_path, None)  # moved with no `after_update`: the hub's next copy runs it
     hub_devices.set_editor(home, name, repo_path, result["folder"])
     return result
 
@@ -641,12 +543,11 @@ def kept_lines(kept: dict[str, Any] | None) -> list[str]:
 
 
 def _transport(machine: dict[str, Any], repo: str, commit: str, folder: str | None,
-               request: dict[str, Any] | None = None, timeout: float = 600, seen: dict[str, Any] | None = None) -> dict[str, Any]:
+               request: dict[str, Any] | None = None, timeout: float = 600) -> dict[str, Any]:
     cmd = machine.get("command") or [*hub_relay.SSH, machine["host"], hub_relay.BOOT.format(machine.get("python") or "python")]
     with tempfile.TemporaryFile() as errors, subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                                stderr=errors) as p:
-        late = threading.Event()
-        timer = threading.Timer(timeout, lambda: (late.set(), p.kill()))
+        timer = threading.Timer(timeout, p.kill)
         timer.start()
         try:
             if request and request.get("recover"):
@@ -657,13 +558,12 @@ def _transport(machine: dict[str, Any], repo: str, commit: str, folder: str | No
                 p.stdin.close()
                 result = _read_json_line(p.stdout)
             else:
-                result = _exchange(p, repo, commit, folder, request, timeout, seen)
+                result = _exchange(p, repo, commit, folder, request, timeout)
             if p.wait(timeout=10) != 0 or result.get("ok") is False:
                 raise RuntimeError(str(result.get("error") or "remote process failed"))
             return result
         except (EOFError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-            raise RuntimeError("it took longer than {:g} s and was stopped".format(timeout) if late.is_set()
-                               else f"editor connection failed: {exc}") from exc
+            raise RuntimeError(f"editor connection failed: {exc}") from exc
         finally:
             timer.cancel()
             if p.poll() is None:
@@ -680,148 +580,75 @@ def _reservation(home: str | os.PathLike[str], key: str) -> Path:
     return directory / (hashlib.sha256(key.encode()).hexdigest() + ".json")
 
 
-class Taken(RuntimeError):
-    """The editor there is in use by another turn, or a ticket waits for it: nothing was tried."""
-
-
-def _take(lease: IO[bytes], line: IO[bytes], marker: Path, record: dict[str, Any], copy: bool,
-          lock: Callable[[], Mapping[str, Any]]) -> str | None:
-    """Take the turn: the lease, the marker and the hub's lock, or say why not. A copy gives way to a waiting play."""
-    try:
-        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return "the editor there is in use"
-    why = "editor has an unfinished reservation" if marker.exists() else None
-    if copy and not why:
-        try:
-            fcntl.flock(line, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(line, fcntl.LOCK_UN)
-        except BlockingIOError:
-            why = "a ticket waits to play there"
-    if not why:
-        marker.write_text(json.dumps(record), encoding="utf-8")
-        answer = lock()
-        if answer.get("ok"):
-            return None
-        if not answer.get("held_by"):  # not a definite refusal but a failed save: the recovery clears the marker
-            raise RuntimeError("hub lock unavailable")
-        marker.unlink()
-        why = "hub lock unavailable"
-    fcntl.flock(lease, fcntl.LOCK_UN)
-    return why
-
-
-def _turn(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], commit: str, request: dict[str, Any], *, by: str,
-          seen: dict[str, Any], hub: Any = None, port: int | None = None, wait: float = 0, timeout: float, idle_timeout: float,
-          sync_timeout: float) -> dict[str, Any]:
-    """One turn in the editor on `name`, a play or (`request["copy"]`) a copy: the lock, the idle check, the device's
-    answer. RuntimeError or ValueError with the reason when it did not happen; Taken when it was not this one's turn.
-    `hub`: the hub this runs in; without it the lock goes over HTTP."""
-    machine = hub_relay.machines(home).get(name)
-    if not machine or machine.get("off"):
-        raise RuntimeError(f"{name} is unavailable")
-    repo_path, sha = resolve_commit(repo, commit)
-    project = hub_project.load_project(repo_path)
-    if project is None:
-        raise RuntimeError("project has no elsewhere configuration")
-    settings = project.get("elsewhere")
-    tool_lock = project.get("tool", {}).get("lock")
-    if not settings or not settings.get("ready") or not tool_lock:
-        raise RuntimeError("project has no complete elsewhere configuration")
-    if repo_path not in hub_providers.read_trusted(home):
-        raise RuntimeError("project is not trusted")
-    key = f"{tool_lock}@{name}"
-    payload = {"key": key, "by": REMOTE_HOLDER + by + " " + secrets.token_hex(16)}
-
-    def ask(what: str) -> Mapping[str, Any]:
-        if hub is not None:
-            return getattr(hub, what)(key, payload["by"])
-        from hub_cli import call
-        code, answer = call(port, "/api/" + what, payload, timeout=10)
-        return answer if code in (200, 409) else {"ok": False}
-
-    if hub is None and port is None:
-        from hub_http import hub_port_file
-        try:
-            port = int(hub_port_file(home).read_text().strip())
-        except (OSError, ValueError):
-            raise RuntimeError("hub is unavailable") from None
-    marker = _reservation(home, key)
-    record = {**payload, "name": name, "repo": repo_path, "commit": sha, "folder": (machine.get("editors") or {}).get(repo_path),
-              "settings": settings, "armed": False}
-    copy, until = bool(request.get("copy")), time.monotonic() + wait
-    with open(marker.with_suffix(".lock"), "a+b") as lease, open(marker.with_suffix(".wait"), "a+b") as line:
-        if not copy:
-            fcntl.flock(line, fcntl.LOCK_SH)  # held to the end: a copy that sees it gives way
-        while why := _take(lease, line, marker, record, copy, lambda: ask("lock")):
-            if time.monotonic() >= until:
-                ask("unlock")  # the hub stops counting this one as waiting for the lock
-                raise Taken(why)
-            time.sleep(0.5)
-        record["armed"] = True
-        temp = marker.with_suffix(".tmp")
-        temp.write_text(json.dumps(record), encoding="utf-8")
-        os.replace(temp, marker)
-        over = False
-        try:
-            machine = hub_relay.machines(home).get(name)
-            if not machine or machine.get("off"):
-                raise RuntimeError(f"{name} is unavailable")
-            result = _transport(machine, repo_path, sha, record["folder"], {
-                "settings": settings, "timeout": timeout, "idle_timeout": idle_timeout, **request},
-                timeout=sync_timeout + 4 * timeout + idle_timeout, seen=seen)
-            over = True
-            hub_devices.set_editor(home, name, repo_path, result["folder"])
-        finally:
-            # Nothing began there, or its command ended with a clear no: the turn is over. Any other end may have left
-            # something running, so the turn stays taken until recover_elsewhere finds the editor idle.
-            if over or not seen.get("met") or (seen.get("said") or {}).get("errors"):
-                if ask("unlock").get("ok"):
-                    marker.unlink()
-                elif over:
-                    raise RuntimeError("hub could not release editor lock")
-        return result
-
-
-def _learned(home: str | os.PathLike[str], name: str, repo: str, seen: dict[str, Any], commit: str, why: str | None) -> None:
-    """Keep what a turn showed of the copy on `name`: now at `commit` (no `why`), or what is wrong with it."""
-    said = seen.get("said") or {}
-    if why is None:
-        hub_devices.set_copy(home, name, repo, {"commit": commit, "usable": True, "why": None, "errors": None}, moved=True)
-    elif said.get("errors"):
-        from hub_run import compile_errors  # hub_run reaches this module through hub_state
-        lines = compile_errors(said["errors"])[1] or [x.strip() for x in said["errors"].splitlines() if x.strip()][-20:]
-        hub_devices.set_copy(home, name, repo, {"commit": said.get("commit"), "usable": False, "errors": lines[:50],
-                                                "why": "it does not build there"}, moved=True)
-    elif said and (seen.get("met") or said.get("unusable")):
-        hub_devices.set_copy(home, name, repo, {"commit": said.get("commit"), "usable": not said.get("unusable"),
-                                                "why": why, "errors": None}, moved=True)
-    elif seen.get("met"):  # no last word from there: it may have stopped anywhere
-        hub_devices.set_copy(home, name, repo, {"usable": False, "why": why, "errors": None})
-
-
 def run_elsewhere(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], commit: str,
                   args: Sequence[str], *, by: str, pictures: Sequence[str] = (), port: int | None = None,
-                  timeout: float = 120, idle_timeout: float = 120, sync_timeout: float = 600, wait: float = 0) -> dict[str, Any]:
+                  timeout: float = 120, idle_timeout: float = 120, sync_timeout: float = 600) -> dict[str, Any]:
     """Run one project-relative command on an exact commit. Pictures are base64 by relative path.
 
     A played result carries the actual exit code (including failure); all infrastructure failures are not played.
     A durable reservation outlives a dropped connection and is reaped only after a successful idle probe.
-    `wait`: seconds to wait for the editor there when it is in use; no copy of main starts meanwhile.
     """
-    seen: dict[str, Any] = {}
-    path = os.path.realpath(os.path.expanduser(repo))
+    from hub_cli import call
+    from hub_http import hub_port_file
+
+    def no(reason: str) -> dict[str, Any]:
+        return {"status": "not played", "reason": reason}
+
     try:
-        if not args:
-            raise RuntimeError("no command to run")
-        result = _turn(home, name, path, commit, {"args": list(args), "pictures": list(pictures)}, by=by, seen=seen, port=port,
-                       wait=wait, timeout=timeout, idle_timeout=idle_timeout, sync_timeout=sync_timeout)
-        _learned(home, name, path, seen, result["commit"], None)
-        return result
+        machine = hub_relay.machines(home).get(name)
+        if not machine or machine.get("off"):
+            return no(f"{name} is unavailable")
+        repo_path, sha = resolve_commit(repo, commit)
+        project = hub_project.load_project(repo_path)
+        if project is None:
+            return no("project has no elsewhere configuration")
+        settings = project.get("elsewhere")
+        tool_lock = project.get("tool", {}).get("lock")
+        if not settings or not settings.get("ready") or not tool_lock or not args:
+            return no("project has no complete elsewhere configuration")
+        if repo_path not in hub_providers.read_trusted(home):
+            return no("project is not trusted")
+        if port is None:
+            try:
+                port = int(hub_port_file(home).read_text().strip())
+            except (OSError, ValueError):
+                return no("hub is unavailable")
+        key = f"{tool_lock}@{name}"
+        holder = REMOTE_HOLDER + by + " " + secrets.token_hex(16)
+        folder = (machine.get("editors") or {}).get(repo_path)
+        marker = _reservation(home, key)
+        with open(marker.with_suffix(".lock"), "a+b") as lease:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if marker.exists():
+                return no("editor has an unfinished reservation")
+            payload = {"key": key, "by": holder}
+            record = {**payload, "name": name, "repo": repo_path, "commit": sha, "folder": folder,
+                      "settings": settings, "armed": False}
+            marker.write_text(json.dumps(record), encoding="utf-8")
+            code, answer = call(port, "/api/lock", payload, timeout=10)
+            if code != 200 or not answer.get("ok"):
+                if code == 409 and answer.get("held_by"):  # a definite refusal, not a failed save
+                    marker.unlink()
+                return no("hub lock unavailable")
+            record["armed"] = True
+            temp = marker.with_suffix(".tmp")
+            temp.write_text(json.dumps(record), encoding="utf-8")
+            os.replace(temp, marker)
+            machine = hub_relay.machines(home).get(name)
+            if not machine or machine.get("off"):
+                return no(f"{name} is unavailable")
+            request = {"settings": settings, "args": list(args), "pictures": list(pictures),
+                       "timeout": timeout, "idle_timeout": idle_timeout}
+            result = _transport(machine, repo_path, sha, folder, request,
+                                timeout=sync_timeout + 4 * timeout + idle_timeout)
+            hub_devices.set_editor(home, name, repo_path, result["folder"])
+            code, answer = call(port, "/api/unlock", payload, timeout=10)
+            if code != 200 or not answer.get("ok"):
+                return no("hub could not release editor lock")
+            marker.unlink()
+            return result
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        with contextlib.suppress(OSError, ValueError):
-            _learned(home, name, path, seen, commit, str(exc))
-        return {"status": "not played", "reason": str(exc)}
+        return no(str(exc))
 
 
 def recover_elsewhere(home: str | os.PathLike[str], unlock: Callable[[str, str], Any]) -> None:
@@ -844,118 +671,3 @@ def recover_elsewhere(home: str | os.PathLike[str], unlock: Callable[[str, str],
                     marker.unlink()
         except (OSError, RuntimeError, ValueError, KeyError):
             continue
-
-
-# ---- the copies follow main ----
-
-def finished(hub: Any, repo: str) -> str | None:
-    """The newest commit of `repo`'s main that no landing can still take back: main's own, or what was there before the
-    oldest landing still under way (or one whose back-out failed). None while that cannot be told: ask again."""
-    head = hub_git._git(repo, "rev-parse", "--verify", "refs/heads/main^{commit}")
-    here = lambda r: bool(r) and os.path.realpath(str(r)) == repo
-    with hub._lock:
-        queue = hub._data["queue"]
-        under_way = [dict(r) for r in [*(held.get("landing") or {} for held in hub._data["locks"].values()),
-                                       *(queue.get("checking") or {}).values(), *(queue.get("undo_failed") or {}).values()]
-                     if here(r.get("repo"))]
-        told = {r.get("key") for r in under_way}
-        # its row says `landing` before main moves, and until its result is written
-        if any(i.get("state") == "landing" and here(i.get("repo")) and i["key"] not in told for i in queue["items"]):
-            return None
-    if not head or hub_git._git(repo, "rev-parse", "--verify", "refs/heads/main^{commit}") != head:
-        return None  # main moved while this looked
-    for before in (r.get("before") for r in under_way):
-        if not before:
-            return None
-        if hub_git._git_run(repo, "merge-base", "--is-ancestor", before, head)[0] == 0:
-            head = before
-        elif hub_git._git_run(repo, "merge-base", "--is-ancestor", head, before)[0] != 0:
-            return None
-    return head
-
-
-class Copies:
-    """Keeps each other computer's copy at main's newest finished commit: `watch` is a step of the hub's tick and starts
-    at most one copy a computer, on a thread. It compares the copy with main, so a landing, a computer switched on, a
-    play that moved the copy and a hub restart all lead here. What it did is in hub_devices.copies."""
-    QUIET = 30.0  # seconds nothing changes before a copy starts: landings close together make one
-    AGAIN = 60.0  # seconds until the next try; each copy that began and failed doubles it, up to
-    AGAIN_MAX = 1800.0
-    TAKEN = 5.0  # after a turn someone else had
-    COMMAND, SEND = 300.0, 600.0  # the time limit of each of the project's commands there, and of the transfer
-
-    def __init__(self, hub: Any) -> None:
-        self.hub = hub
-        self.threads: dict[str, threading.Thread] = {}  # device -> its copy
-        self.off: set[str] = set()
-        self.look: set[tuple[str, str]] = set()  # switched on again: ask there, whatever the record says
-        self.since: dict[tuple[str, str], tuple[tuple[str, Any], float]] = {}  # (device, repo) -> (what is compared, since when)
-        self.next: dict[tuple[str, str], tuple[str, float, int]] = {}  # (device, repo) -> (commit, not before, failed tries)
-
-    def watch(self) -> None:
-        home, now = self.hub.home, self.hub.now()
-        for name, m in hub_relay.machines(home).items():
-            repos = list(m.get("editors") or {})
-            if m.get("off"):
-                self.off.add(name)
-                continue
-            if name in self.off:
-                self.off.discard(name)
-                self.look.update((name, r) for r in repos)
-                for r in repos:
-                    self.next.pop((name, r), None)
-            for repo in repos:
-                if name in self.threads and self.threads[name].is_alive():
-                    break
-                commit = finished(self.hub, repo)
-                if commit and self._due(name, repo, commit, now):
-                    self.threads[name] = threading.Thread(target=self._copy, args=(name, repo, commit), daemon=True)
-                    self.threads[name].start()
-
-    def _due(self, name: str, repo: str, commit: str, now: float) -> bool:
-        at, was = (name, repo), hub_devices.copies(self.hub.home).get(name, {}).get(repo, {})
-        compared = (commit, was.get("commit"))
-        if self.since.get(at, (None, 0))[0] != compared:
-            self.since[at] = (compared, now)
-        # `copying` with no thread: an earlier hub ended in the middle. A version that does not build is not built again.
-        if at not in self.look and not was.get("copying") and (was.get("usable") or was.get("errors")) and (
-                was.get("commit") == commit or was.get("commit") and self._same(repo, was["commit"], commit)):
-            return False
-        tried, not_before, _ = self.next.get(at, ("", 0.0, 0))
-        return now - self.since[at][1] >= self.QUIET and (tried != commit or now >= not_before)
-
-    @staticmethod
-    def _same(repo: str, a: str, b: str) -> bool:
-        """The same files: a landing that was taken back leaves main as it was, and nothing to send."""
-        tree = hub_git._git(repo, "rev-parse", "--verify", a + "^{tree}")
-        return bool(tree) and tree == hub_git._git(repo, "rev-parse", "--verify", b + "^{tree}")
-
-    def _copy(self, name: str, repo: str, commit: str) -> None:
-        home, at, seen = self.hub.home, (name, repo), {}
-        was = hub_devices.copies(home).get(name, {}).get(repo, {})
-        known = was.get("commit") == commit and bool(was.get("usable")) and not was.get("copying")
-        kept, why = [], "the hub could not finish it"
-        wait, tries = self.AGAIN, self.next.get(at, ("", 0.0, 0))
-        failed = tries[2] if tries[0] == commit else 0
-        try:
-            hub_devices.set_copy(home, name, repo, {"copying": commit})
-            result = _turn(home, name, repo, commit, {"copy": True, "known": known}, by="copy of main", seen=seen, hub=self.hub,
-                           timeout=self.COMMAND, idle_timeout=self.COMMAND, sync_timeout=self.SEND)
-            kept, why = kept_lines(result.get("kept")), None
-            self.look.discard(at)
-        except Taken:
-            wait, why = self.TAKEN, ""
-        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-            why = str(exc)
-            if (seen.get("said") or {}).get("errors"):
-                self.look.discard(at)
-            elif seen.get("met"):
-                failed += 1
-                wait = min(self.AGAIN * 2 ** (failed - 1), self.AGAIN_MAX)
-        finally:
-            self.next[at] = (commit, self.hub.now() + wait, failed)
-            if why != "":
-                _learned(home, name, repo, seen, commit, why)
-            hub_devices.set_copy(home, name, repo, {
-                "copying": None, **({"kept": kept} if kept else {}),
-                **({"why": why} if why and not seen.get("met") and not (seen.get("said") or {}).get("unusable") else {})})
