@@ -13,6 +13,7 @@ Skills, hooks and a local hub (queue, runner, board) for running tickets from an
 Refresh with `python3 tools/layout.py`; `tests/test_agents_page.py` fails when a name here is gone.
 - hub_agents.py: AgentDriver 166-241, ClaudeDriver 242-381, AgyDriver 382-501, the counter-review 576-839
 - hub_cli.py: cmd_queue 501-631, run_ticket 887-957, main 1075-1176, main.add 1087-1176
+- hub_editors.py: main 363-506, _turn 714-785, the copies follow main 849-961, Copies 877-961
 - hub_git.py: tickets side by side 48-507, the hourly tidy of 508-875, a merge up that 975-1131, the hub's own installed 1132-1298
 - hub_rebuild.py: a landed change to 21-679, Rebuild 186-492, SwitchWatch 528-679, every stop of the 680-741
 - hub_run.py: the review plays the 176-630, one ticket from its 631-1893, TicketRun 651-1893, TicketRun.start 748-876
