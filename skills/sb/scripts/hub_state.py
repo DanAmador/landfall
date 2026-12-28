@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast, overload
 
 import hub_events
+import hub_editors
 import hub_outcomes
 import hub_history
 import sbinbox
@@ -698,6 +699,7 @@ class Hub:
         self._lock = TimedLock()
         # holder -> (key, who held it, when) of its last refused lock try, until it takes that lock or frees it: a
         # review's play waiting in `sbhub.py hold` (the Supervisor's note names who holds the Editor). Memory only
+        self._editor_recovery: threading.Thread | None = None
         self.lock_refused: dict[str, tuple[str, str, float]] = {}
         # holder -> seconds its refused tries add up to: what a review waited for the Editor (Supervisor._review_over)
         self.lock_waited: dict[str, float] = {}
@@ -1087,6 +1089,17 @@ class Hub:
             if v.get("parent") == sid:
                 v["parent"] = target
 
+    def _start_editor_recovery(self) -> None:
+        if self.sole_writer and self.queue_lock and (self._editor_recovery is None or not self._editor_recovery.is_alive()):
+            if any((self.home / "editor-reservations").glob("*.json")):
+                self._editor_recovery = threading.Thread(target=self._recover_editors, daemon=True)
+                self._editor_recovery.start()
+
+    def _recover_editors(self) -> None:
+        while any((self.home / "editor-reservations").glob("*.json")):
+            hub_editors.recover_elsewhere(self.home, self.unlock)
+            time.sleep(2)
+
     def _settle(self) -> None:
         """Apply defaults whose deadline passed and keep the latest decided questions; drop agents
         silent for a day and locks whose holder is no longer listed after ten minutes."""
@@ -1108,7 +1121,10 @@ class Hub:
         for k, t in list(self._trails.items()):
             if t["ended"] is not None and now - t["ended"] > TRAIL_LIMIT:
                 del self._trails[k]
+        self._start_editor_recovery()
         for k, held in list(self._data["locks"].items()):
+            if str(held.get("by") or "").startswith(hub_editors.REMOTE_HOLDER):
+                continue  # only a successful remote idle probe may recover an abandoned editor
             if held.get("landing"):
                 continue  # the hub's own landing: it lets go when the landing ends, a restarted hub undoes it
             if str(held.get("by") or "").startswith((hub_run.REVIEW_BY, hub_run.PLAY_BY)):
@@ -1747,7 +1763,9 @@ class Hub:
                 self.event("lock wait ended", key=by, outcome="done", reason=key)
             self._data["locks"][key] = {"by": by, "at": self.now(), **({"landing": landing} if landing else {})}
             self._save()
-            return {"ok": True}
+            if by.startswith(hub_editors.REMOTE_HOLDER):
+                self._start_editor_recovery()
+        return {"ok": not by.startswith(hub_editors.REMOTE_HOLDER) or self.flush()}
 
     def unlock(self, key: str, by: str) -> Ok:
         self.lock_given_up(by, "it let go without taking it")
@@ -1757,7 +1775,7 @@ class Hub:
                 del self._data["locks"][key]
                 self._wake_waiting(key)
                 self._save()
-            return {"ok": True}
+        return {"ok": not by.startswith(hub_editors.REMOTE_HOLDER) or self.flush()}
 
     def _wake_waiting(self, key: str) -> None:
         """The lock `key` is free: the first ticket in queue order that waits for another ticket's stage on it is rechecked

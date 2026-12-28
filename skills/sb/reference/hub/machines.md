@@ -69,3 +69,16 @@ connection and incremental git bundle; sets `core.autocrlf=false` and `core.long
 switched-off device is refused without contacting it. Untracked files (including Unity's `Library`) are left alone;
 changes to tracked files—and any untracked file at a path the target commit adds—are saved to a `.patch` beside the
 folder before moving on. A transfer cut off midway leaves the folder untouched at its previous commit.
+
+**A command in the other editor** (`hub_editors.run_elsewhere(home, name, repo, commit, args, by=..., pictures=...)`)
+requires a trusted project with `[tool].lock` and `[elsewhere].ready` on main. Give it a project-relative executable and
+its arguments, plus any relative picture paths to retrieve. The hub grants `<lock>@<device>` to a unique holder for
+this call. On the device it checks `ready`, updates only when the commit differs, runs the configured update hooks,
+verifies HEAD and file content (CRLF and LF count alike), runs the command, and waits for `ready` again. The result
+has `status: played`, `commit`, `output` (combined stdout/stderr), `exit_code`, and `pictures` (base64 by relative path).
+A command's nonzero exit is returned as such. Infrastructure failures return `status: not played` and a `reason`.
+`leave` allows extra untracked paths, and `stays_here` excludes matching requested pictures from the return.
+
+A dropped connection keeps its reservation in `editor-reservations/` in the hub home. The device also holds an OS
+file lock beside its checkout while the remote process runs. The hub retries the idle probe after a restart and
+releases the reservation only when the process has let go and `ready` succeeds. Switched-off devices are left alone.

@@ -1,5 +1,6 @@
 """Fixed editor folder on another computer (hub_editors.py): initial sync, incremental updates with untracked Library
 intact, saving dirty tracked files to a patch beside the folder, and recovery from a cut-off transfer."""
+import base64
 import contextlib
 import io
 import os
@@ -7,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import time
+import threading
 from pathlib import Path
 from unittest import mock
 
@@ -16,6 +19,9 @@ import hub_devices  # noqa: E402
 import hub_editors  # noqa: E402
 import hub_relay  # noqa: E402
 import sbhub  # noqa: E402
+import hub_cli  # noqa: E402
+import hub_providers  # noqa: E402
+from helpers import free_port, SCRIPT  # noqa: E402
 
 THERE = [sys.executable, "-c", hub_relay.BOOT.split('"')[1]]  # what ssh runs over there, without ssh
 
@@ -296,6 +302,140 @@ class EditorsTest(unittest.TestCase):
         sh("git", "clone", "-q", str(self.repo), str(verify_dir))
         sh("git", "checkout", "-q", "--detach", self.c1, cwd=verify_dir)
         sh("git", "apply", "--check", str(patch_path), cwd=verify_dir)
+
+
+    def _project(self):
+        for name, body in {
+            "ready": 'test ! -e busy',
+            "after": 'test ! -e change-head || git checkout --detach HEAD^; test ! -e change-content || echo changed > Assets/lf.txt',
+            "play": 'echo played; printf picture > shot.png; exit 7',
+        }.items():
+            path = self.repo / name
+            path.write_text("#!/bin/sh\n" + body + "\n")
+            path.chmod(0o755)
+        (self.repo / ".gitignore").write_text("busy\nshot.png\nchange-head\nchange-content\n")
+        (self.repo / ".sb").mkdir()
+        (self.repo / ".sb/project.toml").write_text('version = 1\n[tool]\nlock = "tool:camino"\n[elsewhere]\nready = "ready"\nafter_update = "after"\n')
+        sh("git", "add", "-A", cwd=self.repo)
+        sh("git", "commit", "-qm", "project", cwd=self.repo)
+        self.sha = sh("git", "rev-parse", "HEAD", cwd=self.repo)
+        hub_providers.set_trusted(self.home, str(self.repo), True)
+        self.folder = Path(hub_editors.sync(self.home, "laptop", self.repo, self.sha)["folder"])
+        self.port = free_port()
+
+    def _start_hub(self):
+        server = subprocess.Popen([sys.executable, SCRIPT, "serve", "--port", str(self.port)],
+                                  stdout=subprocess.PIPE, text=True, env={**os.environ, "SB_HUB_QUEUE": "0", "SB_HUB_NOTIFY": "0"})
+        self.addCleanup(self._stop_hub, server)
+        self.assertIn("sb hub on", server.stdout.readline())
+        return server
+
+    @staticmethod
+    def _stop_hub(server):
+        if server.poll() is None:
+            server.kill()
+            server.wait(timeout=10)
+        server.stdout.close()
+
+    def _play(self, commit=None, **kw):
+        return hub_editors.run_elsewhere(self.home, "laptop", self.repo, commit or self.sha, ["play"],
+                                         by="same name", pictures=["shot.png"], port=self.port, **kw)
+
+    def test_remote_play_returns_output_exit_picture_and_accepts_crlf(self):
+        self._project()
+        self._start_hub()
+        (self.folder / "Assets/lf.txt").write_bytes(b"line1\r\nline2\r\n")
+        result = self._play()
+        self.assertEqual(result.get("status"), "played", result)
+        self.assertEqual(result["exit_code"], 7)
+        self.assertEqual(result["output"], "played\n")
+        self.assertEqual(base64.b64decode(result["pictures"]["shot.png"]), b"picture")
+        self.assertEqual(hub_cli.call(self.port, "/api/state")[1]["locks"], {})
+
+    def test_remote_play_rejects_changed_content(self):
+        self._project()
+        self._start_hub()
+        (self.folder / "Assets/lf.txt").write_text("different\n")
+        result = self._play()
+        self.assertEqual(result["status"], "not played", result)
+        self.assertIn("content differs", result["reason"])
+        self.assertFalse((self.folder / "shot.png").exists())
+
+    def test_remote_play_checks_commit_after_update(self):
+        self._project()
+        self._start_hub()
+        next_sha = self._commit("Assets/scene.unity", "v2\n")
+        (self.folder / "change-head").touch()
+        result = self._play(next_sha)
+        self.assertEqual(result["status"], "not played", result)
+        self.assertIn("another commit", result["reason"])
+        self.assertFalse((self.folder / "shot.png").exists())
+
+    def test_no_contact_when_off_or_hub_unreachable(self):
+        self._project()
+        with mock.patch.object(hub_editors, "_transport") as transport:
+            self.assertEqual(self._play()["status"], "not played")
+            self._start_hub()
+            hub_devices.switch(self.home, "laptop", False)
+            self.assertEqual(self._play()["status"], "not played")
+            transport.assert_not_called()
+
+    def test_same_named_holders_cannot_share_a_turn(self):
+        self._project()
+        self._start_hub()
+        next_sha = self._commit("play", "#!/bin/sh\ntouch busy\nsleep 1\nrm busy\nprintf picture > shot.png\n")
+        results = []
+        worker = threading.Thread(target=lambda: results.append(self._play(next_sha)))
+        worker.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not (self.folder / "busy").exists() and time.monotonic() < deadline:
+                time.sleep(.02)
+            self.assertTrue((self.folder / "busy").exists())
+            self.assertEqual(self._play(next_sha)["status"], "not played")
+        finally:
+            worker.join(timeout=15)
+        self.assertEqual(results[0]["status"], "played", results)
+
+    def test_cut_connection_keeps_lock_until_idle_after_restart(self):
+        self._project()
+        # The command makes the editor busy, then SSH drops before it can return a result.
+        next_sha = self._commit("play", "#!/bin/sh\ntouch busy\nsleep 2\n")
+        wrapper = """import os, subprocess, sys, time
+child = subprocess.Popen({command!r}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+header = sys.stdin.buffer.readline()
+child.stdin.write(header + sys.stdin.buffer.read(int(header)) + sys.stdin.buffer.readline())
+child.stdin.flush()
+sys.stdout.buffer.write(child.stdout.readline())
+sys.stdout.buffer.flush()
+child.stdin.write(sys.stdin.buffer.read())
+child.stdin.close()
+while not os.path.exists({busy!r}):
+    time.sleep(.01)
+sys.exit(255)
+""".format(command=THERE, busy=str(self.folder / "busy"))
+        devices = hub_relay.machines(self.home)
+        devices["laptop"]["command"] = [sys.executable, "-c", wrapper]
+        hub_devices.save(self.home, devices)
+        server = self._start_hub()
+        result = self._play(next_sha, timeout=5, idle_timeout=5, sync_timeout=3)
+        devices["laptop"]["command"] = THERE
+        hub_devices.save(self.home, devices)
+        self.assertEqual(result["status"], "not played", result)
+        self.assertTrue((self.folder / "busy").exists())
+        key = "tool:camino@laptop"
+        self.assertIn(key, hub_cli.call(self.port, "/api/state")[1]["locks"])
+        self.assertEqual(self._play(next_sha)["status"], "not played")
+        self._stop_hub(server)
+        self._start_hub()
+        self.assertIn(key, hub_cli.call(self.port, "/api/state")[1]["locks"])
+        (self.folder / "busy").unlink()
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if key not in hub_cli.call(self.port, "/api/state")[1]["locks"]:
+                break
+            time.sleep(.2)
+        self.assertNotIn(key, hub_cli.call(self.port, "/api/state")[1]["locks"])
 
 
 if __name__ == "__main__":
