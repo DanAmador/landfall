@@ -8,7 +8,7 @@ folder too: before it moves, edits and new files go into `<folder>-kept-<date>` 
 those under the project file's `leave` stay. A switched-off device is refused before connecting. A transfer cut off
 midway leaves the folder untouched at its previous commit; an update cut off later leaves `<folder>.sb-editor-unusable`
 beside it, and nothing plays there until a later one is through. `Copies` keeps each folder at main's newest finished
-commit by itself. `Rehearsal` plays a finished ticket's Play checks there before its turn here. The folder path is recorded per project under the machine's
+commit by itself. The folder path is recorded per project under the machine's
 `editors` map in `$SB_HUB_HOME/machines.json`.
 """
 from __future__ import annotations
@@ -20,14 +20,13 @@ import json
 import os
 import re
 import secrets
-import shlex
 import subprocess
 import tempfile
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, IO, Callable, NamedTuple, Sequence
+from typing import Any, IO, Callable, Sequence
 
 import hub_devices
 import hub_git
@@ -845,230 +844,6 @@ def recover_elsewhere(home: str | os.PathLike[str], unlock: Callable[[str, str],
                     marker.unlink()
         except (OSError, RuntimeError, ValueError, KeyError):
             continue
-
-
-# ---- a finished ticket's Play checks, before its turn on this computer ----
-
-class Check(NamedTuple):
-    """One numbered check of a worker's `## Play checks` that another computer can play and judge."""
-    text: str  # the whole check as the worker wrote it
-    args: list[str]
-    prints: str  # the output holds this when it works
-    timeout: float
-
-
-NEXT_CHECK = re.compile(r"(?:#{3,} +)?(?:\*\*)?\d+[.)]\s")
-JUDGES = (0, 1)  # the exits that say something about the work: any other is the tool's own trouble (`tools/play`: 2)
-OUTPUT_MAX = 3000  # characters of each output the writer gets back
-
-
-def split_checks(text: str) -> list[tuple[bool, str]]:
-    """`text` in its order as (is a numbered check, its text). What stands between checks and is not part of one (a
-    heading, a paragraph of its own) comes as (False, text)."""
-    out: list[tuple[bool, list[str]]] = [(False, [])]
-    fence, blank = "", True
-    for line in text.splitlines():
-        mark = re.match(r"\s*(`{3,}|~{3,})(.*)", line)
-        if fence:
-            if mark and mark[1].startswith(fence) and not mark[2].strip():
-                fence = ""
-        elif mark:
-            fence = mark[1]
-        elif NEXT_CHECK.match(line):
-            out.append((True, []))
-        elif out[-1][0] and (line.startswith("#") or blank and re.match(r"[^\s\-*]|\*\*", line)):
-            out.append((False, []))
-        out[-1][1].append(line)
-        blank = not line.strip()
-    return [(numbered, "\n".join(lines).strip()) for numbered, lines in out if "".join(lines).strip()]
-
-
-def _field(check: str, name: str) -> str:
-    """What follows `**name**:` on its line, out of its code marks; "" when it is not there."""
-    m = re.search(r"^\s*(?:[-*]\s+)?\*\*{}(?::\*\*|\*\*:?)[ \t]*(.+)$".format(name), check, re.M | re.I)
-    code = re.fullmatch(r"(`+)(.+?)\1[.;]?", m[1].strip()) if m else None
-    if code and code[1] in code[2]:  # two pieces of code on the line: which one is meant cannot be told
-        return ""
-    return code[2].strip() if code else m[1].strip() if m and "`" not in m[1] and name == "Minutes" else ""
-
-
-def plain_args(command: str) -> list[str] | None:
-    """The words of one plain command, or None when only a shell on this computer can run it as it is written: more than
-    one command, a variable, a pattern, a redirection, or a path outside the project."""
-    quote, skip = "", False
-    for c in command:
-        if skip:
-            skip = False
-        elif c == "\\" and quote != "'":
-            skip = True
-        elif quote:
-            if c == quote:
-                quote = ""
-            elif quote == '"' and c in "$`":
-                return None
-        elif c in "'\"":
-            quote = c
-        elif c in "$`;&|<>(){}[]*?~#\n":
-            return None
-    try:
-        args = shlex.split(command)
-    except ValueError:
-        return None
-    for a in args:
-        value = a.split("=", 1)[1] if re.match(r"--?[\w-]+=", a) else a
-        if value.startswith(("/", "~")) or ".." in value.split("/") or re.search(r"(?<![\w.])/(?:Users|home|tmp|private|var)/", a):
-            return None
-    return args or None
-
-
-def playable(repo: str, commit: str, check: str, stays_here: Sequence[str]) -> Check | None:
-    """`check` when the other computer can play it on `commit` and its output says whether it worked, else None."""
-    for kind in stays_here:
-        words = [re.escape(w) for w in kind.split()]
-        if words and re.search(r"\b" + r"\s+".join(words).removesuffix("s") + r"s?\b", check, re.I):
-            return None
-    prints, args = _field(check, "Prints"), plain_args(_field(check, "Command"))
-    if not prints or not args:
-        return None
-    args[0] = args[0].removeprefix("./")
-    if hub_git._git(repo, "cat-file", "-t", "{}:{}".format(commit, args[0])) != "blob":
-        return None
-    minutes = re.match(r"[\d.]*\d", _field(check, "Minutes"))
-    return Check(check, args, prints, min(1200.0, 180 + 90 * float(minutes[0] if minutes else 1)))
-
-
-class Rehearsal:
-    """A finished ticket's Play checks on another computer's editor, before its turn on this one. What it found is kept in
-    `file` in the run folder: a landing that waits for the editor here is judged again later and plays nothing twice.
-    The work is known by its commits and by its patch, since a landing rebases it."""
-
-    def __init__(self, home: str | os.PathLike[str], repo: str | os.PathLike[str], file: Path, by: str, port: int | None) -> None:
-        self.home, self.repo, self.file, self.by, self.port = home, os.path.realpath(str(repo)), file, by, port
-        self.seen: dict[str, Any] = {}
-
-    def devices(self) -> list[str]:
-        """The computers with an editor for this project that are switched on."""
-        return [n for n, m in hub_relay.machines(self.home).items() if not m.get("off") and self.repo in (m.get("editors") or {})]
-
-    def note(self, tree: str | os.PathLike[str], rebased: bool = False) -> None:
-        """The work in `tree` as it is now. Before a landing moves it: its last commit and the main it started from,
-        unless this same work was noted before. `rebased`: the same work, just moved."""
-        head = hub_git._git(tree, "rev-parse", "HEAD")
-        if not self.seen:
-            with contextlib.suppress(OSError, ValueError):
-                self.seen = json.loads(self.file.read_text(encoding="utf-8"))
-        if not rebased:
-            base = hub_git._git(tree, "merge-base", "HEAD", hub_git._git(self.repo, "rev-parse", "HEAD"))
-            patch = self._patch(base, head)
-            if not self.seen or head not in self.seen["as"] and (not patch or patch != self.seen["patch"]):
-                self.seen = {"commit": head, "base": base, "patch": patch, "as": [], "found": {}}
-        if head not in self.seen["as"]:
-            self.seen["as"].append(head)
-            self._save()
-
-    def _patch(self, base: str, head: str) -> str:
-        diff = subprocess.run(["git", "-C", self.repo, "diff", "--binary", "--full-index", base, head], capture_output=True)
-        got = subprocess.run(["git", "-C", self.repo, "patch-id", "--verbatim"], input=diff.stdout, capture_output=True)
-        return got.stdout.decode().split(" ")[0] if diff.returncode == got.returncode == 0 else ""
-
-    def _save(self) -> None:
-        temp = self.file.with_suffix(".tmp")
-        temp.write_text(json.dumps(self.seen, indent=1), encoding="utf-8")
-        os.replace(temp, self.file)
-
-    def met(self, main: str) -> bool:
-        """Main has changed, since the ticket started, a file the ticket changes too: what was played is not what lands."""
-        def files(to: str) -> set[str]:
-            code, out, _ = hub_git._git_run(self.repo, "diff", "--name-only", "--no-renames", "-z", self.seen["base"], to)
-            if code:
-                raise RuntimeError("cannot tell what changed since " + self.seen["base"][:9])
-            return set(filter(None, out.split("\0")))
-        return bool(files(self.seen["commit"]) & files(main))
-
-    def passed(self, text: str) -> list[dict[str, Any]]:
-        """What passed there of the checks in `text`, each {check, device, args, output, secs}."""
-        found = self.seen.get("found") or {}
-        return [{"check": c, **found[c]} for numbered, c in split_checks(text) if numbered and (found.get(c) or {}).get("passed")]
-
-    def left(self, text: str) -> list[Check]:
-        """The checks in `text` another computer can judge and has not judged yet."""
-        stays = (hub_project.load_project(self.repo) or {}).get("elsewhere", {}).get("stays_here") or []
-        return [p for numbered, c in split_checks(text) if numbered and c not in self.seen["found"]
-                and (p := playable(self.repo, self.seen["commit"], c, stays))]
-
-    def play(self, checks: Sequence[Check], devices: Sequence[str], going: Callable[[], object] = lambda: None) -> list[dict[str, Any]]:
-        """Play `checks` on the ticket's last commit, on the first of `devices` that takes them; one that fails is played
-        again there on the main the ticket started from. Returns those that pass on that main, each {check, device,
-        args, ticket, main, secs}: the ticket broke them. One that fails there too is kept as this computer's to
-        play; one that did not play is not kept. `going` is called before each play and may raise."""
-        failed: list[tuple[Check, dict[str, Any]]] = []
-        device = ""
-        for check in checks:
-            for name in [device] if device else devices:
-                going()
-                got = self._one(name, self.seen["commit"], check, again=bool(device))
-                if got["status"] == "played":
-                    device = name
-                    break
-            else:
-                break  # off, busy or silent: the rest is this computer's
-            if got["works"]:
-                self.seen["found"][check.text] = {"passed": True, "device": device, "args": check.args,
-                                                  "output": got["output"][-OUTPUT_MAX:], "secs": got["secs"]}
-                self._save()
-            elif got["exit_code"] in JUDGES:
-                failed.append((check, got))
-        broke: list[dict[str, Any]] = []
-        for check, got in failed:
-            going()
-            main = self._one(device, self.seen["base"], check, again=True)
-            if main["status"] != "played":
-                break
-            if main["works"]:
-                broke.append({"check": check.text, "device": device, "args": check.args, "ticket": got, "main": main, "secs": got["secs"]})
-            else:
-                self.seen["found"][check.text] = {"passed": False, "device": device}
-                self._save()
-        return broke
-
-    def _one(self, name: str, commit: str, check: Check, again: bool) -> dict[str, Any]:
-        """One check on `commit` on `name`: run_elsewhere's answer, with `works` and `secs`. `again`: this ticket played
-        there just now, so a copy of main that began in between is waited for, and files the play itself changed are
-        set aside once."""
-        began = time.monotonic()
-
-        def run() -> dict[str, Any]:
-            return run_elsewhere(self.home, name, self.repo, commit, check.args, by=self.by, port=self.port,
-                                 timeout=check.timeout, wait=60 if again else 0)
-        got = run()
-        if again and got["status"] != "played" and "content differs" in got["reason"]:
-            try:
-                from hub_cli import call
-                sync(self.home, name, self.repo, commit)
-                # that refusal kept its turn there until the editor is seen idle: see to it now, not at the hub's next look
-                recover_elsewhere(self.home, lambda key, by: call(self.port, "/api/unlock", {"key": key, "by": by}, timeout=10)[1])
-                got = run()
-            except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-                got = {"status": "not played", "reason": str(exc)}
-        said = got.get("output") or ""
-        for a in check.args:  # a tool that shows the probe it runs has not said that it works
-            said = said.replace(a, "") if check.prints in a else said
-        works = got["status"] == "played" and got["exit_code"] == 0 and check.prints in said
-        return {**got, "works": works, "secs": round(time.monotonic() - began, 1)}
-
-
-def broke_text(broke: Sequence[Mapping[str, Any]], commit: str, base: str) -> str:
-    """What the writer gets back: each check with its output on the ticket's commit and on main."""
-    title = lambda b: b["check"].splitlines()[0].strip("#* ")
-    lines = ["a Play check that works on main fails with this work, played on {}: {}".format(
-        broke[0]["device"], "; ".join(title(b) for b in broke)),
-        "Nothing landed and nothing was played on this computer. Keep each check's numbers as they are unless the ticket changes them."]
-    for b in broke:
-        lines += ["", b["check"]]
-        for what, sha, got in (("your commit", commit, b["ticket"]), ("main", base, b["main"])):
-            lines += ["", "On {} ({}): exit {}, output:".format(what, sha[:9], got["exit_code"]), "~~~~",
-                      got["output"][-OUTPUT_MAX:].rstrip() or "(nothing)", "~~~~"]
-    return "\n".join(lines)
 
 
 # ---- the copies follow main ----
