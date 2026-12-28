@@ -40,7 +40,7 @@ EDITOR_DIR = "sb-editor"
 
 # What runs on the other computer over hub_relay.SSH + hub_relay.BOOT: Python 3.8+, standard library only.
 REMOTE = r'''
-import base64, datetime, filecmp, fnmatch, hashlib, json, os, shlex, shutil, subprocess, sys, tempfile, time
+import base64, contextlib, datetime, filecmp, fnmatch, hashlib, json, os, shlex, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 def run(where, *args):
@@ -342,24 +342,44 @@ def reply(out, data):
 def play(folder, commit, settings, request):
     timeout = request["timeout"]
     verify(folder, commit, settings)
-    code, output = command(folder, request["args"], settings, timeout)
-    deadline = time.monotonic() + request["idle_timeout"]
-    while True:
-        try:
-            ready(folder, settings, min(timeout, max(0.1, deadline - time.monotonic())))
-            break
-        except RuntimeError:
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(min(1, max(0, deadline - time.monotonic())))
-    pictures = {}
-    for path in request["pictures"]:
-        file = (folder / path).resolve()
-        if folder not in file.parents:
-            raise RuntimeError("picture must be inside the project")
-        if not any(fnmatch.fnmatchcase(path, p) for p in settings.get("stays_here", [])):
-            pictures[path] = base64.b64encode(file.read_bytes()).decode("ascii")
-    return {"status": "played", "output": output, "exit_code": code, "pictures": pictures}
+    args = list(request["args"])
+    picture_folder = request.get("picture_folder")
+    scratch = (folder / picture_folder).resolve() if picture_folder else None
+    if scratch:
+        if folder not in scratch.parents:
+            raise RuntimeError("picture folder must be inside the project")
+        scratch.mkdir(parents=True)
+    try:
+        with (tempfile.TemporaryDirectory(prefix="sb-review-") if request.get("probes") else contextlib.nullcontext()) as temporary:
+            for index, probe in request.get("probes", {}).items():
+                name, content, prefix = probe
+                place = Path(temporary) / index
+                place.mkdir()
+                file = place / Path(name).name
+                file.write_bytes(base64.b64decode(content))
+                args[int(index)] = prefix + file.as_posix()
+            code, output = command(folder, args, settings, timeout)
+            deadline = time.monotonic() + request["idle_timeout"]
+            while True:
+                try:
+                    ready(folder, settings, min(timeout, max(0.1, deadline - time.monotonic())))
+                    break
+                except RuntimeError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(min(1, max(0, deadline - time.monotonic())))
+        pictures = {}
+        for path in request["pictures"]:
+            file = (folder / path).resolve()
+            if folder not in file.parents:
+                raise RuntimeError("picture must be inside the project")
+            if not any(fnmatch.fnmatchcase(path, p) for p in settings.get("stays_here", [])):
+                pictures[path] = base64.b64encode(file.read_bytes()).decode("ascii")
+        return {"status": "played", "output": output, "exit_code": code, "pictures": pictures}
+    finally:
+        if scratch:
+            shutil.rmtree(str(scratch))
+
 
 def main(stdin, out):
     req_line = stdin.readline()
@@ -555,10 +575,16 @@ def _exchange(p: subprocess.Popen[bytes], repo_path: str, commit: str, target_fo
     on_main = subprocess.run(["git", "-C", repo_path, "merge-base", "--is-ancestor", commit, "refs/heads/main"],
                              capture_output=True, timeout=timeout).returncode == 0
     req = {"folder": target_folder, "commit": commit, "repo_name": _repo_name(repo_path), "on_main": on_main, **(request or {})}
-    p.stdin.write(b"%d\n" % len(script) + script + json.dumps(req).encode("utf-8") + b"\n")
-    p.stdin.flush()
-
-    hello = _read_json_line(p.stdout)
+    first = threading.Timer(30, p.kill) if req.get("review") else None
+    if first:
+        first.start()
+    try:
+        p.stdin.write(b"%d\n" % len(script) + script + json.dumps(req).encode("utf-8") + b"\n")
+        p.stdin.flush()
+        hello = _read_json_line(p.stdout)
+    finally:
+        if first:
+            first.cancel()
     if hello.get("ok") is False:
         seen["said"] = hello
         raise RuntimeError(str(hello.get("error") or "the other computer could not inspect the editor folder"))
@@ -754,13 +780,21 @@ def _turn(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str],
               "settings": settings, "armed": False}
     copy, until = bool(request.get("copy")), time.monotonic() + wait
     with open(marker.with_suffix(".lock"), "a+b") as lease, open(marker.with_suffix(".wait"), "a+b") as line:
-        if not copy:
+        if request.get("review"):
+            try:
+                fcntl.flock(line, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Taken("a ticket waits to play there") from None
+        elif not copy:
             fcntl.flock(line, fcntl.LOCK_SH)  # held to the end: a copy that sees it gives way
         while why := _take(lease, line, marker, record, copy, lambda: ask("lock")):
             if time.monotonic() >= until:
                 ask("unlock")  # the hub stops counting this one as waiting for the lock
                 raise Taken(why)
             time.sleep(0.5)
+        if request.get("review"):
+            # The lease now protects this play. Let a finished ticket register its wait.
+            fcntl.flock(line, fcntl.LOCK_UN)
         record["armed"] = True
         temp = marker.with_suffix(".tmp")
         temp.write_text(json.dumps(record), encoding="utf-8")
@@ -818,7 +852,8 @@ def _learned(home: str | os.PathLike[str], name: str, repo: str, seen: dict[str,
 
 def run_elsewhere(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], commit: str,
                   args: Sequence[str], *, by: str, pictures: Sequence[str] = (), port: int | None = None,
-                  timeout: float = 120, idle_timeout: float = 120, sync_timeout: float = 600, wait: float = 0) -> dict[str, Any]:
+                  timeout: float = 120, idle_timeout: float = 120, sync_timeout: float = 600, wait: float = 0, review: bool = False,
+                  probes: dict[str, list[str]] | None = None, picture_folder: str | None = None) -> dict[str, Any]:
     """Run one project-relative command on an exact commit. Pictures are base64 by relative path.
 
     A played result carries the actual exit code (including failure); all infrastructure failures are not played.
@@ -830,8 +865,10 @@ def run_elsewhere(home: str | os.PathLike[str], name: str, repo: str | os.PathLi
     try:
         if not args:
             raise RuntimeError("no command to run")
-        result = _turn(home, name, path, commit, {"args": list(args), "pictures": list(pictures)}, by=by, seen=seen, port=port,
-                       wait=wait, timeout=timeout, idle_timeout=idle_timeout, sync_timeout=sync_timeout)
+        request = {"args": list(args), "pictures": list(pictures), "review": review,
+                   "probes": probes or {}, "picture_folder": picture_folder}
+        result = _turn(home, name, path, commit, request, by=by, seen=seen, port=port, wait=wait,
+                       timeout=timeout, idle_timeout=idle_timeout, sync_timeout=sync_timeout)
         return result
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         return {"status": "not played", "reason": str(exc)}
@@ -933,12 +970,26 @@ def plain_args(command: str) -> list[str] | None:
     return args or None
 
 
-def playable(repo: str, commit: str, check: str, stays_here: Sequence[str]) -> Check | None:
-    """`check` when the other computer can play it on `commit` and its output says whether it worked, else None."""
+def prints_in_output(output: str, args: Sequence[str], expected: str) -> bool:
+    """The expected text must come from the command, not the echoed probe."""
+    for arg in args:
+        if expected in arg:
+            output = output.replace(arg, "")
+    return expected in output
+
+
+def stays_on_mac(check: str, stays_here: Sequence[str]) -> bool:
     for kind in stays_here:
         words = [re.escape(w) for w in kind.split()]
         if words and re.search(r"\b" + r"\s+".join(words).removesuffix("s") + r"s?\b", check, re.I):
-            return None
+            return True
+    return False
+
+
+def playable(repo: str, commit: str, check: str, stays_here: Sequence[str]) -> Check | None:
+    """`check` when the other computer can play it on `commit` and its output says whether it worked, else None."""
+    if stays_on_mac(check, stays_here):
+        return None
     prints, args = _field(check, "Prints"), plain_args(_field(check, "Command"))
     if not prints or not args:
         return None
@@ -1062,10 +1113,8 @@ class Rehearsal:
                 got = run()
             except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
                 got = {"status": "not played", "reason": str(exc)}
-        said = got.get("output") or ""
-        for a in check.args:  # a tool that shows the probe it runs has not said that it works
-            said = said.replace(a, "") if check.prints in a else said
-        works = got["status"] == "played" and got["exit_code"] == 0 and check.prints in said
+        works = (got["status"] == "played" and got["exit_code"] == 0
+                 and prints_in_output(got.get("output") or "", check.args, check.prints))
         return {**got, "works": works, "secs": round(time.monotonic() - began, 1)}
 
 

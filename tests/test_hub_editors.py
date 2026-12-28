@@ -567,6 +567,76 @@ class PlayTest(EditorsCase):
         return hub_editors.run_elsewhere(self.home, "laptop", self.repo, commit or self.sha, ["play"],
                                          by="same name", pictures=["shot.png"], port=self.port, **kw)
 
+    def _review_hold(self, *args, session="a" * 32):
+        return subprocess.run([sys.executable, SCRIPT, "hold", "unity:sk4te", "--port", str(self.port),
+                               "--by", "sb-hub play map", "--review", session, "--wait", "0", *args],
+                              cwd=self.repo, capture_output=True, text=True)
+
+    def test_review_prefers_laptop_and_returns_picture_and_probe(self):
+        self._project()
+        self._commit("play", '#!/bin/sh\ncat "$1"; printf picture > "${2:-shot.png}"\n')
+        self._start_hub()
+        probe = self.root / "probe.cs"
+        probe.write_text("probe passed")
+        for _ in range(2):
+            result = self._review_hold("--picture", "shot.png", "--", "./play", str(probe))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "probe passed")
+            self.assertIn("played on laptop", result.stderr)
+            self.assertEqual((self.repo / "shot.png").read_bytes(), b"picture")
+            self.assertEqual((self.folder / "shot.png").read_bytes(), b"picture")
+        outside = self.root / "media" / "shot.png"
+        result = self._review_hold("--picture", str(outside), "--", "./play", str(probe), str(outside))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(outside.read_bytes(), b"picture")
+        self.assertFalse(list((self.folder / "Library").glob("sb-review-*")))
+        self.assertEqual(next((self.home / "review-editors").iterdir()).read_text().splitlines()[-1], "laptop")
+        self.assertEqual(hub_cli.call(self.port, "/api/state")[1]["locks"], {})
+        editors = hub_cli.call(self.port, "/api/devices")[1]["editors"]
+        self.assertEqual({e["device"]: e["state"] for e in editors}, {None: "free", "laptop": "free"})
+        hub_cli.call(self.port, "/api/lock", {"key": "unity:sk4te@laptop", "by": "ticket"})
+        editors = hub_cli.call(self.port, "/api/devices")[1]["editors"]
+        self.assertEqual(next(e for e in editors if e["device"] == "laptop")["by"], "ticket")
+        hub_cli.call(self.port, "/api/unlock", {"key": "unity:sk4te@laptop", "by": "ticket"})
+
+    def test_review_falls_back_to_mac_and_failure_counts_only_here(self):
+        self._project()
+        self._commit("play", '#!/bin/sh\nif test -e remote; then echo remote-failure; exit 7; fi\necho local-success\n')
+        # Ignore the remote marker so verification allows the command to run.
+        sha = self._commit(".gitignore", (self.repo / ".gitignore").read_text() + "remote\n")
+        hub_editors.sync(self.home, "laptop", self.repo, sha)
+        self._start_hub()
+        (self.folder / "remote").touch()
+        result = self._review_hold("--", "./play")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "local-success\n")
+        self.assertIn("playing again", result.stderr)
+        self._commit("play", '#!/bin/sh\nif test -e remote; then echo remote-no-match; else echo local-success; fi\n')
+        result = self._review_hold("--prints", "local-success", "--", "./play")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "local-success\n")
+        self.assertIn("playing again", result.stderr)
+        result = self._review_hold("--mac", "--", "./play")
+        self.assertEqual(result.stdout, "local-success\n")
+        self.assertNotIn("played on laptop", result.stderr)
+        for index, reason in enumerate(("off", "busy", "silent", "stays")):
+            hub_devices.switch(self.home, "laptop", reason != "off")
+            devices = hub_relay.machines(self.home)
+            devices["laptop"]["command"] = ["/usr/bin/false"] if reason == "silent" else THERE
+            hub_devices.save(self.home, devices)
+            key = "unity:sk4te@laptop"
+            if reason == "busy":
+                hub_cli.call(self.port, "/api/lock", {"key": key, "by": "ticket"})
+            extra = ["--check", "saved pictures"] if reason == "stays" else []
+            result = self._review_hold(*extra, "--", "./play", session=str(index) * 32)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "local-success\n")
+            if reason == "busy":
+                hub_cli.call(self.port, "/api/unlock", {"key": key, "by": "ticket"})
+                result = self._review_hold("--", "./play", session=str(index) * 32)
+                self.assertEqual(result.stdout, "local-success\n")
+                self.assertNotIn("playing again", result.stderr)
+
     def test_remote_play_returns_output_exit_picture_and_accepts_crlf(self):
         self._project()
         self._start_hub()
@@ -662,7 +732,7 @@ sys.exit(255)
         devices["laptop"]["command"] = [sys.executable, "-c", wrapper]
         hub_devices.save(self.home, devices)
         server = self._start_hub()
-        result = self._play(next_sha, timeout=5, idle_timeout=5, sync_timeout=3)
+        result = self._play(next_sha, timeout=5, idle_timeout=5, sync_timeout=3, review=True)
         devices["laptop"]["command"] = THERE
         hub_devices.save(self.home, devices)
         self.assertEqual(result["status"], "not played", result)
@@ -1116,6 +1186,8 @@ class FollowTest(LandingCase):
             end = time.monotonic() + 10
             while time.monotonic() < end and not self.waited(line):
                 time.sleep(.02)
+            review = self.play(old, review=True)
+            self.assertEqual(review, {"status": "not played", "reason": "a ticket waits to play there"})
             with mock.patch.object(hub_editors, "_take", wraps=hub_editors._take) as take:
                 self.ticks()  # due, but somebody has the editor and a ticket waits
                 self.assertTrue(any(c.args[4] for c in take.call_args_list))
