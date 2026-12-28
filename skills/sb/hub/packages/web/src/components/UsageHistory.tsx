@@ -104,7 +104,7 @@ function Chart({ use }: { use: Usage }): React.JSX.Element {
           <div key={r.name} className="flex items-end gap-2">
             <span className="w-16 shrink-0 truncate text-xs" title={r.name}>{r.name}</span>
             <ul aria-label={`Windows of ${r.name}`} className="relative h-10 min-w-0 flex-1">
-              {use.days.map((d) => <span key={d.at} aria-hidden className="absolute inset-y-0 w-px bg-border" style={{ left: `${String(100 * d.left)}%` }} />)}
+              {use.days.map((d) => <span key={d.at} aria-hidden className="absolute inset-y-0 w-px bg-border" style={{ left: `min(${String(100 * d.left)}%, 100% - 1px)` }} />)}
               {r.slots.map((s) => {
                 const id = idOf(r.name, s);
                 const on = id === shown.id;
