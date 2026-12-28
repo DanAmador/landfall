@@ -7,6 +7,7 @@ import http.server
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,12 +21,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills" / "sb" / "scripts"))
 import hub_devices  # noqa: E402
 import hub_editors  # noqa: E402
+import hub_git  # noqa: E402
 import hub_relay  # noqa: E402
 import sbhub  # noqa: E402
 import hub_cli  # noqa: E402
 import hub_providers  # noqa: E402
+import hub_unity  # noqa: E402
 from helpers import free_port, go, SCRIPT  # noqa: E402
-from test_hub_worktrees import WorktreeCase as LandingCase  # noqa: E402
+from test_hub_runner import REAL_VAULT  # noqa: E402
+from test_hub_worktrees import FAKE_COMPILE, SK4TE_CHECKS, WorktreeCase as LandingCase  # noqa: E402
 
 # Exact file from sk4te main, commit 98019c402f8ed0924de9177225cb1fc6e58e7f5b.
 SK4TE_PROJECT = '''
@@ -776,6 +780,14 @@ sys.exit(p.returncode)
 """
 
 
+def serve(case):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(case.hub))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    case.addCleanup(server.server_close)
+    case.addCleanup(server.shutdown)
+    return server.server_address[1]
+
+
 class FollowTest(LandingCase):
     """The laptop's copy follows main by itself: real landings through the hub's tick (its clock is moved by hand), the
     real remote program on a folder here, the game's project file and its own keep-scene."""
@@ -863,11 +875,7 @@ class FollowTest(LandingCase):
 
     def serve(self):
         """This hub's own HTTP door, which a play knocks on from outside the hub."""
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        return server.server_address[1]
+        return serve(self)
 
     def restart(self):
         self.sup.stop()
@@ -1082,6 +1090,251 @@ class FollowTest(LandingCase):
         self.assertNotIn(new, self.builds())  # the play came first
         self.copied_after(self.sup.copies.TAKEN)
         self.assertEqual(self.builds()[-2:], ["played", new])
+
+
+# Stands in for the game's tools/play: notes the version, then runs `--code` with sh. Exit 1 when that fails, as there.
+TOOLS_PLAY = """#!/bin/sh
+echo "$(git rev-parse HEAD) $2" >> "$PLAY_LOG"
+sh -c "$2" || exit 1
+"""
+LANDS = 'echo "PASS: lands at 0.31 s"'
+# works on main and once the writer came back to it; its first try breaks it
+BREAKS = 'n=$(cat one/done.txt 2>/dev/null | wc -l); if [ $n -eq 1 ]; then echo "too low: 0.12 m"; exit 1; fi; echo "PASS: jumps 1.20 m"'
+NEVER = 'echo "no gamepad here"; exit 1'
+
+
+def check(n, title, code, prints="PASS:"):
+    """A Play check as the worker's brief asks for it."""
+    return "\n".join(["{}. {}".format(n, title), "- **Command**: `tools/play --code '{}'`".format(code),
+                      "- **Probe**: inline; it compiled", "- **Expect**: within 5 %",
+                      *(["- **Prints**: `{}`".format(prints)] if prints else []), "- **Minutes**: 1"])
+
+
+class FirstThereTest(LandingCase):
+    """A finished game ticket plays on the laptop before its turn on the Mac (ticket 363): real tries and landings through
+    the hub's tick, the real remote program on a folder here, the game's project file."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.hub.home
+        self.plays, self.stages = self.root / "plays", self.root / "integrate.jsonl"
+        env = mock.patch.dict(os.environ, PLAY_LOG=str(self.plays), FAKE_INTEGRATE_CALLS=str(self.stages),
+                              FAKE_COMPILE_LOG=str(self.root / "compile.jsonl"),
+                              FAKE_COMPILE_STATE=str(self.root / "hub" / "state.json"))
+        env.start()
+        self.addCleanup(env.stop)
+        self.sb("mapset", "repo/one", "checks=")
+        for name, body in {
+            ".sb/checks": SK4TE_CHECKS, ".sb/checks-compile.py": FAKE_COMPILE, ".sb/project.toml": SK4TE_PROJECT,
+            "ProjectSettings/ProjectVersion.txt": "m_EditorVersion: 6000.5.5f1\n",
+            ".sb/unity/ready": "#!/bin/sh\ntest ! -e busy\n", ".sb/unity/keep-scene": "#!/bin/sh\n",
+            "tools/compile": "#!/bin/sh\n", "tools/play": TOOLS_PLAY, ".gitignore": "Library/\nbusy\n",
+            "one/level.txt": "".join("line {}\n".format(n) for n in range(20)),
+        }.items():
+            self.write(name, body)
+        self.start = self.save("a game")
+        hub_providers.set_trusted(self.home, str(self.repo), True)
+        hub_devices.set_device(self.home, "laptop", "me@laptop.local")
+        self.reach(THERE)
+        self.folder = Path(hub_editors.sync(self.home, "laptop", self.repo)["folder"])
+        self.sup.runner.port = serve(self)
+        self.asked, lock = [], self.hub.lock  # (lock, how much the laptop had played by then)
+
+        def spy(key, *a, **kw):
+            self.asked.append((key, len(self.played())))
+            return lock(key, *a, **kw)
+        self.hub.lock = spy
+        patcher = mock.patch.multiple(sbhub, LAND_LOCK_POLL=0.05, LAND_LOCK_WAIT=0.2, UNITY_POLL=0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.mac = "unity:" + self.repo.name
+
+    def write(self, name, body):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+        path.chmod(0o755)
+
+    def save(self, words):
+        sh("git", "add", "-A", cwd=self.repo)
+        sh("git", "commit", "-qm", words, cwd=self.repo)
+        return sh("git", "rev-parse", "HEAD", cwd=self.repo)
+
+    def reach(self, command):
+        devices = hub_relay.machines(self.home)
+        devices["laptop"]["command"] = command
+        hub_devices.save(self.home, devices)
+
+    def report(self, *checks):
+        os.environ["FAKE_REPORT"] = "## In plain words\n\nIt jumps.\n\n## Play checks\n\n{}\n\n## Files\n\nnone\n".format("\n\n".join(checks))
+
+    def main_moves(self, name, body):
+        """Main gains this while the ticket's worker runs."""
+        launch, moved = self.hub.launcher, []
+
+        def launcher(*a, **kw):
+            if not moved:
+                self.write(name, body)
+                moved.append(self.save("another ticket"))
+            return launch(*a, **kw)
+        self.hub.launcher = launcher
+
+    def played(self):
+        """[commit, code] of everything the laptop played."""
+        return [l.split(" ", 1) for l in self.plays.read_text().splitlines()] if self.plays.exists() else []
+
+    def lands(self):
+        """Ticket 1 done: its item and the Play checks its one turn on the Mac was handed."""
+        self.only(1)
+        self.until(lambda: self.state_of("repo/one#1") == "done")
+        return self.items()["repo/one#1"], self.handed()
+
+    def handed(self):
+        [brief] = [l["brief"] for l in self.launched if l["brief"].startswith("# Bring ")]
+        return brief.split("### The worker's Play checks, to run as they are\n\n")[1].split("\n\n### Changed files")[0]
+
+    def mac_plays_all(self, *checks):
+        _, handed = self.lands()
+        self.assertEqual(handed, "\n\n".join(checks))
+
+    def test_its_checks_run_there_on_its_own_commit_and_its_mac_turn_leaves_them_out(self):
+        stays = check(2, "The frame time holds", "echo PASS: 8 ms")
+        unsaid = check(3, "It looks right", "echo ok", prints=None)
+        self.report(check(1, "It lands", LANDS), stays, unsaid)
+        self.main_moves("two/other.txt", "another ticket's\n")
+        item, handed = self.lands()
+        [[commit, code]] = self.played()
+        self.assertEqual(code, LANDS)
+        self.assertEqual(sh("git", "log", "-1", "--format=%P %s", commit, cwd=self.repo), self.start + " feat: work")
+        self.assertNotEqual(commit, item["commit"])  # its own commit, not the one main's move made of it
+        self.assertIn("passed on laptop, on the ticket's own commit " + commit[:9], handed)
+        self.assertIn("- 1. It lands\n", handed)
+        self.assertNotIn(LANDS, handed)
+        self.assertTrue(handed.endswith(stays + "\n\n" + unsaid), handed)
+        self.assertEqual([n for key, n in self.asked if key == self.mac], [1])  # the Mac's turn came after the play
+        self.assertEqual(self.hub.state()["locks"], {})
+        report = (Path(item["run"]) / "1.md").read_text()
+        self.assertIn("on laptop: tools/play --code", report)
+        self.assertIn("1 of its Play checks passed on laptop before it landed", report)
+        [worker] = self.workers()[:1]
+        self.assertIn("- **Prints**:", worker["brief"])
+        self.assertIn("saved pictures, saved physics numbers, replays, frame times", worker["brief"])
+
+    def test_a_check_that_works_on_main_goes_back_to_the_writer_with_both_outputs_and_no_mac_turn(self):
+        self.report(check(1, "It lands", LANDS), check(2, "It jumps", BREAKS))
+        self.only(1)
+        tries = lambda: [l for l in self.workers() if not l["brief"].startswith("# Bring ")]
+        locked = []
+        self.until(lambda: len(tries()) == 2 and (locked or locked.append([k for k, _ in self.asked]) or True))
+        self.assertNotIn(self.mac, locked[0])
+        [ticket, _], [again, _], [main, _] = self.played()[:3]
+        self.assertEqual((again, main), (ticket, self.start))
+        brief = tries()[1]["brief"]
+        for words in ("too low: 0.12 m", "PASS: jumps 1.20 m", ticket[:9], self.start[:9], "played on laptop"):
+            self.assertIn(words, brief)
+        self.until(lambda: self.state_of("repo/one#1") == "done")  # its second try mends it
+        self.assertEqual(self.played()[3][0], sh("git", "log", "--format=%H", "-1", self.played()[4][0], cwd=self.repo))
+        self.assertIn("No check is left to play", self.handed())
+
+    def test_a_check_that_fails_there_on_main_too_is_played_on_the_mac(self):
+        never = check(2, "The gamepad joins", NEVER)
+        self.report(check(1, "It lands", LANDS), never)
+        _, handed = self.lands()
+        self.assertEqual([c for _, c in self.played()], [LANDS, NEVER, NEVER])
+        self.assertEqual(self.played()[2][0], self.start)
+        self.assertTrue(handed.endswith("\n\n" + never), handed)
+        self.assertEqual(self.items()["repo/one#1"]["tries"], 0)  # not sent back
+
+    def test_the_mac_plays_all_of_it_when_that_computer_is_off(self):
+        lands = check(1, "It lands", LANDS)
+        self.report(lands)
+        hub_devices.switch(self.home, "laptop", False)
+        with mock.patch.object(hub_editors, "_transport") as asked:
+            self.mac_plays_all(lands)
+        asked.assert_not_called()
+
+    def test_the_mac_plays_all_of_it_when_that_computer_is_busy(self):
+        lands, jumps = check(1, "It lands", LANDS), check(2, "It jumps", BREAKS)
+        self.report(lands, jumps)
+        (self.folder / "busy").touch()
+        self.mac_plays_all(lands, jumps)
+        self.assertEqual(self.played(), [])
+
+    def test_the_mac_plays_all_of_it_when_that_computer_is_silent(self):
+        lands = check(1, "It lands", LANDS)
+        self.report(lands)
+        self.reach([sys.executable, "-c", "import sys; sys.exit(255)"])
+        self.mac_plays_all(lands)
+        self.assertEqual(self.played(), [])
+
+    def test_the_mac_plays_all_of_it_when_main_changed_a_file_the_ticket_changes(self):
+        lands = check(1, "It lands", LANDS)
+        self.report(lands)
+        self.write("one/done.txt", (self.repo / "one/level.txt").read_text())
+        self.start = self.save("both change it")
+        self.main_moves("one/done.txt", "first\n" + (self.repo / "one/level.txt").read_text())
+        with mock.patch.object(hub_git, "rebase_tree", wraps=hub_git.rebase_tree) as moved:
+            self.mac_plays_all(lands)
+        self.assertTrue(moved.called)
+        self.assertEqual(self.played(), [])
+
+    def test_a_ticket_that_waits_for_the_mac_plays_once_and_keeps_what_passed(self):
+        self.report(check(1, "It lands", LANDS))
+        self.assertTrue(self.hub.lock(self.mac, "the owner")["ok"])
+        self.only(1)
+        self.until(lambda: self.state_of("repo/one#1") == "recheck")
+        self.assertEqual(len(self.played()), 1)
+        self.write("two/other.txt", "another ticket's\n")
+        self.save("another ticket")
+        self.hub.unlock(self.mac, "the owner")
+        self.sup._update("repo/one#1", recheck_at=0)
+        self.until(lambda: self.state_of("repo/one#1") == "done")
+        self.assertEqual(len(self.played()), 1)
+        self.assertIn("No check is left to play", self.handed())
+
+    def test_what_a_play_leaves_changed_there_does_not_stop_the_next_check(self):
+        self.report(check(1, "It lands", "echo Unity wrote this >> one/level.txt; " + LANDS), check(2, "It jumps", LANDS))
+        _, handed = self.lands()
+        self.assertEqual(len(self.played()), 2)
+        self.assertIn("No check is left to play", handed)
+
+
+class PlayableTest(unittest.TestCase):
+    """Which checks another computer may play: on the text alone."""
+
+    def test_only_one_plain_command_of_the_project_travels(self):
+        for command, args in {
+            "tools/play --setup 'spawn-player; spawn Bat 0' --code 'return $\"{x} && y\";'":
+                ["tools/play", "--setup", "spawn-player; spawn Bat 0", "--code", 'return $"{x} && y";'],
+            "tools/play probes/a.cs": ["tools/play", "probes/a.cs"],
+            "tools/compile && tools/play a.cs": None, "tools/play --out $HOME": None, 'tools/play --code "$X"': None,
+            "tools/play /Users/me/runs/12/probe.cs": None, "tools/play --out=/tmp/x": None, "tools/play ../a.cs": None,
+            "tools/play 'half": None, "tools/play *.cs": None, "tools/play a.cs > out": None, "": None,
+        }.items():
+            with self.subTest(command):
+                self.assertEqual(hub_editors.plain_args(command), args)
+
+    def test_a_probe_shown_in_the_output_is_no_pass(self):
+        there = hub_editors.Rehearsal("/nowhere", "/nowhere", Path("/nowhere/1.json"), "t", 1)
+        one = hub_editors.Check("1. a", ["tools/play", "--code", 'return "PASS";'], "PASS", 60)
+        for output, works in (('running: return "PASS";\nnothing came', False), ('running: return "PASS";\nPASS', True)):
+            with mock.patch.object(hub_editors, "run_elsewhere", return_value={"status": "played", "exit_code": 0, "output": output}):
+                self.assertEqual(there._one("laptop", "c", one, False)["works"], works)
+
+    def test_the_games_own_reports_are_read_whole_and_stay_on_the_mac(self):
+        """Fed the Play checks real workers wrote before a check could say what it prints."""
+        reports = [p for p in (REAL_VAULT / "wayfinder" / "sk4te" / "runs").glob("*/*.md") if re.fullmatch(r"\d+", p.stem)]
+        read = 0
+        for p in sorted(reports)[-400:]:
+            text = hub_unity.play_checks(p)
+            parts = hub_editors.split_checks(text)
+            if text.startswith("**Missing**") or not any(n for n, _ in parts):
+                continue
+            read += 1
+            self.assertEqual("".join("".join(t for _, t in parts).split()), "".join(text.split()), p)
+            self.assertEqual([t for n, t in parts if n and hub_editors.playable(str(ROOT), "HEAD", t, [])], [], p)
+        if not read:
+            self.skipTest("no real report with numbered Play checks here")
 
 
 if __name__ == "__main__":
