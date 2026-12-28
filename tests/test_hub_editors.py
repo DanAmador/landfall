@@ -980,10 +980,11 @@ class FollowTest(LandingCase):
         self.copied()
         new = self.commit("one/a.txt", "new\n")
         (self.folder / "hold").touch()
-        with mock.patch.object(hub_editors.Copies, "COMMAND", 1):
+        # The limit holds for the idle check and keep-scene too: on a busy Mac one second stopped those, before anything moved.
+        with mock.patch.object(hub_editors.Copies, "COMMAND", 10):
             self.ticks()
-        self.assertFalse(self.row()["usable"])
-        self.assertIn("tools/compile took longer than 1 s", self.row()["why"])
+        self.assertFalse(self.row()["usable"], self.row())
+        self.assertIn("tools/compile took longer than 10 s", self.row()["why"])
         self.assertEqual(self.play(new)["status"], "not played")  # what was stopped may still run: the turn stays taken
         hub_editors.recover_elsewhere(self.home, self.hub.unlock)
         self.assertIn("unusable", self.play(new)["reason"])
