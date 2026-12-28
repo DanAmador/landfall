@@ -1101,6 +1101,13 @@ class TicketRun:
                 run["session"], run["session_dir"] = cid, drv.session_dir(inst, cid)
         tree, branch = run.get("tree"), run.get("branch")
         checks: list[CheckRecord] = []
+        if not over and not recheck and tree and run.get("log") and hub_relay.carried(run["log"]):
+            # cut off by its computer: judged now, an earlier try's commit in the tree could land as this one's work; and
+            # before anything below puts the checks off, because a recheck looks for no stop
+            gone = stop_of(run, self.hub.now())
+            stopped = self.stopped(item, run, checks) if gone and gone["kind"] == "machine" else None
+            if stopped:
+                return stopped
         # a research ticket has no stage: it is judged while the repo's tool is down (ticket 193)
         down = None if judged_while_down(t, over) else self.down(t["repo"])
         if down:  # nothing is checked or landed while the repo's tool does not answer: no try, it waits (ticket 189)
@@ -1113,12 +1120,6 @@ class TicketRun:
         if not over and not recheck and tree and Path(tree).is_dir() and hub_agents.driver_for(inst).hub_commits(inst) \
                 and not self.no_commit_meant(t, run):
             saved = hub_commit(tree, [t], run.get("folder"))[1]
-        if not over and not recheck and tree and run.get("log") and hub_relay.carried(run["log"]) and hub_relay.lost(
-                _tail(run["log"], run.get("start", 0))):
-            # cut off by its computer: judged now, an earlier try's commit in the tree could land as this one's work
-            stopped = self.stopped(item, run, checks)
-            if stopped:
-                return stopped
         unsaved = [] if over or recheck else self.unsaved(t, run)
         landed_with: dict[str, Any] = {}  # the earlier tickets of its wave that one landing carries
         if over:

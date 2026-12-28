@@ -291,9 +291,9 @@ def listing(home: str | os.PathLike[str], installed: Mapping[str, Mapping[str, A
     all_ = hub_relay.machines(home)
     running: dict[str, int] = {}
     for i in items:
-        there = hub_relay.carried(i["log"]) if i.get("state") == "running" and i.get("log") else None
+        there = hub_relay.runs_on(i) if i.get("state") == "running" else None
         if there:
-            running[str(there.get("name"))] = running.get(str(there.get("name")), 0) + 1
+            running[there] = running.get(there, 0) + 1
     out, home_of, first = [], {}, set()
     for name, e in all_.items():
         host = str(e["host"])

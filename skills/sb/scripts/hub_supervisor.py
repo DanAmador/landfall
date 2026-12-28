@@ -2100,7 +2100,7 @@ class Supervisor:
             self._update(item["key"], note="running on {}, started before the hub restarted".format(hub_usage.agent_of(item)))
             return
         stop = hub_run.stop_of({"log": item["log"], "start": item.get("log_start") or 0, "agent": item.get("runner")},
-                               self.hub.now()) if item.get("machine") and item.get("log") and not item.get("integrate") else None
+                               self.hub.now()) if hub_relay.runs_on(item) and item.get("log") and not item.get("integrate") else None
         failed = self._failed_on(stop)  # its computer failed it while the hub was down, or as it stopped
         if stop and failed:
             self._agent_stopped(stop)
@@ -3660,8 +3660,8 @@ class Supervisor:
         m = hub_relay.machine_for(self.hub.home, repo, "first")
         if m is None or hub_relay.held(m["name"]):
             return None
-        there = [i for i in q["items"] if i["state"] == "running" and i.get("machine") == m["name"] and not i.get("integrate")
-                 and i.get("runner") != hub_state.CHAT_RUNNER]
+        there = [i for i in q["items"] if i["state"] == "running" and not i.get("integrate")
+                 and i.get("runner") != hub_state.CHAT_RUNNER and hub_relay.runs_on(i) == m["name"]]
         return m if len(there) < hub_relay.FIRST_MAX else None
 
     def _pick_of(self, item: Item, model: str | None, names: list[str], pin: str | None, own: Sequence[str], repo: str | None,

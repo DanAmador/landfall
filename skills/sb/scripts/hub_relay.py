@@ -235,6 +235,15 @@ def carried(log: str | os.PathLike[str]) -> dict[str, Any] | None:
         return None
 
 
+def runs_on(item: Mapping[str, Any]) -> str | None:
+    """The other computer a running queue item is on, None: this one. As its start chose (`machine`); an item started
+    before the hub kept that has none, so its run's job file says."""
+    if "machine" in item:
+        return item["machine"]
+    there = carried(item["log"]) if item.get("log") else None
+    return str(there.get("name")) if there else None
+
+
 def here(log: str | os.PathLike[str]) -> None:
     """The next run that writes `log` is on this computer."""
     _job_file(log).unlink(missing_ok=True)

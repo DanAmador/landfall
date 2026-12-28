@@ -727,6 +727,27 @@ class FirstTest(RunnerCase):
         self.assertEqual([self.machine_of(k) for k in keys], ["laptop", "laptop", None])
         self.assertEqual([self.items()[k]["machine"] for k in keys], ["laptop", "laptop", None])
 
+    def test_runs_an_older_hub_started_there_count_once_this_one_takes_them_over(self):
+        """An older hub kept no `machine` on its items: the runs' own job files say where they are."""
+        self.mode = "hang"
+        keys = ["repo/one#{}".format(n) for n in (1, 2, 3)]
+        self.only(1, 2)
+        self.until(lambda: len(self.launched) == 2 and all(self.items()[k].get("pid") for k in keys[:2]))
+        self.sup.procs.clear()  # the hub is gone, its two runs go on
+        self.sup.stop()
+        with self.hub._lock:  # as that hub saved them
+            for i in self.hub._data["queue"]["items"]:
+                del i["machine"]
+            self.hub._save()
+        self.restart()
+        self.sup.tick()
+        self.assertEqual([("machine" in self.items()[k], self.items()[k]["state"]) for k in keys[:2]],
+                         [(False, "running")] * 2)
+        self.hub.queue_add(keys[2:])
+        self.until(lambda: len(self.launched) == 3)
+        self.assertEqual([self.machine_of(k) for k in keys], ["laptop", "laptop", None])
+        self.assertIsNone(self.items()[keys[2]]["machine"])
+
     def works_there(self):
         """Ticket 1 on the laptop, its first commit here already, its worker still at work: (its item, the pid of the
         connection)."""
@@ -764,6 +785,31 @@ class FirstTest(RunnerCase):
         _, link = self.works_there()
         os.kill(link, signal.SIGKILL)
         self.went_on_here()
+
+    def test_a_game_ticket_cut_off_there_while_unity_is_down_goes_on_here(self):
+        """Its checks would wait for Unity: the lost run is seen first, or half its work would be judged as finished."""
+        version = self.repo / "ProjectSettings" / "ProjectVersion.txt"
+        version.parent.mkdir()
+        version.write_text("m_EditorVersion: 6000.0.1f1\n")
+        sh("git", "add", "ProjectSettings", cwd=self.repo)
+        sh("git", "commit", "-qm", "a game", cwd=self.repo)
+        silent = "the Editor did not answer editor_status in 30 s"
+        with mock.patch.object(hub_unity, "editor_answers", lambda repo, run=None: silent), \
+                mock.patch.object(hub_unity.UnityKind, "look", lambda kind, sup: None), \
+                mock.patch.object(hub_unity.hub_http, "notify", lambda title, text: None):
+            _, link = self.works_there()
+            self.sup.kinds.get(hub_unity.UnityKind).ask(self.sup, str(self.repo))  # Unity stops answering meanwhile
+            self.assertIn(str(self.repo), self.hub.state()["queue"]["unity_down"])
+            os.kill(link, signal.SIGKILL)
+            self.until(lambda: len(self.launched) == 2, LONG)
+            self.assertIsNone(self.machine_of("repo/one#1"))
+            self.until(lambda: self.state_of("repo/one#1") == "recheck")  # finished here: now its checks wait for Unity
+            it = self.items()["repo/one#1"]
+            self.assertEqual((it.get("tries") or 0, it.get("stops") or 0, it["unity_down"]), (0, 0, str(self.repo)), it)
+            subjects = sh("git", "log", "--format=%s", it["base_sha"] + "..HEAD", cwd=it["tree"]).splitlines()
+            self.assertEqual(len(subjects), 2, subjects)  # the commit made there and the one made here
+            self.assertIn("kept-commit.txt", sh("git", "ls-files", cwd=it["tree"]).split())
+            self.sup.stop()
 
     def test_a_run_cut_off_there_goes_on_here_also_after_a_restart_of_the_hub(self):
         _, link = self.works_there()
