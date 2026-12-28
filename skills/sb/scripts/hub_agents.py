@@ -158,14 +158,18 @@ ENV_KEEP = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR"
 def worker_env(repo: str | os.PathLike[str], env: Mapping[str, str]) -> dict[str, str]:
     """A worker's environment: the named variables of the hub's own, the repo's `.sb/env` names (one per line), then
     `env` (the hub's ids). Nothing else of the hub's environment reaches a worker. GIT_OPTIONAL_LOCKS=0: a worker's
-    `git status` or `diff` never takes an index.lock, so its reads cannot fail another git's commit or landing."""
+    `git status` or `diff` never takes an index.lock, so its reads cannot fail another git's commit or landing.
+    core.fsmonitor off, as in the hub's own git: a watcher that does not answer hangs a `git status` for good, and with
+    it the session that ran it (2026-12-28). In the variable `git -c` itself uses, not GIT_CONFIG_COUNT with its
+    GIT_CONFIG_KEY_0: whatever drops names with KEY in them as secrets (relay_worker, Codex) leaves a count without its
+    key, and then every git fails."""
     try:
         extra = [l.strip() for l in (Path(repo) / ".sb" / "env").read_text(encoding="utf-8").splitlines()]
     except OSError:
         extra = []
     keep = set(ENV_KEEP) | {l for l in extra if l and not l.startswith("#")}
     return {**{k: v for k, v in os.environ.items() if k in keep or k.startswith(("LC_", "SB_HUB_"))},
-            "GIT_OPTIONAL_LOCKS": "0", **sem_cache_env(repo), **env}
+            "GIT_OPTIONAL_LOCKS": "0", "GIT_CONFIG_PARAMETERS": "'core.fsmonitor=false'", **sem_cache_env(repo), **env}
 
 
 class AgentDriver:
@@ -847,6 +851,19 @@ def _result_ok(text: str) -> bool:
             continue
         if isinstance(d, dict) and d.get("type") == "result":
             return d.get("is_error") is False
+    return False
+
+
+def turn_over(text: str) -> bool:
+    """A stream-json session has said its last word for now: its `result` line has no message after it. Its process may
+    still wait for a command it left in the background."""
+    for line in reversed(text.splitlines()):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("type") in ("result", "assistant", "user"):
+            return d["type"] == "result"
     return False
 
 

@@ -318,8 +318,8 @@ def record_compile(path: str | Path, cmd: Sequence[str], cwd: str | Path | None 
 
     def dirty() -> list[str]:
         try:  # not hub_git._git: it strips the first line's leading status column
-            r = subprocess.run(["git", "--no-optional-locks", "-C", here, "status", "--porcelain", "-z",
-                                "--untracked-files=normal"], capture_output=True, text=True, timeout=60)
+            r = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", here, "status",
+                                "--porcelain", "-z", "--untracked-files=normal"], capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.SubprocessError) as e:
             return ["unknown ({})".format(e)]
         if r.returncode:
@@ -2801,8 +2801,12 @@ class TicketRun:
                    "it wrote no review file" if not text else "its review file names no verdict")
             if code not in (None, 0) and not over:
                 why = "it exited {} and {}".format(code, why[3:])
+            stop = rv.get("stop") if rv else None  # its account's fault: Supervisor._apply runs it on another at once
+            if stop:
+                why = "{} stopped {}{}".format(stop["agent"], STOP_WHY[stop["kind"]], "" if stop["until"] is None else
+                                               " (until {})".format(hub_usage._hm(stop["until"])))
             return {**self.result(item, "recheck", "review could not run: " + why, run, sha, checks, review=path),
-                    "checked": checked}
+                    "checked": checked, "stop": stop}
         findings = sbqueue.review_findings(text)
         judged = sbqueue.judge_findings(findings, t.get("done_when"), text)
         look, not_met, changed = judged["look"], judged["not_met"], judged["changed"]

@@ -2869,6 +2869,87 @@ class ReviewAgainTest(ReviewUnitCase):
         self.assertEqual(self.said, [("close", "--finished")])  # sbmap close: test_close holds what it writes
 
 
+class ReviewStuckTest(ReviewUnitCase):
+    """2026-12-28: a review went back to the account at its limit four times, then held every landing after its verdicts
+    were written, its process open for a hung `git status`."""
+    LIMIT = json.dumps({"type": "turn.failed", "error": {"message": "You've hit your usage limit. Try again at 9:31 PM."}})
+    SAID = json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+
+    def setUp(self):
+        super().setUp()
+        self.killed = []
+        p = mock.patch("hub_agents._kill_group", lambda p, grace=3.0: self.killed.append(grace))
+        p.start()
+        self.addCleanup(p.stop)
+        self.log = self.home / "review.log"
+        with self.hub._lock:
+            self.hub._data["installed"]["codex"] = {"kind": "codex", "dir": None, "model": None, "limited_until": None}
+            self.hub._data["queue"]["agents"] = ["main", "spare", "codex"]
+        self.landed("repo/one", 1, 2)
+        self.sup._reviews()
+        self.rv = self.sup.reviews["repo/one"]
+
+    def verdicts(self, *nums):
+        for n in nums:
+            (self.home / "{}-review.md".format(n)).write_text("- it works: met\n\nVerdict: finished\n", encoding="utf-8")
+
+    def test_a_review_at_its_accounts_limit_runs_again_at_once_on_another(self):
+        self.assertEqual(self.rv["agent"], "codex")
+        self.log.write_text(self.LIMIT + "\n", encoding="utf-8")
+        self.rv["p"].returncode = 1
+        self.sup._reviews()
+        item, codex = self.item("repo/one#1"), self.hub.state()["installed"]["codex"]
+        self.assertGreater(codex["limited_until"], self.clock.t)
+        self.assertEqual((item["state"], item["stops"], item.get("rechecks")), ("recheck", 1, None))
+        self.assertRegex(item["note"], r"^review could not run: codex stopped at its usage limit \(until 21:31\); "
+                                       r"the review runs again now$")
+        due = {t["target"]: t["due"] for t in self.hub.state()["timers"] if t["kind"] == "recheck"}
+        self.assertEqual(due, {"repo/one#1": self.clock.t, "repo/one#2": self.clock.t})
+        for key in due:  # what the timer's fire does
+            self.sup._recheck(self.item(key))
+        self.sup._reviews()
+        self.assertEqual([a["name"] for _, a in self.started][0], "codex")
+        self.assertEqual(len(self.started), 2)
+        self.assertEqual(self.started[1][1]["kind"], "claude")
+
+    def test_with_no_account_free_it_waits_for_the_first_reset(self):
+        with self.hub._lock:
+            for n, at in (("main", 7200), ("spare", 3600), ("codex", 9000)):
+                self.hub._data["installed"][n]["limited_until"] = self.clock.t + at
+        self.assertEqual(self.sup._review_free_at(), self.clock.t + 3600)
+
+    def test_a_ticket_judged_before_the_limit_keeps_its_verdict(self):
+        self.verdicts(1)
+        self.log.write_text(self.LIMIT + "\n", encoding="utf-8")
+        self.rv["p"].returncode = 1
+        with mock.patch.object(self.sup.runner, "resolve", lambda *a, **kw: {"state": "done", "note": "resolved",
+                                                                            "commit": None}):
+            self.sup._reviews()
+        self.assertEqual((self.state_of("repo/one#1"), self.state_of("repo/one#2")), ("done", "recheck"))
+
+    def test_a_judged_review_that_said_its_last_word_is_ended_after_the_grace(self):
+        self.verdicts(1, 2)
+        self.log.write_text(self.SAID + "\n", encoding="utf-8")
+        with mock.patch.object(self.sup, "_review_end") as end:
+            self.sup._reviews()
+            self.assertEqual((self.killed, end.call_count), ([], 0))
+            self.clock.t += hub_base.REVIEW_GRACE
+            self.sup._reviews()
+        self.assertEqual(self.killed, [3])
+        end.assert_called_once_with(self.rv, False)
+        self.assertNotIn("repo/one", [m for m, rv in self.sup.reviews.items() if rv is self.rv])
+
+    def test_one_still_at_work_or_short_a_verdict_is_left_running(self):
+        more = json.dumps({"type": "assistant", "message": {"content": []}})
+        for nums, log in (((1,), self.SAID), ((1, 2), self.SAID + "\n" + more)):
+            self.verdicts(*nums)
+            self.log.write_text(log + "\n", encoding="utf-8")
+            for _ in range(2):
+                self.sup._reviews()
+                self.clock.t += hub_base.REVIEW_GRACE
+            self.assertEqual((self.killed, self.sup.reviews["repo/one"]), ([], self.rv))
+
+
 class ReviewBriefTest(ReviewUnitCase):
     """What a review is started with (TicketRun.review_start): one brief over every landed ticket, the map's digest
     to write (SB_HUB_DIGEST, the path sbmap's row gives), a fit file only when it judges more than one, who built

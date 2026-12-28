@@ -338,7 +338,10 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   `reviewing`, or `counter_until`. A map whose review runs starts no second review: the next one takes only the leftovers. What waits on a
   landed ticket starts while its review runs, or waits to run again. A review of two tickets or more also writes
   how they fit together (`<run>/review-fit.md`); the hub appends its lines to the map's run board and comments
-  each line on the tickets it names (`#<num>`). It closes and reopens nothing. No review starts while the hub
+  each line on the tickets it names (`#<num>`). It closes and reopens nothing. A review its account's usage limit or
+  logout cut off marks that account and runs again at once on another (at the first reset when none is free), no
+  recheck spent, up to `STOPS_MAX` stops. One that wrote every verdict and said its last message is ended
+  `REVIEW_GRACE` (2 minutes) later, even while a command it left in the background still runs. No review starts while the hub
   rebuilds its own code. A review running when the hub stops is started afresh, once, by the next hub, even on a
   busy map.
 - **Feature reviews** (`sbmap mapset <map> gate=feature`, ticket 375; `gate=ticket` or empty turns it off): on such a

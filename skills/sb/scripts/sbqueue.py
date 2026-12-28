@@ -1655,7 +1655,8 @@ def verdict(t, repo, base_sha, run=subprocess.run, report=None, first_base=None,
         return None, failed, sha
     # Others' uncommitted work in the shared folder can break a check the commit itself passes: only then, try the
     # checks once more on a clean copy of the commit. A clean folder never pays for this.
-    dirty = run(["git", "--no-optional-locks", "-C", str(repo), "status", "--porcelain", "--untracked-files=no"],
+    dirty = run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(repo), "status", "--porcelain",
+                 "--untracked-files=no"],
                 capture_output=True, text=True).stdout.split("\n")
     dirty = [l[3:] for l in dirty if l.strip()]
     if not dirty:
@@ -1730,7 +1731,8 @@ def _run_checks(checks, cwd, run, changed="", unity=None, unjudged=None):
 
 def _tracked_dirty(repo, run):
     """The tracked files with uncommitted changes in `repo` (untracked build output is left out)."""
-    r = run(["git", "--no-optional-locks", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=no"],
+    r = run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(repo), "status", "--porcelain", "-z",
+             "--untracked-files=no"],
             capture_output=True, text=True)
     if r.returncode != 0:
         return []
@@ -1762,7 +1764,7 @@ def _dirty_state(repo, run):
 
 def _restore(repo, files, run):
     """Put `files` back as the commit has them, so the next try starts clean."""
-    run(["git", "-C", str(repo), "checkout", "HEAD", "--", *files], capture_output=True, text=True)
+    run(["git", "-c", "core.fsmonitor=false", "-C", str(repo), "checkout", "HEAD", "--", *files], capture_output=True, text=True)
 
 
 def _clean_copy(repo, sha, run):
@@ -1770,7 +1772,7 @@ def _clean_copy(repo, sha, run):
     (node_modules up to two levels down) linked in so the checks need no install. None when git refuses."""
     import tempfile
     d = Path(tempfile.mkdtemp(prefix="sb-clean-")) / "tree"
-    r = run(["git", "-C", str(repo), "worktree", "add", "--detach", "--quiet", str(d), sha],
+    r = run(["git", "-c", "core.fsmonitor=false", "-C", str(repo), "worktree", "add", "--detach", "--quiet", str(d), sha],
             capture_output=True, text=True)
     if r.returncode != 0:
         return None
@@ -1783,7 +1785,8 @@ def _package_dirs(tree):
     """The folders of `tree` (relative) holding a package.json git tracks, at any depth: where a node_modules
     belongs. Empty when `tree` is not a git checkout."""
     try:
-        r = subprocess.run(["git", "-C", str(tree), "ls-files", "-z", "--", "package.json", "*/package.json"],
+        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(tree), "ls-files", "-z", "--",
+                            "package.json", "*/package.json"],
                            capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return []
@@ -1856,6 +1859,6 @@ def link_modules(src, dst):
 
 
 def _drop_clean_copy(repo, d, run):
-    run(["git", "-C", str(repo), "worktree", "remove", "--force", str(d)], capture_output=True, text=True)
+    run(["git", "-c", "core.fsmonitor=false", "-C", str(repo), "worktree", "remove", "--force", str(d)], capture_output=True, text=True)
     import shutil
     shutil.rmtree(d.parent, ignore_errors=True)

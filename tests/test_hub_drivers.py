@@ -76,6 +76,12 @@ class SemCacheTest(unittest.TestCase):
             subprocess.run(git + ["-C", main, "worktree", "add", "-q", "-b", "t", tree], check=True)
             own = os.path.realpath(os.path.join(main, ".git", "worktrees", "tree"))
             env = hub_agents.worker_env(tree, {})
+            subprocess.run(["git", "-C", main, "config", "core.fsmonitor", "true"], check=True)
+            for where, said in ((env, "false"), (os.environ, "true")):  # a hung watcher cannot hang a worker's git
+                got = subprocess.run(["git", "-C", tree, "config", "--get", "core.fsmonitor"], env=dict(where),
+                                     capture_output=True, text=True).stdout.strip()
+                self.assertEqual(got, said)
+            self.assertFalse([k for k in env if k.startswith("GIT_") and "KEY" in k])  # a dropped one breaks every git
             self.assertEqual(env["SEM_CACHE_DIR"], os.path.join(own, "sem-cache"))
             self.assertNotIn("SEM_CACHE_DIR", hub_agents.worker_env(main, {}))
             self.assertEqual(hub_agents.sem_cache_env(td), {})  # not a repo at all

@@ -392,6 +392,9 @@ def review_limit(n: int) -> int:
     return REVIEW_BASE + REVIEW_EACH * max(1, n)
 
 
+REVIEW_GRACE = 2 * 60  # a review whose verdicts are written and whose last message is out may still wait this long for a
+# command it left in the background; then it is ended, as every restart and landing may be waiting for it
+
 REVIEW_MODEL = "opus"  # the second pass runs on Opus, whichever model did the work
 # A ticket's tries, each with its own counter on its queue item, none of which spends another's:
 #   tries     failed tries so far (`fails` holds each one's model, reason and commit): a failed try is queued again

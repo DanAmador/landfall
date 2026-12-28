@@ -1906,6 +1906,15 @@ class Supervisor:
                          rechecks=None, recheck_at=None, checked=None, held=item.get("repo"),
                          note=res["note"] + "; it lands once the build is green again, with no try spent")
             return
+        stops = (item.get("stops") or 0) + 1
+        if state == "recheck" and res.get("stop") and stops < hub_usage.STOPS_MAX:
+            # a review cut off by its account's limit or logout: no recheck spent, and the account waits (above)
+            at = self._review_free_at()
+            self._update(key, state="recheck", ended=None, commit=res["commit"], pid=None, pid_start=None, started=None,
+                         stops=stops, recheck_at=at, checked=res.get("checked"), review=res.get("review"), verdict=None,
+                         note=res["note"] + "; the review runs again " + (
+                             "now" if at <= self.hub.now() else "at " + hub_usage._hm(at)))
+            return
         if state == "recheck":
             again = item.get("state") == "recheck" or item.get("state") == "review" and item.get("rechecks") is not None
             n = (item.get("rechecks") or 0) + 1 if again else 0
@@ -2877,17 +2886,20 @@ class Supervisor:
             try:
                 ended = rv["p"].poll() is not None
                 over = not ended and self._review_over(rv)
-                if not (ended or over):
+                told = not (ended or over) and self._review_told(rv)
+                if not (ended or over or told):
                     self._play_note(rv)
                     continue
-                if not rv.get("adopted") or over and rv["p"].sure:  # an ended adopted pid may be reused: left alone
-                    hub_agents._kill_group(rv["p"], grace=3 if over else 0)
+                if not rv.get("adopted") or (over or told) and rv["p"].sure:  # an ended adopted pid may be reused: left alone
+                    hub_agents._kill_group(rv["p"], grace=3 if over or told else 0)
                 hub_git.drop_review_tree(rv)
                 del self.reviews[m]
                 self._play_free(rv)
                 self._consume(rv, final=True)  # its usage readings pace its account like a worker's
                 self.hub.keep_session(rv["keys"], hub_usage.session_record(
                     "review", rv, rv.get("at") or self.hub.now(), self.hub.now(), rv.get("agent"), rv.get("model") or "opus"))
+                if not over and not self._judged(rv):
+                    rv["stop"] = hub_run.stop_of(rv, self.hub.now())
                 self._review_end(rv, over)
                 with self.hub._lock:
                     again = [i["key"] for i in self.hub._data["queue"]["items"]
@@ -2910,6 +2922,34 @@ class Supervisor:
                 self._start_reviews()
             except Exception as e:  # tried again at the next look
                 print("sb hub queue: reviews: {}: {}".format(type(e).__name__, e), file=sys.stderr, flush=True)
+
+    @staticmethod
+    def _judged(rv: Mapping[str, Any]) -> bool:
+        """Every ticket the review holds has a verdict in its review file."""
+        def verdict(path: str | None) -> str | None:
+            try:
+                return sbqueue.review_verdict(Path(path or "").read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                return None
+        return bool(rv["files"]) and all(verdict(p) for p in rv["files"].values())
+
+    def _review_told(self, rv: dict[str, Any]) -> bool:
+        """True once a review has judged every ticket and said its last message REVIEW_GRACE ago, its process still
+        open for a command it left in the background (2026-12-28: a hung `git status` held a hub restart, and with it
+        every landing). One that goes on by itself, a command of its having ended, starts the wait afresh."""
+        if not (self._judged(rv) and hub_agents.turn_over(hub_run._tail(rv["log"], rv["start"]))):
+            rv.pop("told_at", None)
+            return False
+        now = self.hub.now()
+        return now - rv.setdefault("told_at", now) >= hub_base.REVIEW_GRACE
+
+    def _review_free_at(self) -> float:
+        """When a review may run again after its account stopped: now while another can take it, else the first reset."""
+        now = self.hub.now()
+        with self.hub._lock:
+            free = [max(e.get("limited_until") or 0, now) for e in self.hub._data["installed"].values()
+                    if hub_agents.driver_for(e).can_review and e.get("login") != "expired" and not e.get("no_sandbox")]
+        return min(free, default=now + hub_base.RECHECK_EVERY)
 
     def _review_over(self, rv: Mapping[str, Any]) -> bool:
         """True once a review ran past its limit. Waiting for the Editor (its refused lock tries, Hub.lock_waited) is
