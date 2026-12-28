@@ -442,9 +442,6 @@
     "verdict": null
    }
   ],
-  "limits": {
-   "/tmp/sb/repoA": 3
-  },
   "maps": [
    "repo/one"
   ],

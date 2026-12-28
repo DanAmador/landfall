@@ -1159,21 +1159,6 @@ class WaitsTest(unittest.TestCase):
         out = self.h.queue_parallel(str(self.repo), 3, None)
         self.assertNotIn("auto", out["queue"]["repos"][str(self.repo)])
 
-    def test_a_project_with_nothing_queued_keeps_its_number_on_the_board(self):
-        key = os.path.realpath(str(self.repo))
-
-        def seen():
-            self.sup._set_waits()
-            q = self.h.state()["queue"]
-            self.assertEqual(q.get("repos") or {}, {})  # idle: no load, so no lane in the run's graph
-            return q["limits"][key]
-
-        self.assertEqual(seen(), 1)  # no sb.parallel: one at a time, not automatic
-        self.assertEqual(self.h.queue_parallel(str(self.repo), 3, None)["queue"]["limits"][key], 3)
-        self.assertEqual(seen(), 3)
-        self.assertIsNone(self.h.queue_parallel(str(self.repo), "auto", None)["queue"]["limits"][key])
-        self.assertIsNone(seen())
-
     def test_an_accounts_own_limit_is_kept_and_null_gives_it_back(self):
         name = next(iter(self.h._data["installed"]))
         self.h.queue_agent_max(name, 6, None)

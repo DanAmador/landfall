@@ -103,9 +103,6 @@
           "tries": 0
         }
       ],
-      "limits": {
-        "/fixture/repo": 2
-      },
       "maps": [
         "repo/two",
         "repo/one"
