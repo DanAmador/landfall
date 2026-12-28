@@ -23,6 +23,25 @@ import hub_cli  # noqa: E402
 import hub_providers  # noqa: E402
 from helpers import free_port, SCRIPT  # noqa: E402
 
+# Exact file from sk4te main, commit 98019c402f8ed0924de9177225cb1fc6e58e7f5b.
+SK4TE_PROJECT = '''
+# How this project works, for the sb hub (names and rules: the hub's reference/hub/project.md).
+version = 1
+
+[tool]
+name  = "Unity"
+lock  = "unity:sk4te"                                  # the lock tools/play and tools/compile take
+reads = ["Assets/", "Packages/", "ProjectSettings/"]   # a landing outside these needs no turn
+
+[elsewhere]                                            # the same Editor on another computer
+shell         = "git-bash"
+ready         = ".sb/unity/ready"
+before_update = ".sb/unity/keep-scene"                 # given the folder to keep the copies in
+after_update  = "tools/compile"
+leave         = ["*.meta"]                             # new files Unity makes itself
+stays_here    = ["saved pictures", "saved physics numbers", "replays", "frame times"]
+'''.lstrip("\n")
+
 THERE = [sys.executable, "-c", hub_relay.BOOT.split('"')[1]]  # what ssh runs over there, without ssh
 
 # Stand-in for SSH that cuts the connection off midway through the bundle transfer.
@@ -504,16 +523,17 @@ class OwnCopyTest(EditorsCase):
 class PlayTest(EditorsCase):
     def _project(self):
         for name, body in {
-            "ready": 'test ! -e busy',
-            "after": 'test ! -e change-head || git checkout --detach HEAD^; test ! -e change-content || echo changed > Assets/lf.txt',
+            ".sb/unity/ready": 'test ! -e busy',
+            ".sb/unity/keep-scene": 'test "$#" -eq 1 || exit 2; mkdir -p "$1"; printf scene > "$1/saved scene.unity"',
+            "tools/compile": 'test ! -e change-head || git checkout --detach HEAD^; test ! -e change-content || echo changed > Assets/lf.txt',
             "play": 'echo played; printf picture > shot.png; exit 7',
         }.items():
             path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("#!/bin/sh\n" + body + "\n")
             path.chmod(0o755)
         (self.repo / ".gitignore").write_text("Library/\nbusy\nshot.png\nchange-head\nchange-content\n")
-        (self.repo / ".sb").mkdir()
-        (self.repo / ".sb/project.toml").write_text('version = 1\n[tool]\nlock = "tool:camino"\n[elsewhere]\nready = "ready"\nafter_update = "after"\n')
+        (self.repo / ".sb/project.toml").write_text(SK4TE_PROJECT)
         sh("git", "add", "-A", cwd=self.repo)
         sh("git", "commit", "-qm", "project", cwd=self.repo)
         self.sha = sh("git", "rev-parse", "HEAD", cwd=self.repo)
@@ -549,6 +569,24 @@ class PlayTest(EditorsCase):
         self.assertEqual(result["output"], "played\n")
         self.assertEqual(base64.b64decode(result["pictures"]["shot.png"]), b"picture")
         self.assertEqual(hub_cli.call(self.port, "/api/state")[1]["locks"], {})
+
+    def test_update_keeps_scene_and_edits_in_same_folder(self):
+        self._project()
+        self._start_hub()
+        (self.folder / "Assets/lf.txt").write_text("owner edit\n")
+        next_sha = self._commit("Assets/scene.unity", "v2\n")
+        result = self._play(next_sha)
+        self.assertEqual(result["status"], "played", result)
+        self.assertEqual(result["exit_code"], 7)
+        self.assertEqual(result["output"], "played\n")
+        self.assertEqual(base64.b64decode(result["pictures"]["shot.png"]), b"picture")
+        kept = result["kept"]
+        place = Path(kept["folder"])
+        self.assertEqual(kept["before_update"], ["saved scene.unity"])
+        self.assertEqual(kept["edits"], ["Assets/lf.txt"])
+        self.assertEqual((place / "saved scene.unity").read_text(), "scene")
+        self.assertIn(b"owner edit", (place / "edits.patch").read_bytes())
+        self.assertEqual(list(place.parent.glob("camino-kept-*")), [place])
 
     def test_remote_play_rejects_changed_content(self):
         self._project()
@@ -621,7 +659,7 @@ sys.exit(255)
         hub_devices.save(self.home, devices)
         self.assertEqual(result["status"], "not played", result)
         self.assertTrue((self.folder / "busy").exists())
-        key = "tool:camino@laptop"
+        key = "unity:sk4te@laptop"
         self.assertIn(key, hub_cli.call(self.port, "/api/state")[1]["locks"])
         self.assertEqual(self._play(next_sha)["status"], "not played")
         self._stop_hub(server)

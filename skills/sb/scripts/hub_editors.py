@@ -138,16 +138,20 @@ def same(a, b):
 def quoted(text):
     return '"{}"'.format(text) if os.name == "nt" else shlex.quote(str(text))
 
-def set_aside(folder, commit, leave, kept):
-    """Bring everything the owner made here to safety before the folder moves to `commit`; `kept` says what went where."""
+def kept_place(folder):
+    """Choose one dated destination for the update hook and the Git backup."""
     stamp = first = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     prefix = folder.name + "-kept-"
     n = 0
     while (folder.parent / (prefix + stamp)).exists() or run(folder, "rev-parse", "-q", "--verify", "refs/sb/kept/" + stamp).returncode == 0:
         n += 1
         stamp = "{}-{}".format(first, n)
-    place = folder.parent / (prefix + stamp)
-    earlier = sorted((d for d in folder.parent.iterdir() if d.name.startswith(prefix) and d.is_dir()), reverse=True)
+    return stamp, folder.parent / (prefix + stamp)
+
+def set_aside(folder, commit, leave, kept, stamp, place):
+    """Bring everything the owner made here to safety before the folder moves to `commit`; `kept` says what went where."""
+    prefix = folder.name + "-kept-"
+    earlier = sorted((d for d in folder.parent.iterdir() if d != place and d.name.startswith(prefix) and d.is_dir()), reverse=True)
     call = "git -C {} ".format(quoted(folder))
 
     head = head_of(folder)
@@ -167,7 +171,7 @@ def set_aside(folder, commit, leave, kept):
             else:
                 fresh[path] = patch
         if fresh:
-            place.mkdir()
+            place.mkdir(exist_ok=True)
             kept["folder"] = place.as_posix()
             (place / "edits.patch").write_bytes(b"".join(fresh.values()))
             kept["patch"] = (place / "edits.patch").as_posix()
@@ -220,7 +224,7 @@ def move(folder, commit, on_main):
     else:
         git(folder, "checkout", "-q", "--force", "--detach", commit)
 
-KEPT = {"folder": None, "patch": None, "edits": [], "new": [], "again": {}, "ref": None, "back": []}
+KEPT = {"folder": None, "patch": None, "edits": [], "new": [], "before_update": [], "again": {}, "ref": None, "back": []}
 
 def guard(folder):
     # The remote process keeps this OS lock even if its SSH client disappears.
@@ -238,12 +242,27 @@ def guard(folder):
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     return f
 
+def git_bash():
+    if os.name != "nt":
+        return "bash"
+    # Git for Windows ships a non-interactive bash.exe beside its cmd/ and mingw*/ directories.
+    # git-bash.exe launches a terminal window and cannot be used for an SSH command.
+    git_exe = shutil.which("git")
+    if git_exe:
+        for parent in Path(git_exe).resolve().parents:
+            bash = parent / "bin" / "bash.exe"
+            if bash.is_file():
+                return str(bash)
+    raise RuntimeError("Git for Windows bash.exe not found beside git on PATH")
+
 def command(folder, args, settings, timeout):
     file = (folder / args[0]).resolve()
     if not file.is_file() or folder not in file.parents:
         raise RuntimeError("command must be a file inside the project: " + args[0])
     argv = [str(file), *args[1:]]
-    if settings.get("shell"):
+    if settings.get("shell") == "git-bash":
+        argv = [git_bash(), file.as_posix(), *args[1:]]
+    elif settings.get("shell"):
         argv = [settings["shell"], "-c", " ".join(shlex.quote(a) for a in [file.as_posix(), *args[1:]])]
     result = subprocess.run(argv, cwd=str(folder), stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
@@ -358,11 +377,18 @@ def main(stdin, out):
         result = play(folder, commit, settings, req)
         reply(out, {"ok": True, "folder": folder.as_posix(), "commit": commit, **result})
         return
+    stamp, place = kept_place(folder)
     if settings and settings.get("before_update"):
-        code, output = command(folder, [settings["before_update"]], settings, req["timeout"])
-        if code:
-            raise RuntimeError("before_update failed: " + output)
-    set_aside(folder, commit, (settings or req).get("leave") or [], KEPT)
+        try:
+            code, output = command(folder, [settings["before_update"], place.as_posix()], settings, req["timeout"])
+            if code:
+                raise RuntimeError("before_update failed: " + output)
+        finally:
+            if place.exists():
+                KEPT["before_update"] = sorted(p.relative_to(place).as_posix() for p in place.rglob("*") if p.is_file())
+                if KEPT["before_update"]:
+                    KEPT["folder"] = place.as_posix()
+    set_aside(folder, commit, (settings or req).get("leave") or [], KEPT, stamp, place)
     move(folder, commit, req.get("on_main"))
     git(folder, "update-ref", "refs/sb/editor/current", commit)
     result = {}
@@ -380,7 +406,7 @@ try:
     main(sys.stdin.buffer, sys.stdout.buffer)
 except Exception as e:
     said = str(e)
-    if KEPT["back"]:  # it broke after your work was set aside: still say where that is
+    if KEPT["folder"] or KEPT["ref"]:  # still say where the saved work is
         said += "; set aside before that: {}. To bring it back: {}".format(
             " and ".join(x for x in (KEPT["folder"], KEPT["ref"]) if x), " ; ".join(KEPT["back"]))
     sys.stdout.buffer.write(json.dumps({"ok": False, "error": said}).encode("utf-8", "replace") + b"\n")
@@ -508,7 +534,7 @@ def kept_lines(kept: dict[str, Any] | None) -> list[str]:
         return []
     lines = []
     if kept["folder"]:
-        lines.append("set aside in {}: {}".format(kept["folder"], ", ".join([*kept["edits"], *kept["new"]])))
+        lines.append("set aside in {}: {}".format(kept["folder"], ", ".join([*kept["edits"], *kept["new"], *kept.get("before_update", [])])))
     if kept["ref"]:
         lines.append("a commit on no branch is kept as {}".format(kept["ref"]))
     lines += ["already kept in {}: {}".format(folder, ", ".join(p for p, f in kept["again"].items() if f == folder))

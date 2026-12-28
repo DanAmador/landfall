@@ -23,7 +23,7 @@ nonempty strings, and turn durations positive integer minutes.
 | `tool.run` | `restart` | Restart the tool |
 | `turn` | `minutes`, `each`, `long` | First ticket's turn, each further bundle member's turn, long turn |
 | `texts` | `worker`, `turn`, `review` | Files to add to agent briefs |
-| `elsewhere` | `shell` | Shell on another computer |
+| `elsewhere` | `shell` | Shell on another computer. `git-bash` uses Git for Windows’ `bin/bash.exe` beside the Git installation on PATH, or `bash` on POSIX. |
 | `elsewhere` | `ready`, `before_update`, `after_update` | Commands before using or updating that computer's tool |
 | `elsewhere` | `leave` | Patterns for new files made by the tool |
 | `elsewhere` | `stays_here` | Names of evidence kept on that computer |
@@ -34,6 +34,8 @@ list as `sbhub.py trust` before running the executable. It returns `CommandAnswe
 `yes` for exit 0, `not now` for exit 75 or timeout, and `no` for every other exit code or a failure to start. The last
 line of combined stdout and stderr is the reason. A timeout without output supplies its own reason. The timeout ends
 the command and its children. The `home` argument is the hub's state folder containing `trusted`.
+
+The remote editor runs commands through its configured shell. `before_update` receives the absolute dated backup folder as its sole argument, shared with the Git edit backup.
 
 The queue reads the file to validate admission. Existing project kinds still answer all tool questions. The configured
 lock, turns, commands and agent texts will be used by later tickets. Stored lock and state names keep their meaning.
