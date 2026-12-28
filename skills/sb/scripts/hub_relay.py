@@ -35,6 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import IO, Any
 
+import hub_git
 import relay_vault
 import relay_worker
 
@@ -175,18 +176,12 @@ def why_not(repo: str | os.PathLike[str]) -> str | None:
     return None
 
 
-def main_folder(tree: str | os.PathLike[str]) -> str:
-    """The checkout a worktree belongs to (`machines.json` knows a project by it)."""
-    common = os.path.realpath(relay_worker.git(str(tree), "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    return common[:-5] if common.endswith("/.git") else common
-
-
 def editor_folder(machine: Mapping[str, Any], tree: str | os.PathLike[str]) -> str | None:
     """The editor folder recorded on `machine` for the project of `tree` (hub_devices.set_editor), or None."""
     recorded = machine.get("editors")
     if not isinstance(recorded, dict) or not recorded:
         return None
-    want = main_folder(tree)
+    want = os.path.realpath(hub_git.project_root(Path(tree)))
     return next((str(f) for r, f in recorded.items() if f and os.path.realpath(os.path.expanduser(str(r))) == want), None)
 
 
@@ -281,7 +276,7 @@ def talk(spec: Mapping[str, Any], p: subprocess.Popen[bytes], log: IO[bytes], ra
     assert p.stdin and p.stdout
     tree, folder, nums = str(spec["tree"]), Path(spec["folder"]), list(spec["nums"])
     git = relay_worker.git
-    repo, slug = slug_of(main_folder(tree), os.path.realpath(tree))
+    repo, slug = slug_of(os.path.realpath(hub_git.project_root(Path(tree))), os.path.realpath(tree))
     scratch = Path(git(tree, "rev-parse", "--path-format=absolute", "--git-path", "sb-relay"))
     loose: list[str] = []
     head, wip = relay_worker.snapshot(tree, str(scratch) + ".index", loose)
