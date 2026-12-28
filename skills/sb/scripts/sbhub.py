@@ -77,8 +77,7 @@ and never fail a session when it is down.
   sbhub.py agents [--scan]            the installed agents and the model each runs per tier; --scan finds ~/.claude*
                                       configs, agy and ~/.codex* accounts
   sbhub.py agents --model agy:opus=claude-opus-5-5-high   the model an agent runs for a tier (`agy:opus=` resets it)
-  sbhub.py project check <folder>     read and validate .sb/project.toml committed on main
-  sbhub.py trust  <project path>      let the hub run that project's own scripts
+  sbhub.py trust  <project path>      let the hub run that project's own .sb/providers scripts
   sbhub.py untrust <project path>     stop doing so (both work with the hub stopped)
   sbhub.py run-ticket <map>#<num> [--agent A] [--model M] [--item JSON] [--limit SECONDS]
                                       run one ticket to its end, as the queue does (claim, worker, checks,
@@ -151,7 +150,6 @@ import hub_undo
 import hub_rebuild
 import hub_supervisor
 import hub_providers
-import hub_project
 import hub_http
 import hub_cli
 
@@ -160,7 +158,7 @@ import hub_cli
 # reads X from the module that owns it, and setting `sbhub.X` (a test that swaps a function or a limit) sets it in
 # every module that holds that name, so the code that runs sees the swap. Deleting it (what mock.patch does when
 # it ends) puts back the value it had before the last swap, so swaps of one name nest.
-MODULES = (hub_state, hub_base, hub_usage, hub_bwrap, hub_relay, hub_devices, hub_agents, hub_git, hub_kinds, hub_unity, hub_run, hub_undo, hub_rebuild, hub_supervisor, hub_providers, hub_project, hub_http, hub_cli)
+MODULES = (hub_state, hub_base, hub_usage, hub_bwrap, hub_relay, hub_devices, hub_agents, hub_git, hub_kinds, hub_unity, hub_run, hub_undo, hub_rebuild, hub_supervisor, hub_providers, hub_http, hub_cli)
 _SWAPPED = {}  # (module name, attribute) -> the values it had before each swap, oldest first
 
 

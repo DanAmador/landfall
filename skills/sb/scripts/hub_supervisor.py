@@ -21,7 +21,6 @@ import sbhub_snapshot
 import sbqueue
 import hub_base
 import hub_relay
-import hub_project
 
 CLEAR_QUIET_EVERY = 10 * 60  # s between the supervisor's own clears of the board's quiet rows (ticket 252)
 
@@ -3819,19 +3818,6 @@ class Supervisor:
             cached = {sbqueue.key(t): t for t in self.hub._tcache[1] or []}
             load = self._load([i for i in q["items"] if i["state"] == "running"])
             startable, noted = [], False
-            project_errors: dict[str, str] = {}
-
-            def project_error(repo: str | None) -> str:
-                if not repo or not hub_providers.usable_project(repo):
-                    return ""
-                if repo not in project_errors:
-                    try:
-                        hub_project.load_project(repo)
-                    except hub_project.ProjectError as error:
-                        project_errors[repo] = "waits: " + str(error)
-                    else:
-                        project_errors[repo] = ""
-                return project_errors[repo]
             repo_of = lambda i: (cached.get(i["key"]) or {}).get("repo") or i.get("repo")
             for i in q["items"]:
                 if i["state"] != "queued":
@@ -3842,10 +3828,6 @@ class Supervisor:
                         i["note"], noted = why, True
                     continue
                 try:  # one item that raises here never holds the others
-                    if i["kind"] == "ticket" and (why := project_error(repo_of(i))):
-                        if i.get("note") != why:
-                            i["note"], noted = why, True
-                        continue
                     if self.hub._waits_start(i):  # no run is live: it waits for Start
                         continue
                     if (i.get("not_before") or 0) > now:  # a timed job: never before its time
@@ -3973,7 +3955,6 @@ class Supervisor:
 
             def gate(item: Item) -> tuple[Row | None, str | None, str, dict[str, Any], float] | None:
                 """(its row, its repo, its agent, the agent's entry, its need), or None while anything but its own row holds it."""
-                nonlocal changed
                 if holds and str(item.get("repo") or (by.get(item["key"]) or {}).get("repo")) in holds:
                     return None  # its repo is held (ticket 223): nothing new starts there until Retry or a restart
                 if restarts and (item.get("integrate_only") or rebuild.mine(
@@ -3990,11 +3971,6 @@ class Supervisor:
                     return None, item.get("repo"), name, inst or {}, need
                 t = by.get(item["key"])
                 repo = repo_at(item)
-                if (why := project_error(repo)):
-                    if item.get("note") != why:
-                        item["note"] = why
-                        changed = True
-                    return None
                 if t is not None and hub_git.parked_hold(q["items"], item["key"], t.get("paths")):
                     return None  # its files meet a parked ticket's unlanded work: it waits for that one, and only it does
                 if ((q.get("builds") or {}).get(str(repo)) or {}).get("held"):
@@ -4271,8 +4247,6 @@ class Supervisor:
                     w = ("time", None, "starts at {}".format(hub_usage._hm(i["not_before"])))
                 elif left := hub_base.landing_left(items, i):
                     w = ("after", left[0], "waits until the landing of {} has ended".format(", ".join(left)))
-                elif repo and str(i.get("note") or "").startswith(f"waits: {Path(repo) / hub_project.PROJECT_FILE}:"):
-                    w = ("hub", None, str(i["note"])[len("waits: "):])
                 elif str(repo) in holds:  # one of its repo's steps keeps failing (ticket 223)
                     w = ("hub", None, self.hold_words(holds[str(repo)]))
                 elif ((q.get("builds") or {}).get(str(repo)) or {}).get("held"):

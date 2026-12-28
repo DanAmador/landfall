@@ -89,8 +89,6 @@ for (const [scheme, width, zone] of [["light", 1440, undefined], ["dark", 375, j
       await page.route("**/api/state*", async (route) => {
         const res = await route.fetch();
         const body = (await res.json()) as { now: number; installed: Record<string, { costs?: unknown }>; windows?: { accounts: { windows: { end: number }[] }[] } };
-        // one minute into the new day whenever this runs: only then is its line in the chart at the very edge
-        if (zone !== undefined) body.now -= (body.now % 3600) - 60;
         // the recorded windows, moved so that the last one ended an hour ago
         const ends = body.windows?.accounts.flatMap((a) => a.windows) ?? [];
         const by = body.now - 3600 - Math.max(...ends.map((w) => w.end));
@@ -119,7 +117,6 @@ for (const [scheme, width, zone] of [["light", 1440, undefined], ["dark", 375, j
       await expect(models.getByTestId("window-words")).toContainText("80% of the limit used");
       expect(await models.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      if (process.env.SB_E2E_SHOTS) await page.getByRole("region", { name: /^Last \d+ days$/ }).screenshot({ path: `${process.env.SB_E2E_SHOTS}/last-days-${String(width)}.png` });
       const bad = (await new AxeBuilder({ page }).include('[data-testid="agents"]').analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical");
       expect(bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
       await request.post("/api/__restore");

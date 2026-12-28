@@ -63,8 +63,6 @@ REACHES = {
     "skills/sb/scripts/hub_history.py": "hub_history",
     "skills/sb/scripts/hub_http.py": "hub safe_restart hub_try_feed hub_stops ticket_list_cache",
     "skills/sb/scripts/hub_kinds.py": "hub_kinds",
-    "skills/sb/scripts/hub_project.py": "hub_project",
-    "skills/sb/scripts/sbhub.py": "hub_cli hub_project",
     "skills/sb/scripts/hub_providers.py": "hub_providers",
     "skills/sb/scripts/hub_relay.py": "hub_relay hub_devices",
     "skills/sb/scripts/hub_devices.py": "hub_devices hub_relay hub_editors",

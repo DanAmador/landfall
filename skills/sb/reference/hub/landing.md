@@ -106,9 +106,6 @@ board already use that name. A queue record a kind keeps keeps its stored key; t
 Tests: `test_hub_kinds.py` `test_a_ticket_of_a_third_kind_is_briefed_waits_while_its_tool_is_busy_and_lands` (a
 fake kind registered by the test alone) and `test_the_run_and_the_queue_loop_import_no_unity_and_name_none`.
 
-A project may also declare its tool in [the project file](project.md). The queue validates the committed file before
-starting a ticket. The existing kinds still decide how the tool is used.
-
 ## A finished ticket goes to its chat
 
 A queue item records the chat that queued it (`by`, from `sb_queue` `agent` or `--by`). When a worktree ticket's
