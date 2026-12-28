@@ -54,6 +54,9 @@ Claude there is signed out), the computer rests 1 to 10 minutes, the queue says 
 here stays signed in. A connection lost three times while one ticket ran ends that ticket as failed. Only accounts the
 queue uses tonight are used there.
 
+**Unity**: a Unity project's worker there is refused every `unity` command, as here. When an editor folder is recorded for
+the project on that computer (`editors`, below), the run gets its path as `SB_EDITOR_FOLDER`, to read only.
+
 **Not there**: the hub's tools (`sb_ask`), your live messages, sem, CodeGraph, the repo's MCP servers, a
 resumed session (a second try starts afresh from the kept work). Codex and agy run only here. A project with
 submodules or Git LFS is refused. A run file by another name than `N.md`, `N-progress.md` or in `N-media/`, or over 64 MB,
