@@ -2874,9 +2874,9 @@ class Supervisor:
             return None
         repo = entries[0][1]["t"]["repo"]
         key, by = hub_kinds.of(repo).lock(repo), hub_run.PLAY_BY + m
-        hold = "{} {} hold {} --by {} --wait {} --review {} --".format(
+        hold = "{} {} hold {} --by {} --wait {} --".format(
             shlex.quote(sys.executable), shlex.quote(str(Path(hub_run.__file__).resolve().with_name("sbhub.py"))),
-            shlex.quote(key), shlex.quote(by), hub_run.REVIEW_LOCK_WAIT, uuid.uuid4().hex)
+            shlex.quote(key), shlex.quote(by), hub_run.REVIEW_LOCK_WAIT)
         return {"lock": key, "by": by, "hold": hold}
 
     def _play_note(self, rv: Mapping[str, Any]) -> None:
@@ -2886,15 +2886,10 @@ class Supervisor:
         if not play.get("by"):
             return
         with self.hub._lock:
-            locks = self.hub._data["locks"]
-            holder = (locks.get(play["lock"]) or {}).get("by")
-            remote = next((key for key, held in locks.items() if key.startswith(play["lock"] + "@")
-                           and str(held.get("by") or "").startswith(hub_editors.REMOTE_HOLDER + play["by"] + " ")), None)
+            holder = (self.hub._data["locks"].get(play["lock"]) or {}).get("by")
             refused = self.hub.lock_refused.get(play["by"])
         runs = rv.get("note") or "the review runs on {}".format(rv.get("agent"))
-        if remote:
-            note = "{}, playing its In Play lines in Unity ({})".format(runs, remote)
-        elif holder == play["by"]:
+        if holder == play["by"]:
             note = "{}, playing its In Play lines in Unity ({})".format(runs, play["lock"])
         elif refused and refused[0] == play["lock"] and holder:
             note = "{}, waits for Unity to play its In Play lines: {} is held by {}".format(runs, play["lock"], holder)

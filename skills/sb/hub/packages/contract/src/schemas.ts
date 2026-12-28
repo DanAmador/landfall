@@ -1677,12 +1677,6 @@ export type DeviceProject = z.infer<typeof DeviceProject>;
 export const DevicesAnswer = z.strictObject({
   devices: z.array(Device),
   projects: z.array(DeviceProject),
-  editors: z.array(z.strictObject({
-    project: z.string(),
-    device: z.string().nullable(),
-    state: z.enum(["free", "in use", "not answering"]),
-    by: z.string().nullable(),
-  })).optional(),
   here: z.string(),
   key: z.string().nullable(),
 });

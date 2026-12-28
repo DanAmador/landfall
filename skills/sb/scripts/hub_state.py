@@ -4421,9 +4421,7 @@ class Hub:
         with self._lock:
             items = [{k: i.get(k) for k in ("state", "log", "repo")} for i in self._data["queue"]["items"]]
         repos = {str(r) for r in [*(t.get("repo") for t in self.tickets()), *(i["repo"] for i in items)] if r}
-        with self._lock:
-            locks = dict(self._data["locks"])
-        return hub_devices.listing(self.home, installed, items, repos, locks=locks)
+        return hub_devices.listing(self.home, installed, items, repos)
 
     def agents_models(self) -> ModelsReply:
         """GET /api/agents/models: per account, the model it runs for each tier and whether that is a saved pick

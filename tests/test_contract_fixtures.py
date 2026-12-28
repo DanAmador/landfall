@@ -249,22 +249,6 @@ class ContractFixturesTest(unittest.TestCase):
             self.record("devices-switch-on", "/api/devices/switch", {"name": "laptop", "on": True})
             self.record("devices-check", "/api/devices/check", {"name": "laptop"})
             self.record("devices", "/api/devices")
-            editor = self.root / "game"
-            git(self.root, "init", "-q", "-b", "main", str(editor))
-            git(editor, "config", "user.email", "t@example.com")
-            git(editor, "config", "user.name", "T")
-            (editor / ".sb").mkdir()
-            (editor / ".sb/project.toml").write_text('version = 1\n[tool]\nname = "Unity"\nlock = "unity:game"\n')
-            git(editor, "add", ".sb/project.toml")
-            git(editor, "commit", "-qm", "editor")
-            hub_devices.set_editor(self.hub.home, "laptop", str(editor), "C:/Dev/game")
-            self.hub.lock("unity:game@laptop", "review")
-            try:
-                said = self.record("devices-editors", "/api/devices")
-                self.assertEqual([(e["device"], e["state"], e["by"]) for e in said["editors"]],
-                                 [(None, "free", None), ("laptop", "in use", "review")])
-            finally:
-                self.hub.unlock("unity:game@laptop", "review")
             self.record("devices-remove", "/api/devices/remove", {"name": "laptop"})
 
     def record_kept_folders(self):
@@ -716,12 +700,6 @@ class ContractFixturesTest(unittest.TestCase):
         nodes = {n["key"]: (n["state"], n["item"]) for w in got["waves"] for n in w}
         self.assertEqual((nodes[keys[0]], nodes[keys[1]], got["would_add"]),
                          (("ready", "queued"), ("claimed", "running"), 1))
-
-    def test_devices_editor_status_contract(self):
-        self.subs.update({str(self.root): "/fixture"})
-        self.record_devices()
-        name = "devices-editors.json"
-        recordings.settle(self, {FIXTURES / name: self.recorded[name]}, fields=recordings.SECS_ONLY)
 
     def test_tickets_the_queue_cannot_take_come_as_the_page_reads_them(self):
         """contract/fixtures/unready/: a map with no checks on any layer (ticket, map, repo .sb/checks), one ticket with

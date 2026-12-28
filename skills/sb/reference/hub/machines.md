@@ -1,7 +1,7 @@
 # sb hub: other computers
 
 One hub, one queue, one vault. A project can have its tickets built on another computer on the network; the hub starts
-the worker there over SSH and brings its work back. The landing and review's code reading stay on the hub's computer. Reviews prefer another editor for Play commands.
+the worker there over SSH and brings its work back. The checks, the landing and the review stay on the hub's computer.
 
 **On the page**: Agents, under Projects and Devices. It connects a computer by its address (`you@laptop.local`), looks at it
 over SSH (`hub_devices.py`: does it answer, does it take this computer's key, are Python, git and Claude there, which
@@ -151,12 +151,3 @@ found is kept in the run folder (`<num>-elsewhere.json`) and used again while th
 A dropped connection keeps its reservation in `editor-reservations/` in the hub home. The device also holds an OS
 file lock beside its checkout while the remote process runs. The hub retries the idle probe after a restart and
 releases the reservation only when the process has let go and `ready` succeeds. Switched-off devices are left alone.
-
-**Reviews play there first.** The hub adds a review id to its usual `sbhub.py hold` prefix. The first available editor
-is remembered for that review. The hold can send named probe files and return pictures to their original paths.
-Use `--check` for the In Play line, `--prints` for its expected output, and repeat `--picture` before the command's
-`--` separator for its evidence. A failed remote command is repeated on the Mac; the Mac's result counts. For evidence that fails despite a zero exit code, the reviewer repeats with `--mac`. Finished
-tickets already waiting for the remote editor go first. Checks listed in `elsewhere.stays_here` use the Mac.
-
-`GET /api/devices` includes `editors` when editors are configured, with the project, device (null for the Mac),
-state (`free`, `in use`, or `not answering`) and current lock holder in `by`.

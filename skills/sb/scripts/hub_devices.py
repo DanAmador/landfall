@@ -413,7 +413,7 @@ def _copy_row(path: str, folder: str, s: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def listing(home: str | os.PathLike[str], installed: Mapping[str, Mapping[str, Any]], items: Iterable[Mapping[str, Any]],
-            repos: Iterable[str], again: bool = True, locks: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
+            repos: Iterable[str], again: bool = True) -> dict[str, Any]:
     """The answer of GET /api/devices. `again`: a look older than LOOK_AGAIN is made anew, for the next answer."""
     all_ = hub_relay.machines(home)
     running: dict[str, int] = {}
@@ -450,29 +450,9 @@ def listing(home: str | os.PathLike[str], installed: Mapping[str, Mapping[str, A
                     **({"copies": [_copy_row(p, f, stand.get(name, {}).get(p) or {}) for p, f in sorted(e["editors"].items())]}
                        if e.get("editors") else {})})
     known = {os.path.realpath(os.path.expanduser(r)) for r in repos if r} | set(home_of)
-    known.update(p for machine in all_.values() for p in (machine.get("editors") or {}))
     projects = [{"path": p, "name": Path(p).name, "device": home_of.get(p), "first": p in first, "why_not": hub_relay.why_not(p)}
                 for p in known if (Path(p) / ".git").exists()]
-    from hub_project import load_project, ProjectError
-    editors = []
-    for repo in sorted(known):
-        try:
-            project = load_project(repo) or {}
-        except ProjectError:
-            continue
-        lock = project.get("tool", {}).get("lock")
-        if not lock:
-            continue
-        for device in [None, *[d for d in out if repo in (all_[d["name"]].get("editors") or {})]]:
-            name = device["name"] if device else None
-            holder = ((locks or {}).get(f"{lock}@{name}" if name else lock) or {}).get("by")
-            copy = stand.get(name, {}).get(repo, {}) if name else {}
-            answering = not device or (device["on"] and device["state"] != "off"
-                                      and (device["state"] != "new" or copy.get("usable")))
-            editors.append({"project": repo, "device": name, "state": "in use" if holder else "free" if answering else "not answering",
-                            "by": holder})
     return {"devices": out, "projects": sorted(projects, key=lambda p: (p["name"].lower(), p["path"])),
-            **({"editors": editors} if editors else {}),
             "here": socket.gethostname().split(".")[0], "key": key()}
 
 

@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
-import fnmatch
-import hashlib
 import json
 import os
 import re
@@ -154,150 +151,8 @@ def cmd_hold(a: argparse.Namespace, cmd: Sequence[str]) -> int:
         raise SystemExit(143)
     signal.signal(signal.SIGTERM, stop)
     os.environ[hub_base.LOCK_BY_ENV] = a.by  # the command works under this lock (cmd_lock)
-    def unlock(key: str, by: str) -> object:
-        return call(a.port, "/api/unlock", {"key": key, "by": by})
-    if getattr(a, "review", None) and not getattr(a, "mac", False) and a.by.startswith(hub_run.PLAY_BY):
-        return review_hold(a, cmd, lock, unlock)
-    return hub_run.hold(lock, unlock, a.key, a.by, list(cmd), a.wait)
-
-
-def review_hold(a: argparse.Namespace, cmd: Sequence[str], lock: Callable[[str, str], Mapping[str, Any] | None],
-                unlock: Callable[[str, str], object]) -> int:
-    """A review's first available editor, remembered across separate hold processes."""
-    import hub_editors
-    import hub_relay
-    from contextlib import nullcontext
-    from types import SimpleNamespace
-    from sbmap import write_atomic
-
-    home = hub_git.hub_home()
-    repo = os.path.realpath(hub_git.project_root(os.getcwd()))
-    try:
-        project = hub_project.load_project(repo) or {}
-    except hub_project.ProjectError:
-        return hub_run.hold(lock, unlock, a.key, a.by, cmd, a.wait)
-    settings = project.get("elsewhere") or {}
-    if project.get("tool", {}).get("lock") != a.key or not settings.get("ready"):
-        return hub_run.hold(lock, unlock, a.key, a.by, cmd, a.wait)
-    if not re.fullmatch(r"[0-9a-f]{32}", a.review):
-        return 2
-    folder = home / "review-editors"
-    folder.mkdir(parents=True, exist_ok=True)
-    session = folder / hashlib.sha256(a.by.encode()).hexdigest()
-    chosen = ""
-    if session.exists():
-        saved = session.read_text().splitlines()
-        if len(saved) == 2 and saved[0] == a.review:
-            chosen = saved[1]
-    args = list(cmd)
-    args[0] = os.path.relpath(os.path.abspath(args[0]), repo)
-    pictures = list(a.picture or [])
-
-    def review_file_exists(path: Path) -> bool:
-        # Inline code is also an argument and can exceed the filesystem's path length.
-        try:
-            return path.is_file()
-        except OSError:
-            return False
-
-    for arg in args[1:]:
-        value = arg.split("=", 1)[1] if arg.startswith("--") and "=" in arg else arg
-        if Path(value).suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp") and not review_file_exists(Path(value)) and value not in pictures:
-            pictures.append(value)
-    stays = settings.get("stays_here") or []
-    remote_ok = not hub_editors.stays_on_mac(" ".join([a.check or "", *args, *pictures]), stays)
-    remote_ok = remote_ok and not any(fnmatch.fnmatchcase(arg, pattern) for arg in [*args, *pictures] for pattern in stays)
-    remote_ok = remote_ok and not Path(args[0]).is_absolute() and ".." not in Path(args[0]).parts
-    if not remote_ok:
-        return hub_run.hold(lock, unlock, a.key, a.by, cmd, a.wait)
-
-    picture_folder = f"Library/sb-review-{uuid.uuid4().hex}"
-    picture_paths = {path: f"{picture_folder}/{i}-{Path(path).name}" if Path(path).is_absolute() or ".." in Path(path).parts else path
-                     for i, path in enumerate(pictures)}
-    moved = {path: there for path, there in picture_paths.items() if path != there}
-
-    def remember(name: str) -> None:
-        nonlocal chosen
-        if not chosen:
-            chosen = name
-            write_atomic(session, a.review + "\n" + name)
-
-    def local(words: Sequence[str]) -> int:
-        remember("here")
-        return subprocess.call(words)
-
-    def elsewhere() -> tuple[int | None, str | None]:
-        nonlocal remote_ok
-        if not remote_ok or chosen == "here":
-            return None, None
-        head = hub_git._git(repo, "rev-parse", "refs/heads/main")
-        code, state = call(a.port, "/api/state")
-        if code != 200 or state.get("stale") or head != hub_git._git(repo, "rev-parse", "refs/heads/main"):
-            remote_ok = False
-            return None, None
-        commit = hub_editors.finished(SimpleNamespace(_lock=nullcontext(), _data=state), repo)
-        if not commit or head != hub_git._git(repo, "rev-parse", "refs/heads/main") or hub_git._git(repo, "cat-file", "-t", f"{commit}:{args[0]}") != "blob":
-            remote_ok = False
-            return None, None
-        probes = {}
-        remote_args = list(args)
-        for index, arg in enumerate(args[1:], 1):
-            prefix, value = arg.split("=", 1) if arg.startswith("--") and "=" in arg else ("", arg)
-            prefix = prefix + "=" if prefix else ""
-            path = Path(value)
-            if value not in pictures and review_file_exists(path) and (path.is_absolute() or hub_git._git(repo, "cat-file", "-t", f"{commit}:{value}") != "blob"):
-                try:
-                    content = path.read_bytes()
-                except OSError:
-                    remote_ok = False
-                    return None, None
-                for source, target in moved.items():
-                    content = content.replace(source.encode(), target.encode())
-                probes[str(index)] = [path.name, base64.b64encode(content).decode("ascii"), prefix]
-                continue
-            for source, target in moved.items():
-                arg = arg.replace(source, target)
-            if Path(arg.removeprefix(prefix)).is_absolute():
-                remote_ok = False
-                return None, None
-            remote_args[index] = arg
-        devices = hub_relay.machines(home)
-        busy = None
-        for name, machine in devices.items():
-            if machine.get("off") or repo not in (machine.get("editors") or {}) or (chosen and chosen != name):
-                continue
-            result = hub_editors.run_elsewhere(home, name, repo, commit, remote_args, by=a.by, pictures=list(picture_paths.values()),
-                                              port=a.port, review=True, probes=probes, timeout=600,
-                                              picture_folder=picture_folder if moved else None)
-            if result["status"] != "played":
-                reason = result["reason"]
-                if any(word in reason for word in ("in use", "waits to play", "hub lock unavailable", "unfinished reservation")):
-                    busy = name
-                continue
-            remember(name)
-            if result["exit_code"] or (a.prints and not hub_editors.prints_in_output(result["output"], remote_args, a.prints)):
-                print(f"sbhub hold: check on {name} failed; playing again on this Mac", file=sys.stderr)
-                remote_ok = False
-                return None, None
-            if not all(there in result["pictures"] for there in picture_paths.values()):
-                remote_ok = False
-                return None, None
-            for path, there in picture_paths.items():
-                dest = Path(path)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(base64.b64decode(result["pictures"][there]))
-            output = result["output"]
-            for source, target in moved.items():
-                output = output.replace(target, source)
-            print(f"sbhub hold: played on {name}", file=sys.stderr, flush=True)
-            print(output, end="", flush=True)
-            return result["exit_code"], None
-        if not busy:
-            remote_ok = False
-        return None, busy if chosen else None
-
-    return hub_run.hold(lock, unlock, a.key, a.by, cmd, a.wait, run=local, elsewhere=elsewhere)
-
+    return hub_run.hold(lock, lambda key, by: call(a.port, "/api/unlock", {"key": key, "by": by}), a.key, a.by,
+                        list(cmd), a.wait)
 
 
 def asker(agent: str | None = None, environ: Mapping[str, str] | None = None) -> tuple[str, bool]:
@@ -1485,8 +1340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     add("lock", ("key", {}), ("--by", {"required": True}))
     add("unlock", ("key", {}), ("--by", {"required": True}))
     add("compiled", ("--file", {"required": True}))
-    add("hold", ("key", {}), ("--by", {"required": True}), ("--wait", {"type": float, "default": hub_run.REVIEW_LOCK_WAIT}),
-        ("--review", {}), ("--picture", {"action": "append"}), ("--check", {}), ("--prints", {}), ("--mac", {"action": "store_true"}))
+    add("hold", ("key", {}), ("--by", {"required": True}), ("--wait", {"type": float, "default": hub_run.REVIEW_LOCK_WAIT}))
     add("ask", ("--agent", {"required": True}), ("--q", {"required": True}),
         ("--options", {"required": True}), ("--default", {"required": True}),
         ("--wait", {"type": float, "default": 600}))
