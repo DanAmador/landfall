@@ -613,6 +613,32 @@ class WhereTest(LightCase):
         hub_relay.here(log)
         self.assertEqual(hub_run.stop_of(run, 0)["kind"], "auth")
 
+    def test_an_account_signed_out_there_rests_alone(self):
+        self.cli("set", "laptop", "--host", "me@laptop.local", "--accounts", "main,spare")
+        for how in ("home", "first"):
+            self.cli(how, str(self.repo), "laptop")
+            with mock.patch.object(hub_relay, "_HELD", {}), mock.patch.object(hub_relay, "answers", return_value=True):
+                def there(**fields):
+                    item = self.item(repo=str(self.repo), **fields)
+                    return self.pick(item)[0], self.sup.places[item["key"]]
+                hub_relay.hold("laptop", "Claude there is signed out of main", "main")
+                self.assertEqual(there(), ("spare", "laptop"), how)
+                self.assertEqual(there(agent="main"), ("spare", "laptop") if how == "home" else ("main", None))
+                hub_relay.hold("laptop", "Claude there is signed out of spare", "spare")
+                if how == "home":
+                    self.assertIn("signed out of main", self.where(True)[1])
+                else:
+                    self.assertIsNone(there()[1])  # none is left there: here at once
+                hub_relay.seen("laptop", "me@laptop.local", True, True, ["spare"])
+                self.assertEqual(there(), ("spare", "laptop"))
+
+    def test_the_first_account_named_by_hand_is_the_one_in_the_usual_folder(self):
+        at = lambda m: [hub_relay.account_folder(m, a) for a in ("main", "spare")]
+        self.assertEqual(at({"accounts": ["main"]}), [None, "spare"])
+        self.assertEqual(at({"accounts": ["main", "spare"]}), [None, "spare"])
+        self.assertEqual(at({"accounts": ["spare"], "folders": {"spare": "spare"}}), ["main", "spare"])
+        self.assertEqual(at({"accounts": ["main", "spare"], "folders": {"main": "main", "spare": ""}}), ["main", None])
+
     def test_a_broken_file_keeps_what_it_said(self):
         self.hub.home.mkdir(exist_ok=True)
         f = hub_relay.config(self.hub.home)
@@ -780,6 +806,68 @@ class FirstTest(RunnerCase):
         self.sup = sbhub.Supervisor(self.hub, port=4321)
         self.sup.probe, self.sup.close_off = self.probe, False
         self.addCleanup(self.sup.stop)
+
+    def two_accounts(self):
+        """The laptop signed in to both accounts, as a look at it finds and records: main in ~/.claude, spare in its folder."""
+        said = lambda folder, name: (folder.mkdir(parents=True, exist_ok=True), (folder / ".claude.json").write_text(
+            json.dumps({"oauthAccount": {"accountUuid": name, "organizationUuid": "org"}})))
+        installed = self.hub._data["installed"]
+        for name in installed:
+            said(Path(installed[name]["dir"]), name)
+        self.home = self.root / "home"  # the laptop's
+        said(self.home, "main")
+        said(self.home / ".sb-claude" / "spare", "spare")
+        bin_ = self.root / "bin-there"  # the fake worker, which also says it is signed in
+        bin_.mkdir()
+        (bin_ / "claude").write_text("#!/bin/sh\n[ \"$1\" = auth ] && echo '{\"loggedIn\": true}' && exit\nexec '%s' \"$@\"\n"
+                                     % shutil.which("claude"))
+        (bin_ / "claude").chmod(0o755)
+        path = mock.patch.dict(os.environ, {"PATH": "{}:{}".format(bin_, os.environ["PATH"]), "HOME": str(self.home)})
+        path.start()
+        self.addCleanup(path.stop)
+        self.assertEqual(hub_devices.look(self.hub.home, "laptop", installed)["words"], "Ready.")
+        self.assertEqual(hub_relay.machines(self.hub.home)["laptop"]["accounts"], ["main", "spare"])
+
+    def limited(self, name, other):
+        with self.hub._lock:
+            self.hub._data["installed"][name]["limited_until"] = self.clock.t + 9000
+            self.hub._data["installed"][other]["limited_until"] = None
+
+    def test_a_run_there_uses_the_settings_folder_of_the_account_the_hub_picked(self):
+        self.two_accounts()
+        self.mode = "hang"
+        text = lambda n: Path(self.launched[n]["log"]).read_text() if len(self.launched) > n else ""
+        self.limited("main", "spare")
+        self.only(1)
+        self.until(lambda: "SB_HUB_PARENT" in text(0), LONG)
+        self.limited("spare", "main")
+        self.hub.queue_add(["repo/one#2"])
+        self.until(lambda: "SB_HUB_PARENT" in text(1), LONG)
+        self.assertEqual([Path(x["agent"]["dir"]).name for x in self.launched], [".claude-spare", ".claude-main"])
+        self.assertEqual([self.machine_of("repo/one#{}".format(n)) for n in (1, 2)], ["laptop", "laptop"])
+        self.assertIn('"CLAUDE_CONFIG_DIR": "{}"'.format(self.home / ".sb-claude" / "spare"), text(0))
+        self.assertNotIn('"CLAUDE_CONFIG_DIR": "', text(1))  # ~/.claude there
+
+    def test_one_account_signed_out_there_and_the_ticket_starts_there_on_the_other(self):
+        self.two_accounts()
+        real = self.hub.launcher
+
+        def launcher(agent, brief, repo, model, env, log, **kw):
+            self.modes[env["SB_HUB_AGENT"]] = "auth" if agent["dir"].endswith("-spare") else "commit"
+            return real(agent, brief, repo, model, env, log, **kw)
+        self.hub.launcher = launcher
+        with self.hub._lock:  # spare has the most room: the hub picks it first
+            self.hub._data["installed"]["main"]["usage"]["five_hour"] = 0.4
+        self.only(1)
+        self.until(lambda: len(self.launched) == 2, LONG)
+        self.assertEqual([Path(x["agent"]["dir"]).name for x in self.launched], [".claude-spare", ".claude-main"])
+        self.assertEqual(self.machine_of("repo/one#1"), "laptop")
+        self.assertIn("machines login laptop spare", hub_relay.held("laptop", "spare"))
+        self.assertIsNone(hub_relay.held("laptop"))
+        self.assertNotEqual(self.hub._data["installed"]["spare"].get("login"), "expired")  # here it is still signed in
+        self.until(lambda: self.state_of("repo/one#1") == "done", LONG)
+        it = self.items()["repo/one#1"]
+        self.assertEqual((it.get("tries") or 0, it.get("stops") or 0), (0, 0), it)
 
     def test_a_run_cut_off_there_goes_on_here_from_its_last_commit(self):
         _, link = self.works_there()

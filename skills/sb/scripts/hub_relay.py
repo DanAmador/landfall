@@ -6,7 +6,8 @@
   {"sovereign": {"host": "danam@sovereign.local", "accounts": ["personal"], "repos": ["/Users/me/Code/camino"]}}
 
 `host` is what `ssh` takes; `accounts` the hub's names of the Claude accounts signed in on that computer (its runs count
-on them here); `python` its Python (default `python`). Edit it by hand or with `sbhub.py machines`; the hub reads it
+on them here); `folders` where each of them is signed in there, under ~/.sb-claude ("": ~/.claude), as the last look found
+(account_folder); `python` its Python (default `python`). Edit it by hand or with `sbhub.py machines`; the hub reads it
 again when it changes. A project on no computer's list runs here, as ever. `first`, a second list beside `repos`: such a
 project's ticket starts there when that computer can take it at once, and here when it cannot (Supervisor._pick).
 
@@ -71,7 +72,7 @@ for the Unity editor, and it is only for reading: never write, build or run anyt
 _READ: dict[str, tuple[float, dict[str, dict[str, Any]]]] = {}  # machines.json -> (its mtime, what it says)
 _ANSWERS: dict[str, tuple[float, bool]] = {}  # host -> (when it was tried, whether it answered)
 _TRYING: set[str] = set()
-_HELD: dict[str, tuple[float, str, int]] = {}  # name -> (until, why, failures in a row)
+_HELD: dict[str, tuple[float, str, int]] = {}  # name, or name/account -> (until, why, failures in a row)
 _LOCK = threading.Lock()
 
 
@@ -154,9 +155,14 @@ def asking(machine: Mapping[str, Any]) -> bool:
         return host in _TRYING and time.monotonic() - _ANSWERS.get(host, (float("-inf"), False))[0] >= ANSWER_STALE
 
 
-def hold(name: str, why: str) -> int:
-    """A run failed on its computer: nothing starts there for a while, longer each time in a row. How many in a row."""
-    now = time.monotonic()
+def _held_key(name: str, account: str | None) -> str:
+    return name if account is None else "{}/{}".format(name, account)  # no computer's name has a slash
+
+
+def hold(name: str, why: str, account: str | None = None) -> int:
+    """A run failed on its computer: nothing starts there for a while, longer each time in a row; with `account`, nothing
+    of that account, which is signed out there. How many in a row."""
+    now, name = time.monotonic(), _held_key(name, account)
     with _LOCK:
         until, _, n = _HELD.get(name, (float("-inf"), "", 0))
         n = n + 1 if now - until < 1800 else 1
@@ -164,19 +170,49 @@ def hold(name: str, why: str) -> int:
     return n
 
 
-def seen(name: str, host: str, up: bool, ready: bool) -> None:
-    """The owner had a look at a computer (hub_devices): the queue goes by that, and one that is ready rests no longer."""
+def seen(name: str, host: str, up: bool, ready: bool, accounts: Sequence[str] = ()) -> None:
+    """The owner had a look at a computer (hub_devices): the queue goes by that, and one that is ready rests no longer,
+    nor do the `accounts` found signed in there."""
     with _LOCK:
         _ANSWERS[host] = (time.monotonic(), up)
         if ready:
-            _HELD.pop(name, None)
+            for account in (None, *accounts):
+                _HELD.pop(_held_key(name, account), None)
 
 
-def held(name: str) -> str | None:
-    """Why nothing starts on that computer now, or None."""
+def held(name: str, account: str | None = None) -> str | None:
+    """Why nothing starts on that computer now, or with `account` nothing of that account; None: it may."""
     with _LOCK:
-        until, why, _ = _HELD.get(name, (float("-inf"), "", 0))
+        until, why, _ = _HELD.get(_held_key(name, account), (float("-inf"), "", 0))
     return why if time.monotonic() < until else None
+
+
+# ---- the accounts signed in there: ~/.claude holds one, ~/.sb-claude/<account> each other ----
+
+def account_folder(machine: Mapping[str, Any], account: str) -> str | None:
+    """The folder under ~/.sb-claude `account` is signed in with on that computer, or is to be; None: ~/.claude. As the last
+    look found it; accounts written by hand: the first is the one in ~/.claude."""
+    folders = machine.get("folders")
+    if isinstance(folders, dict) and account in folders:
+        return folders[account] or None
+    return None if not folders and account in list(machine.get("accounts") or ())[:1] else account
+
+
+def login_line(folder: str | None, windows: bool) -> str:
+    """The one line to run on a computer to sign in to Claude with `folder` (account_folder) there: PowerShell on Windows, else sh."""
+    if not folder:
+        return "claude auth login"
+    if windows:  # the window goes back to ~/.claude after it
+        return '$env:CLAUDE_CONFIG_DIR="$env:USERPROFILE\\.sb-claude\\{}"; claude auth login; Remove-Item Env:CLAUDE_CONFIG_DIR'.format(folder)
+    return 'CLAUDE_CONFIG_DIR="$HOME/.sb-claude/{}" claude auth login'.format(folder)
+
+
+def signed_out(machine: Mapping[str, Any], account: str) -> str:
+    """What the owner reads when a run found `account` signed out on that computer."""
+    line = "run `claude auth login` on it"
+    if account_folder(machine, account):
+        line = "`sbhub.py machines login {} {}` prints the `claude auth login` line to run on it".format(machine["name"], account)
+    return "Claude there is signed out of {}: {}".format(account, line)
 
 
 # ---- one run: the job file the hub writes ----
@@ -204,9 +240,10 @@ def editor_folder(machine: Mapping[str, Any], tree: str | os.PathLike[str]) -> s
 
 def job_command(machine: Mapping[str, Any], brief: str, tree: str | os.PathLike[str], claude: Sequence[str], guard_tools: str,
                 env: Mapping[str, str], log: str | os.PathLike[str], nums: Sequence[int], tickets: Sequence[str],
-                sbmap: Sequence[str], vault: str | os.PathLike[str], base: str | None = None) -> list[str]:
+                sbmap: Sequence[str], vault: str | os.PathLike[str], base: str | None = None,
+                account: str | None = None) -> list[str]:
     """Write `<log>.relay.json`, all one run needs, and return the command that does it. `base`: the commit the ticket's work
-    starts at. ValueError when it cannot."""
+    starts at; `account`: the one it runs on there. ValueError when it cannot."""
     why = why_not(tree)
     if why:
         raise ValueError("this project cannot run on {}: {}".format(machine["name"], why))
@@ -219,7 +256,8 @@ def job_command(machine: Mapping[str, Any], brief: str, tree: str | os.PathLike[
                              "brief": brief + NOTE.format(name=machine["name"], host=machine["host"], sbmap=" ".join(sbmap), vault=vault), "claude": list(claude), "guard_tools": guard_tools,
                              "env": sent,
                              "nums": list(nums), "tickets": list(tickets), "sbmap": list(sbmap), "vault": str(vault),
-                             "research": env.get("SB_HUB_RESEARCH"), "base": base}, indent=1), encoding="utf-8")
+                             "research": env.get("SB_HUB_RESEARCH"), "base": base,
+                             "account_folder": account_folder(machine, account) if account else None}, indent=1), encoding="utf-8")
     return [sys.executable, str(Path(__file__).resolve()), "run", str(f)]
 
 
@@ -314,7 +352,8 @@ def talk(spec: Mapping[str, Any], p: subprocess.Popen[bytes], log: IO[bytes], ra
     job = {"slug": slug, "repo": repo, "head": head, "wip": wip, "mark": mark, "token": token.read_text(encoding="utf-8"), "guard": len(guard), "tree": tree,
            "folder": str(folder), "sbmap": " ".join(spec["sbmap"]), "name": git(tree, "config", "user.name"),
            "email": git(tree, "config", "user.email"), "files": [[n, len(b)] for n, b in files],
-           **{k: spec[k] for k in ("brief", "claude", "guard_tools", "env")}, "home": spec["machine"].get("home")}
+           **{k: spec[k] for k in ("brief", "claude", "guard_tools", "env")}, "home": spec["machine"].get("home"),
+           "account_folder": spec.get("account_folder")}
     p.stdin.write(b"%d\n" % len(worker) + worker + json.dumps(job).encode() + b"\n" + guard)
     p.stdin.flush()
     first = _line(p.stdout)

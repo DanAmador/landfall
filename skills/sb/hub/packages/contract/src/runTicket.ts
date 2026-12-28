@@ -28,6 +28,8 @@ export const RunTicketStop = z.strictObject({
   machine: z.string().optional(),
   why: z.string().optional(),
   ran: z.boolean().optional(),
+  /** machine: only `agent` is signed out there; the computer takes work of its other accounts. */
+  signed_out: z.boolean().optional(),
 });
 export type RunTicketStop = z.infer<typeof RunTicketStop>;
 

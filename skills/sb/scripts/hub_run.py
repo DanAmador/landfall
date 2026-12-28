@@ -66,6 +66,7 @@ class StopRecord(TypedDict):
     machine: NotRequired[str]  # `machine`: its name, what went wrong, and whether the worker had started
     why: NotRequired[str]
     ran: NotRequired[bool]
+    signed_out: NotRequired[bool]  # only the agent is signed out there: the computer itself is well
 
 
 class FailRecord(TypedDict):
@@ -772,7 +773,8 @@ def stop_of(run: Mapping[str, Any], now: float) -> StopRecord | None:
     if there:  # its connection, or its own sign-in: neither the ticket's fault nor this computer's account's
         gone = hub_relay.lost(text)
         if not gone and (run.get("auth") or hub_usage.logged_out(said)):
-            gone = "Claude there is signed out of {}: run `claude auth login` on it".format(run["agent"]), False
+            return {"kind": "machine", "agent": run["agent"], "until": None, "machine": there["name"],
+                    "why": hub_relay.signed_out(there, run["agent"]), "ran": False, "signed_out": True}
         if gone:
             return {"kind": "machine", "agent": run["agent"], "until": None, "machine": there["name"], "why": gone[0],
                     "ran": gone[1]}
@@ -1049,7 +1051,8 @@ class TicketRun:
                 raise OSError("the hub is stopping")
             # the resume goes only to a resumed launch: a test's launcher may take the six plain arguments
             there = {"machine": machine, "nums": [int(m["num"]) for m in members or [t]],
-                     "tickets": [sbqueue.key(m) for m in members or [t]], "base": run["first_base"]} if machine else None
+                     "tickets": [sbqueue.key(m) for m in members or [t]], "base": run["first_base"],
+                     "account": name} if machine else None
             if not machine:
                 hub_relay.here(log)
             run["p"] = self.hub.launcher(inst, brief, where, item["model"], env, log, **({"resume": sid} if sid else {}),

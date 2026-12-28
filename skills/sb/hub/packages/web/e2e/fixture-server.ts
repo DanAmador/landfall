@@ -464,6 +464,8 @@ const freshDevices = (): DevicesAnswer => ({ devices: [], here: "MacBook", key: 
   { path: "/code/game", name: "game", device: null, why_not: "it has submodules, which are not sent to another computer yet" },
 ] });
 let devices = freshDevices();
+// a second check of a ready device: one of its two accounts is signed out there by then (hub_devices._sign_ins)
+const signedOut = { accounts: ["main"], words: "Signed out there: spare.", fix: `$env:CLAUDE_CONFIG_DIR="$env:USERPROFILE\\.sb-claude\\spare"; claude auth login; Remove-Item Env:CLAUDE_CONFIG_DIR`, where: "there" };
 
 createServer((req, res) => {
   void (async () => {
@@ -510,7 +512,7 @@ createServer((req, res) => {
       if (req.method === "GET") {
         for (const d of devices.devices.filter((x) => x.looking)) {
           Object.assign(d, { looking: false, at: now(), claude: "2.1.354" }, d.state === "ready"
-            ? { words: "Ready.", fix: null, where: null, accounts: ["main"] }
+            ? { words: "Ready.", fix: null, where: null, accounts: ["main", "spare"], ...(d.accounts.length > 0 ? signedOut : {}) }
             : { state: "setup", words: "Claude is signed out there. The desktop app's sign-in is a separate one.", fix: "claude update; claude auth login", where: "there" });
         }
       }

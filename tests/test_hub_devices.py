@@ -15,7 +15,9 @@ import hub_relay  # noqa: E402
 
 THERE = [sys.executable, "-c", hub_relay.BOOT.split('"')[1]]  # what ssh runs over there, without ssh
 CLAUDE = """#!/bin/sh
-if [ "$1" = auth ]; then echo '{"loggedIn": %s}'; else echo '2.1.300 (Claude Code)'; fi
+if [ "$1" = auth ] && [ "$2" = login ]; then mkdir -p "$CLAUDE_CONFIG_DIR" && echo "$CLAUDE_CONFIG_DIR" > "$HOME/signed-in-at"
+elif [ -e "${CLAUDE_CONFIG_DIR:-$HOME}/signed-out" ]; then echo '{"loggedIn": false}'; exit 1
+elif [ "$1" = auth ]; then echo '{"loggedIn": %s}'; else echo '2.1.300 (Claude Code)'; fi
 """
 
 
@@ -199,6 +201,98 @@ class LookTest(DevicesCase):
         self.claude("true")
         self.account(self.there, "uuid-2")
         self.assertIn("an account this hub does not have", self.look()["words"])
+
+    def two(self):
+        """The hub has the accounts personal and work; there, ~/.claude is signed in to personal, and work has its folder."""
+        self.claude("true")
+        for name, where in (("work", self.root / "work"), ("work", self.there / ".sb-claude" / "work")):
+            where.mkdir(parents=True)
+            self.account(where, "uuid-2")
+        self.installed["work"] = {"kind": "claude", "dir": str(self.root / "work")}
+        return self.there / ".sb-claude" / "work"
+
+    def entry(self):
+        e = hub_relay.machines(self.home)["one"]
+        return e["accounts"], e["folders"]
+
+    def test_a_look_finds_every_account_signed_in_there(self):
+        self.two()
+        (self.there / ".sb-claude" / "stranger").mkdir()
+        hub_relay.hold("one", "signed out", "work")
+        got = self.look()
+        self.assertEqual((got["state"], got["words"], got["fix"]), ("ready", "Ready.", None))
+        self.assertEqual(self.entry(), (["personal", "work"], {"personal": "", "work": "work"}))
+        self.assertEqual(self.list()["devices"][0]["accounts"], ["personal", "work"])
+        self.assertIsNone(hub_relay.held("one", "work"))  # it is signed in again: it rests no longer
+        self.assertNotIn("uuid", hub_relay.config(self.home).read_text())
+
+    def test_a_folder_signed_in_to_another_account_than_its_name_is_named_and_not_used(self):
+        work = self.two()
+        self.account(work, "uuid-1")
+        got = self.look()
+        self.assertEqual((got["state"], got["fix"]), ("ready", hub_relay.login_line("work", False)))
+        self.assertIn("~/.sb-claude/work there is signed in to personal, so it is not used", got["words"])
+        self.assertEqual(self.entry(), (["personal"], {"personal": ""}))
+        (self.there / ".claude.json").unlink()  # nor is it used as personal's own
+        (self.there / "signed-out").touch()
+        self.assertEqual((self.look()["state"], self.entry()), ("setup", ([], {})))
+
+    def test_an_account_signed_out_there_takes_only_itself_out(self):
+        work = self.two()
+        self.look()
+        (work / "signed-out").touch()
+        got = self.look()
+        self.assertEqual((got["state"], got["words"], got["fix"]), ("ready", "Signed out there: work.", hub_relay.login_line("work", False)))
+        self.assertEqual(self.entry()[0], ["personal"])
+        (work / "signed-out").unlink()
+        (self.there / "signed-out").touch()
+        got = self.look()
+        self.assertEqual((got["state"], got["words"], got["fix"]), ("ready", "Signed out there: personal.", "claude auth login"))
+        self.assertEqual(self.entry(), (["work"], {"work": "work"}))
+        hub_relay.hold("one", "Claude there is signed out of work", "work")  # a run found it before the next look
+        [d] = self.list()["devices"]
+        self.assertEqual((d["state"], d["words"]), ("ready", "Signed out there: personal. Claude there is signed out of work"))
+
+    def test_a_sign_in_that_did_not_answer_in_time_is_not_taken_for_signed_out(self):
+        self.two()
+        self.look()
+        slow = {"sign_ins": [{"folder": f, "signed_in": None, "account": [u, "org"]} for f, u in (("", "uuid-1"), ("work", "uuid-2"))]}
+        self.assertEqual(hub_devices._sign_ins(slow, ["work"], self.installed), ({"work": "work"}, []))
+
+    def cli(self, *a):
+        """(exit code, what `sbhub.py machines ...` printed)."""
+        (self.home / "state.json").write_text(json.dumps({"installed": self.installed}))
+        r = subprocess.run([sys.executable, str(ROOT / "skills" / "sb" / "scripts" / "sbhub.py"), "machines", *a],
+                           env={**os.environ, "SB_HUB_HOME": str(self.home)}, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout, r.stderr
+
+    def test_the_sign_in_line_is_for_that_computers_own_shell_and_changes_nothing(self):
+        self.two()
+        hub_devices.set_device(self.home, "one", accounts=["personal"])
+        before = hub_relay.config(self.home).read_text()
+        code, line, err = self.cli("login", "one", "work")  # never looked at: it is asked what it runs
+        self.assertEqual((code, line), (0, 'CLAUDE_CONFIG_DIR="$HOME/.sb-claude/work" claude auth login\n'), err)
+        self.assertEqual(hub_relay.config(self.home).read_text(), before)
+        subprocess.run(["sh", "-c", line], check=True)  # it signs in with the folder a run there gets
+        self.assertEqual((self.there / "signed-in-at").read_text().strip(), str(self.there / ".sb-claude" / "work"))
+        self.assertEqual(self.cli("login", "one", "personal")[:2], (0, "claude auth login\n"))
+        all_ = hub_relay.machines(self.home)
+        all_["one"].update(windows=True, command=["false"])
+        hub_devices.save(self.home, all_)
+        self.assertEqual(self.cli("login", "one", "work")[:2], (
+            0, '$env:CLAUDE_CONFIG_DIR="$env:USERPROFILE\\.sb-claude\\work"; claude auth login; Remove-Item Env:CLAUDE_CONFIG_DIR\n'))
+
+    def test_a_sign_in_line_that_cannot_be_given_says_why(self):
+        self.two()
+        login = lambda *a: hub_devices.login(self.home, *a, self.installed)
+        for name, account, why in (("two", "work", "no device named two"), ("one", "wrok", "no Claude account of the hub's: personal, work"),
+                                   ("one", "other", "no Claude account")):  # agy
+            with self.assertRaisesRegex(ValueError, why):
+                login(name, account)
+        hub_devices.switch(self.home, "one", False)
+        with mock.patch.object(hub_devices, "_ask", side_effect=AssertionError("asked while switched off")), \
+                self.assertRaisesRegex(ValueError, "switch it on"):
+            login("one", "work")
 
     def test_a_connection_that_fails_says_which_way(self):
         said = lambda err, code=255: hub_devices._found("me@one.local", code, "", err)

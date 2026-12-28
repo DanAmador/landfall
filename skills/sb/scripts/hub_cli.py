@@ -1026,8 +1026,21 @@ def cmd_machines(a: argparse.Namespace) -> int:
     """`machines`: each computer, whether it answers, its accounts and projects. `machines set NAME --host H --accounts
     A,B`; `machines home REPO NAME` (NAME `here`: the hub's own); `machines first REPO NAME` (there when it can take a
     ticket at once, else here); `machines off|on NAME`; `machines editor NAME REPO
-    [COMMIT]`. Writes machines.json; the hub needs no restart."""
+    [COMMIT]`. Writes machines.json; the hub needs no restart. `machines login NAME ACCOUNT` changes nothing: it prints
+    the line to run on that computer."""
     home = _hub_home()
+    if a.action == "login":
+        try:
+            installed = json.loads((home / "state.json").read_text(encoding="utf-8")).get("installed") or {}
+        except (OSError, ValueError):
+            installed = {}
+        try:
+            print(hub_devices.login(home, a.name or "", a.to or "", installed))
+        except ValueError as e:
+            print("sbhub: {}".format(e), file=sys.stderr)
+            return 2
+        print("Run it on {} itself, then check that device on the Agents page.".format(a.name), file=sys.stderr)
+        return 0
     if a.action == "editor":
         import hub_editors
         try:
@@ -1343,7 +1356,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ("--mode", {"default": "after"}), ("--drain", {"action": "store_true"}), ("--agent", {}),
         ("--role", {"default": "integrator", "choices": hub_state.JOIN_ROLES}))
     add("agents", ("--scan", {"action": "store_true"}), ("--model", {"metavar": "NAME:TIER=MODEL"}))
-    add("machines", ("action", {"nargs": "?", "default": "list", "choices": ("list", "set", "home", "first", "remove", "on", "off", "editor")}), ("name", {"nargs": "?"}),
+    add("machines", ("action", {"nargs": "?", "default": "list", "choices": ("list", "set", "home", "first", "remove", "on", "off", "editor", "login")}), ("name", {"nargs": "?"}),
         ("to", {"nargs": "?"}), ("commit", {"nargs": "?"}), ("--host", {}), ("--accounts", {}), ("--python", {}), ("--folder", {}))
     add("watch", ("--chat", {}), ("--every", {"type": float, "default": 5.0}), ("--timeout", {"type": float}))
     add("integrate", ("key", {}), ("action", {"choices": ("land", "back")}), ("--agent", {}), ("--note", {}))

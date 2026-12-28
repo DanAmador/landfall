@@ -66,6 +66,21 @@ test("a device is connected, signed in, given a project and removed", async ({ p
   await expect(card).toBeInViewport();
   await shot(page, "devices-phone");
 
+  // one of its accounts is signed out there: it stays ready, and the line that signs it in is shown
+  await expect(card).toContainText("accounts main, spare");
+  await card.getByRole("button", { name: "Check laptop now" }).click();
+  await expect(card).toContainText("Signed out there: spare.");
+  await expect(card).toContainText("account main");
+  await expect(card.getByTestId("device-state")).toHaveText("Ready");
+  await expect(card.locator("code")).toContainText(".sb-claude\\spare");
+  await expect.poll(() => fits(page)).toBe(true);
+  await expect(page.getByText("laptop is on again.")).toHaveCount(0, { timeout: 15_000 });
+  await card.locator("code").scrollIntoViewIfNeeded();
+  await shot(page, "devices-signed-out-phone");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await card.locator("code").scrollIntoViewIfNeeded();
+  await shot(page, "devices-signed-out");
+
   await card.getByRole("button", { name: "Remove laptop" }).click();
   await expect(card).toContainText("Its 1 project will run on this Mac again.");
   await card.getByRole("button", { name: "Remove", exact: true }).click();

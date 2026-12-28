@@ -5,14 +5,15 @@ the worker there over SSH and brings its work back. The checks, the landing and 
 
 **On the page**: Agents, under Projects and Devices. It connects a computer by its address (`you@laptop.local`), looks at it
 over SSH (`hub_devices.py`: does it answer, does it take this computer's key, are Python, git and Claude there, which
-account is Claude signed in to), shows the one command that is missing, and picks which computer each project runs on.
-The account is found by itself. A look is made while the Agents view is open, at most every 5 minutes, or by its check button.
+accounts is Claude signed in to), shows the one command that is missing, and picks which computer each project runs on.
+The accounts are found by themselves. A look is made while the Agents view is open, at most every 5 minutes, or by its check button.
 The phone page shows the same and changes nothing. `GET /api/devices`; `POST /api/devices/add {host}`, `remove {name}`,
 `check {name}`, `switch {name, on}`, `home {repo, name|null}`, each answering the whole list. The same from a terminal:
 
 ```
 sbhub.py machines                                             each computer, whether it answers, its projects
 sbhub.py machines set sovereign --host me@sovereign.local --accounts personal
+sbhub.py machines login sovereign spare                       the one line to run there to sign in to another account
 sbhub.py machines home ~/Code/camino sovereign                its tickets run there from now on (`here`: back)
 sbhub.py machines first ~/Code/camino sovereign               its tickets start there when it can take them, else here
 sbhub.py machines off sovereign                               nothing new starts there (`on`: back)
@@ -37,7 +38,17 @@ here also after a restart of the hub (`failed_on`). How many tickets of the proj
 another), and a `claude` signed in on its command line (`claude auth login`; the desktop app's sign-in is its own) and
 as new as this one, for auto mode. Windows, macOS or Linux; nothing of sb is installed there.
 
-**`--accounts`** are the hub's names of the accounts signed in there. The same account on two computers has one limit:
+**More than one Claude account there**: each is signed in there once, in a folder of its own: one in `~/.claude`, each other
+in `~/.sb-claude/<account>`. `machines login <name> <account>` changes nothing: it prints the line to run on that computer
+(PowerShell on Windows, else sh; a computer no look has reached yet is asked which). Then check the device on the page: a
+look finds every sign-in by its account id and writes them to `machines.json` (`accounts`; `folders`, each one's folder,
+`""` for `~/.claude`; `windows`). A folder signed in to another account than its name says is named there and not used. A
+run gets the folder of the account the hub picked (`CLAUDE_CONFIG_DIR`). An account signed out there takes only itself
+out: a look drops it from the list until a later look finds it signed in, and one that a run finds signed out rests 1 to
+10 minutes, while tickets go on there on the others. No sign-in, token or key is ever copied between computers.
+
+**`--accounts`** are the hub's names of the accounts signed in there; by hand, the first is the one in `~/.claude`, and the
+next look replaces the list with what it finds. The same account on two computers has one limit:
 a second computer adds hands, not tokens. Its runs count on that account here.
 
 **One run** (`hub_relay.py` here, `relay_worker.py` there): the ticket gets its worktree here as ever; its commit and
@@ -58,9 +69,9 @@ Every other write is refused here, not there. A search by meaning that takes ove
 goes on from it. When the ticket's worktree here has changed since, it starts from that instead, and the worker is told
 the commit that holds the rest (`refs/sb/left/` in `~/.sb-relay/repos/`).
 
-**It waits** (a project under `repos`) while the computer does not answer (tried every minute). When a run cannot start there (the key is refused,
-Claude there is signed out), the computer rests 1 to 10 minutes, the queue says why, and no try is spent; the account
-here stays signed in. A connection lost three times while one ticket ran ends that ticket as failed. Only accounts the
+**It waits** (a project under `repos`) while the computer does not answer (tried every minute). When a run cannot start there (the key is
+refused), the computer rests 1 to 10 minutes, the queue says why, and no try is spent. When Claude there is signed out of
+the run's account, only that account rests there, and here it stays signed in. A connection lost three times while one ticket ran ends that ticket as failed. Only accounts the
 queue uses tonight are used there.
 
 **Unity**: a Unity project's worker there is refused every `unity` command, as here. When an editor folder is recorded for

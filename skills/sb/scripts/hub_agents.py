@@ -690,7 +690,8 @@ def _launch_there(agent: Mapping[str, Any], brief: str, repo: str | os.PathLike[
     cmd = hub_relay.job_command(
         relay["machine"], brief + drv.git_rule + NARRATE, repo, claude, GUARD_SETTINGS["hooks"]["PreToolUse"][0]["matcher"],
         {**env, "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": WORKER_COMPACT_WINDOW},
-        log, relay["nums"], relay["tickets"], ["python3", str(hub_base.SBMAP)], hub_run._vault(), relay.get("base"))
+        log, relay["nums"], relay["tickets"], ["python3", str(hub_base.SBMAP)], hub_run._vault(), relay.get("base"),
+        relay.get("account"))
     # ssh finds its keys through HOME and, for a key with a passphrase, SSH_AUTH_SOCK
     full = {**worker_env(repo, env), **{k: v for k, v in os.environ.items() if k in ("SSH_AUTH_SOCK", "SB_VAULT")}}
     with open(log, "ab") as out:

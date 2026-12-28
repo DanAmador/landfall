@@ -1770,15 +1770,17 @@ class Supervisor:
                 self.hub._save()
         if stop["kind"] == "auth":
             self._signed_out(stop["agent"])
-        if stop["kind"] == "machine" and hub_relay.hold(stop["machine"], stop["why"]) == 2:  # once: the first may be a blip
+        if stop["kind"] == "machine" and hub_relay.hold(  # an account signed out there takes only itself out
+                stop["machine"], stop["why"], stop["agent"] if stop.get("signed_out") else None) == 2:  # once: the first may be a blip
             threading.Thread(target=hub_http.notify, daemon=True, args=("sb hub: needs you", "{}: {}".format(
                 stop["machine"], stop["why"]))).start()
 
     @staticmethod
     def _failed_on(stop: Mapping[str, Any] | None) -> dict[str, str]:
         """{"failed_on": name} for a run its computer failed, else {}: its next try stays off that one when its project
-        only prefers it (_first_there), also once the hub restarted and the computer's rest (hub_relay.hold) is forgotten."""
-        return {"failed_on": str(stop["machine"])} if stop and stop["kind"] == "machine" else {}
+        only prefers it (_first_there), also once the hub restarted and the computer's rest (hub_relay.hold) is forgotten.
+        {} too when only its account is signed out there: another one may take it."""
+        return {"failed_on": str(stop["machine"])} if stop and stop["kind"] == "machine" and not stop.get("signed_out") else {}
 
     def _apply(self, item: Item, res: Result, judged: bool = True) -> None:
         """Put a TicketRun result (or a job's stop) on the queue: the item ends, or goes back to the front of the
@@ -2102,8 +2104,9 @@ class Supervisor:
         stop = hub_run.stop_of({"log": item["log"], "start": item.get("log_start") or 0, "agent": item.get("runner")},
                                self.hub.now()) if hub_relay.runs_on(item) and item.get("log") and not item.get("integrate") else None
         failed = self._failed_on(stop)  # its computer failed it while the hub was down, or as it stopped
-        if stop and failed:
+        if stop and stop["kind"] == "machine":
             self._agent_stopped(stop)
+        if failed:
             self._update(item["key"], **failed)
             item = {**item, **failed}
         if item.get("bundle") and item.get("base_sha"):  # never started again: its commits are judged as they are
@@ -3593,6 +3596,8 @@ class Supervisor:
             return "its last try on {} left its work unsaved".format(name)
         if there and name not in (there.get("accounts") or ()):
             return "{} is not signed in on {}".format(name, there["name"])
+        if there and (why := hub_relay.held(there["name"], name)):
+            return why
         return "{} is not one of the run's accounts".format(name)
 
     def _pick(self, q: Mapping[str, Any], item: Item, t: Row | None, load: Mapping[str, Sequence[float]],
@@ -3637,10 +3642,16 @@ class Supervisor:
             if not names and not pin and not own:
                 return None, None, "waits: the queue's accounts leave out {}, which {} is signed in to".format(
                     ", ".join(its), there["name"])
+            out = {n: why for n in its if (why := hub_relay.held(there["name"], n))}  # signed out there: only these rest
+            if out:
+                was, pin, names = [pin, *names], None if pin in out else pin, [n for n in names if n not in out]
+                if not names and not pin and not own:
+                    return None, None, "waits: " + next(out[n] for n in was if n in out)
             self.places[item["key"]] = there["name"]
         elif first := self._first_there(q, item, repo):  # there when it can take it now, else here at once
-            its = [n for n in names if n in (first.get("accounts") or ())]
-            if not pin or pin in (first.get("accounts") or ()):
+            can = [n for n in first.get("accounts") or () if not hub_relay.held(first["name"], n)]
+            its = [n for n in names if n in can]
+            if not pin or pin in can:
                 got = self._pick_of(item, model, its, pin, own, repo, first, load, now)
                 if got[0] and hub_relay.answers(first):
                     self.places[item["key"]] = first["name"]

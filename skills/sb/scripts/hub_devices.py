@@ -3,8 +3,9 @@
 project runs where. machines.json is the record (hub_relay reads it); what a look at a computer found is kept here, in memory.
 
 A look (`check`) goes over the same SSH connection a run does and asks that computer what a run will need: Python, git,
-Claude Code, and which account Claude is signed in to there. That account is found again among the hub's own, so nobody
-picks it by hand; the ids it compares never leave this file.
+Claude Code, and which accounts Claude is signed in to there: one in ~/.claude, and one in each ~/.sb-claude/<account>
+(`login` gives the line that signs it in). Each is found again among the hub's own, so nobody picks it by hand; the ids
+it compares never leave this file, and no sign-in leaves the computer it was made on.
 """
 from __future__ import annotations
 
@@ -24,30 +25,52 @@ import hub_relay
 HOST = re.compile(r"(?:[A-Za-z0-9_][\w.-]*@)?[A-Za-z0-9_](?:[\w.-]*\w)?")  # never an option, never a second word
 NAME = re.compile(r"[A-Za-z0-9][\w.-]{0,39}")
 LOOK_SECONDS = 45
+READY = "Ready."  # all is well there; the page (Devices.tsx) shows any other words
 LOOK_AGAIN = 300  # seconds a look holds while the list is open
 # what runs there: prints one JSON line. An older Python must read it, so it stays plain
 PROBE = r'''
-import json, os, shutil, subprocess, sys
-def said(*a):
+import json, os, shutil, subprocess, sys, threading
+for k in list(os.environ):  # a run there gets none of these either (relay_worker.SECRET)
+    if k.upper().startswith(("CLAUDE", "ANTHROPIC")):
+        del os.environ[k]
+def said(*a, **env):
     exe = shutil.which(a[0])
     if not exe:
         return None
     try:
-        r = subprocess.run([exe] + list(a[1:]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+        r = subprocess.run([exe] + list(a[1:]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
+                           env=dict(os.environ, **env))
         return r.stdout.decode("utf-8", "replace").strip()
     except Exception:
-        return ""
+        return False
 out = {"python": "%d.%d" % sys.version_info[:2], "windows": os.name == "nt", "git": said("git", "--version"), "claude": said("claude", "--version")}
+home = os.path.expanduser("~")
+def sign_in(s, where, env):
+    try:
+        with open(os.path.join(where, ".claude.json"), encoding="utf-8") as f:
+            a = json.load(f).get("oauthAccount") or {}
+        s["account"] = [a.get("accountUuid"), a.get("organizationUuid")]
+    except Exception:
+        if env:
+            return  # nobody signed in with this folder yet
+    got = said("claude", "auth", "status", **env)
+    try:
+        s["signed_in"] = None if got is False else bool(json.loads(got or "{}").get("loggedIn"))
+    except Exception:
+        pass
 try:
-    out["signed_in"] = bool(json.loads(said("claude", "auth", "status") or "{}").get("loggedIn"))
+    more = sorted(n for n in os.listdir(os.path.join(home, ".sb-claude")) if os.path.isdir(os.path.join(home, ".sb-claude", n)))
 except Exception:
-    out["signed_in"] = False
-try:
-    with open(os.path.join(os.path.expanduser("~"), ".claude.json"), encoding="utf-8") as f:
-        a = json.load(f).get("oauthAccount") or {}
-    out["account"] = [a.get("accountUuid"), a.get("organizationUuid")]
-except Exception:
-    out["account"] = None
+    more = []
+out["sign_ins"] = [{"folder": n, "signed_in": False, "account": None} for n in [""] + more]
+asks = []
+for s in out["sign_ins"]:
+    where = os.path.join(home, ".sb-claude", s["folder"])
+    asks.append(threading.Thread(target=sign_in, args=(s, where, {"CLAUDE_CONFIG_DIR": where}) if s["folder"] else (s, home, {})))
+for t in asks:
+    t.start()
+for t in asks:
+    t.join()
 sys.stdout.write("\n" + json.dumps(out) + "\n")
 '''
 
@@ -83,7 +106,18 @@ def set_device(home: str | os.PathLike[str], name: str, host: str | None = None,
         e.update({k: v for k, v in (("host", host), ("python", python)) if v})
         if accounts is not None:
             e["accounts"] = [a for a in accounts if a]
+            e.pop("folders", None)  # what a look found says nothing of these (hub_relay.account_folder)
         save(home, all_)
+
+
+def _record(home: str | os.PathLike[str], name: str, host: str, **found: Any) -> None:
+    """Keep what a look found on the computer's entry, unless it was changed or taken off the list meanwhile."""
+    with _WRITING:
+        all_ = {n: dict(e) for n, e in hub_relay.machines(home).items()}
+        e = all_.get(name)
+        if e and str(e["host"]) == host and any(e.get(k) != v for k, v in found.items()):
+            e.update(found)
+            save(home, all_)
 
 
 def add(home: str | os.PathLike[str], host: str) -> str:
@@ -227,38 +261,90 @@ def _found(host: str, code: int, out: str, err: str) -> dict[str, Any]:
     if facts.get("claude") is None:
         return no("setup", "Claude Code is missing there.", "irm https://claude.ai/install.ps1 | iex" if win else
                   "curl -fsSL https://claude.ai/install.sh | bash", "there", **more)
-    if not facts.get("signed_in"):
+    if all(s.get("signed_in") is False for s in facts.get("sign_ins") or ()):
         return no("setup", "Claude is signed out there. The desktop app's sign-in is a separate one.", "claude update; claude auth login", "there", **more)
-    return no("ready", "Ready.", **more)  # pyright: ignore[reportArgumentType]  # `more` holds the facts about the device, never `fix` or `where`
+    return no("ready", READY, **more)  # pyright: ignore[reportArgumentType]  # `more` holds the facts about the device, never `fix` or `where`
 
 
-def look(home: str | os.PathLike[str], name: str, installed: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """Look at one computer now (some seconds); keeps what it found, and the account it found on its entry."""
-    m = hub_relay.machines(home)[name]
+def _sign_ins(facts: Mapping[str, Any], was: Iterable[str], installed: Mapping[str, Mapping[str, Any]]) -> tuple[
+        dict[str, str], list[tuple[str, str]]]:
+    """({account: its folder under ~/.sb-claude, "" for ~/.claude}, [(what is wrong with another, the line that mends it)])
+    of the sign-ins a look found. A folder signed in to another account than its name says is not used. `was`: the names
+    its entry has now, which stay where one account goes by two."""
+    was, folders, out, wrong = list(was), {}, [], []
+    for s in facts["sign_ins"]:
+        folder, names = str(s["folder"]), _accounts_of(s["account"], installed)
+        if folder and (folder not in installed or not NAME.fullmatch(folder)):
+            continue  # no account of the hub's goes by it
+        line = hub_relay.login_line(folder, bool(facts.get("windows")))
+        usable = [n for n in names if not installed[n].get("hidden")] or names
+        if s["signed_in"] is False:
+            if folder or usable:
+                out.append((folder or usable[0], "Signed out there: {}.".format(folder or usable[0]), line))
+        elif folder and folder not in names:
+            wrong.append(("~/.sb-claude/{} there is signed in to {}, so it is not used.".format(
+                folder, usable[0] if usable else "an account this hub does not have"), line))
+        elif usable:
+            name = next((n for n in usable if n in was), folder if folder in usable else usable[0])
+            if (s["signed_in"] or name in was) and not set(usable) & set(folders):  # None: it could not tell this time
+                folders[name] = folder
+    return folders, wrong + [(words, line) for name, words, line in out if name not in folders]
+
+
+def _ask(m: Mapping[str, Any]) -> dict[str, Any]:
+    """What the computer answers now (_found)."""
     host = str(m["host"])
     probe = PROBE.encode()
     cmd = m.get("command") or [*hub_relay.SSH, host, hub_relay.BOOT.format(m.get("python") or "python")]
     try:
         r = subprocess.run(cmd, input=b"%d\n" % len(probe) + probe, capture_output=True, timeout=LOOK_SECONDS)
-        got = _found(host, r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace"))
+        return _found(host, r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace"))
     except subprocess.TimeoutExpired:
-        got = _found(host, 255, "", "")
+        return _found(host, 255, "", "")
     except OSError as e:
-        got = {"state": "off", "words": "ssh does not run here: {}".format(e), "fix": None, "where": None}
+        return {"state": "off", "words": "ssh does not run here: {}".format(e), "fix": None, "where": None}
+
+
+def look(home: str | os.PathLike[str], name: str, installed: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """Look at one computer now (some seconds); keeps what it found, and the accounts it found on its entry."""
+    m = hub_relay.machines(home)[name]
+    host, got, folders = str(m["host"]), _ask(m), {}
     if got["state"] == "ready":
-        found = _accounts_of(got["facts"].get("account"), installed)
-        usable = [n for n in found if not installed[n].get("hidden")] or found
-        if not found:
-            got.update(state="setup", words="Claude there is signed in to an account this hub does not have. Sign in with one "
-                       "of the hub's, or add that one here.", fix="claude auth login", where="there")
-        elif not set(m.get("accounts") or ()) & set(usable):  # a name the owner gave it stays
-            set_device(home, name, accounts=usable[:1])
+        folders, wrong = _sign_ins(got["facts"], m.get("accounts") or (), installed)
+        if wrong:
+            got.update(words=" ".join(words for words, _ in wrong), fix=wrong[0][1], where="there")
+        if not folders:
+            got["state"] = "setup"
+            if any(s["signed_in"] is None for s in got["facts"]["sign_ins"]):
+                got.update(words="Claude there did not say in time who is signed in. Check it again.", fix=None, where=None)
+            elif not wrong:
+                got.update(words="Claude there is signed in to an account this hub does not have. Sign in with one "
+                           "of the hub's, or add that one here.", fix="claude auth login", where="there")
+        _record(home, name, host, accounts=list(folders), folders=folders)
     if got.get("facts"):
+        _record(home, name, host, windows=bool(got["facts"].get("windows")))
         got["facts"] = {k: got["facts"].get(k) for k in ("claude", "windows")}
     with _LOCK:
         _LOOKS[host] = {**got, "at": time.time()}
-    hub_relay.seen(name, host, up=got["state"] != "off", ready=got["state"] == "ready")
+    hub_relay.seen(name, host, up=got["state"] != "off", ready=got["state"] == "ready", accounts=list(folders))
     return got
+
+
+def login(home: str | os.PathLike[str], name: str, account: str, installed: Mapping[str, Mapping[str, Any]]) -> str:
+    """The one line to run on the computer `name` to sign in to `account` there. It changes nothing. ValueError when there
+    is none."""
+    m = hub_relay.machines(home).get(name)
+    if m is None:
+        raise ValueError("no device named {}".format(name or "that"))
+    names = sorted(n for n, e in installed.items() if (e.get("kind") or "claude") == "claude")
+    if account not in names or not NAME.fullmatch(account):
+        raise ValueError("{} is no Claude account of the hub's: {}".format(account or "that", ", ".join(names) or "it has none"))
+    folder, windows = hub_relay.account_folder(m, account), m.get("windows")
+    if folder and windows is None:  # no look has said it yet
+        windows = None if m.get("off") else (_ask(m).get("facts") or {}).get("windows")
+        if windows is None:
+            raise ValueError("the hub does not know yet whether {} runs Windows: switch it on, then ask again".format(name))
+    return hub_relay.login_line(folder, bool(windows))
 
 
 def look_soon(home: str | os.PathLike[str], name: str, installed: Mapping[str, Mapping[str, Any]]) -> None:
@@ -313,6 +399,9 @@ def listing(home: str | os.PathLike[str], installed: Mapping[str, Mapping[str, A
         d = was or {"state": "new", "words": "Not looked at yet.", "fix": None, "where": None, "at": None}
         if why and d["state"] == "ready":
             d = {**d, "state": "resting", "words": "Its last run failed there, so it rests for up to 10 minutes: " + why}
+        elif d["state"] == "ready":  # a run found one of its accounts signed out: the others go on
+            rests = [said for n in e.get("accounts") or () if (said := hub_relay.held(name, n))]
+            d = {**d, "words": " ".join(([] if d["words"] == READY else [d["words"]]) + rests) or READY}
         out.append({"name": name, "host": host, "on": not e.get("off"), "accounts": list(e.get("accounts") or ()), "state": d["state"], "words": d["words"],
                     "fix": d["fix"], "where": d["where"], "looking": busy, "at": d["at"], "running": running.get(name, 0),
                     "claude": str((d.get("facts") or {}).get("claude") or "").split(" ")[0] or None})

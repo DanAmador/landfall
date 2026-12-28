@@ -106,7 +106,7 @@ function DeviceCard({ d, pub, projects, off, change }: { d: Device; pub: string 
         </span>
       </div>
       <p className="text-xs text-muted-foreground">
-        {[d.host, d.claude === null ? null : `Claude ${d.claude}`, d.accounts.length > 0 ? `account ${d.accounts.join(", ")}` : null, plural(projects, "project"), d.running > 0 ? `${String(d.running)} running` : null].filter((w) => w !== null).join(" · ")}
+        {[d.host, d.claude === null ? null : `Claude ${d.claude}`, d.accounts.length > 0 ? `${d.accounts.length > 1 ? "accounts" : "account"} ${d.accounts.join(", ")}` : null, plural(projects, "project"), d.running > 0 ? `${String(d.running)} running` : null].filter((w) => w !== null).join(" · ")}
       </p>
       {!d.on && (
         <p className="text-xs">
@@ -115,7 +115,7 @@ function DeviceCard({ d, pub, projects, off, change }: { d: Device; pub: string 
           {d.running > 0 && " What runs there now finishes first."}
         </p>
       )}
-      {d.on && !d.looking && d.state !== "ready" && <p className="text-xs">{d.words}</p>}
+      {d.on && !d.looking && (d.state !== "ready" || d.words !== "Ready.") && <p className="text-xs">{d.words}</p>}
       {d.on && !d.looking && d.fix !== null && (
         <Command text={d.fix} label={d.where === "here" ? "Run this in a terminal on this Mac, then check again:" : `Run this in a terminal on ${d.name}, then check again:`} />
       )}

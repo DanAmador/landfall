@@ -48,6 +48,8 @@ and never fail a session when it is down.
   sbhub.py machines                   the other computers that run tickets, and which projects each runs
   sbhub.py machines set NAME --host USER@HOST --accounts A[,B] [--python P]
                                       add or change one: what ssh takes, and the Claude accounts signed in on it
+  sbhub.py machines login NAME ACCOUNT
+                                      the one line to run on NAME to sign in to another Claude account there
   sbhub.py machines home REPO NAME    run REPO's tickets on NAME from now on (`here`: on the hub's own computer)
   sbhub.py watch --chat X [--timeout S]
                                       wait (in the background) for a finished ticket handed to chat X; exits 0

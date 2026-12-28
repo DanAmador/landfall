@@ -466,6 +466,8 @@ def run(job, tree, folder, tools, parcels, beat, mine):
         brief = brief.replace(was, now)
     env = {k: v for k, v in os.environ.items() if not SECRET.search(k)}
     env.update(job["env"], SB_HUB_RUN=str(folder), GIT_OPTIONAL_LOCKS="0")
+    if job.get("account_folder"):  # the account the hub picked is signed in there; without it, ~/.claude
+        env["CLAUDE_CONFIG_DIR"] = str(Path.home() / ".sb-claude" / job["account_folder"])
     p = subprocess.Popen(command(job, tools, python), cwd=str(tree), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, start_new_session=not NT)
 
