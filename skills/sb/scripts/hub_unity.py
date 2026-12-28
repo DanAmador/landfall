@@ -952,8 +952,11 @@ class UnityKind(hub_kinds.PlainKind):
     def worker_brief(self, t: Mapping[str, Any], env: dict[str, str]) -> str:
         """The guard refuses the Editor to the worker; the integrator has it after landing."""
         env["SB_HUB_UNITY"] = "off"
+        repo = t.get("repo")
+        if not repo:
+            return UNITY_WORKER
         try:
-            elsewhere = (hub_project.load_project(t["repo"]) or {}).get("elsewhere") or {}
+            elsewhere = (hub_project.load_project(repo) or {}).get("elsewhere") or {}
         except (OSError, ValueError, subprocess.SubprocessError):  # a project file that cannot be read is told elsewhere
             elsewhere = {}
         if not elsewhere.get("ready"):
