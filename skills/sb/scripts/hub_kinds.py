@@ -38,6 +38,9 @@ class ProjectKind(Protocol):
     # -- a ticket's start: env and brief text its worker gets
     def worker_brief(self, t: Mapping[str, Any], env: dict[str, str]) -> str: ...
 
+    # -- the checks a report asks its tool to play, for another computer that may play them first
+    def play_checks(self, report: str | Path) -> str: ...
+
     # -- before a landing: its tool does not answer (the note) / someone works in it now (the note); no try spent
     def down(self, queue: Mapping[str, Any], repo: str | Path | None) -> str | None: ...
     def busy(self, repo: str | Path) -> str: ...
@@ -83,6 +86,9 @@ class PlainKind:
         return True
 
     def worker_brief(self, t: Mapping[str, Any], env: dict[str, str]) -> str:
+        return ""
+
+    def play_checks(self, report: str | Path) -> str:
         return ""
 
     def down(self, queue: Mapping[str, Any], repo: str | Path | None) -> str | None:

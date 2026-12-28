@@ -1505,15 +1505,16 @@ class Supervisor:
             self._mine.turn = None
 
     @contextmanager
-    def _aside(self, ticket: str, agent: str) -> Iterator[None]:
+    def _aside(self, ticket: str, agent: str, note: str | None = None) -> Iterator[None]:
         """TicketRun.aside (ticket 344): while the merge fixer of `ticket` runs on `agent`, its repo's lock is free, so
         other tickets are checked and land; it is taken again before anything goes on. The owner's Stop ends the wait
-        for it (StopAsked), and then it stays free."""
+        for it (StopAsked), and then it stays free. With a `note` no fixer runs: the ticket plays on another computer."""
         mine = getattr(self._mine, "check", None)
         key, lock = mine[0] if mine else ticket, getattr(self._mine, "turn", None)
-        with self.hub._lock:
-            self.fixing[key] = agent
-        self._update(key, note="its commits conflict with main; the merge fixer settles that on {}".format(agent))
+        if note is None:
+            with self.hub._lock:
+                self.fixing[key] = agent
+        self._update(key, note=note or "its commits conflict with main; the merge fixer settles that on {}".format(agent))
         if lock is not None:
             self._mine.turn = None
             lock.release()
@@ -1527,7 +1528,7 @@ class Supervisor:
                 if key in hub_base._STOP_ASKED:
                     raise hub_base.StopAsked(key)
             self._mine.turn = lock
-            self._update(key, note="the merge fixer ended; its checks run")
+            self._update(key, note="it played on the other computer; it lands next" if note else "the merge fixer ended; its checks run")
 
     def _fixer_pick(self, run: Mapping[str, Any]) -> tuple[str, dict[str, Any]] | None:
         """The account a landing's merge fixer runs on (ticket 344), measured as the queue measures room: the ticket's
