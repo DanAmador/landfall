@@ -37,5 +37,10 @@ export default defineConfig(({ command }) => ({
   build: { chunkSizeWarningLimit: 800, rolldownOptions: { output: { codeSplitting: false } } },
   server: { proxy: { "/api": { target: hub, changeOrigin: true } } },
   // 30 s, not 5: check.py runs these beside a dozen Python test workers, and a file's first render can pass 5 s there
-  test: { environment: "jsdom", setupFiles: ["./src/test-setup.ts"], include: ["src/**/*.test.{ts,tsx}"], testTimeout: 30_000 },
+  test: {
+    environment: "jsdom", setupFiles: ["./src/test-setup.ts"], include: ["src/**/*.test.{ts,tsx}"], testTimeout: 30_000,
+    // 4, not one per core: vitest gives a worker a fixed 60 s to start, and 11 at once beside those Python workers passed
+    // it (2026-12-28, a landing: 33 of 43 files never ran and none failed)
+    maxWorkers: 4,
+  },
 }));
