@@ -165,10 +165,9 @@ def review_hold(a: argparse.Namespace, cmd: Sequence[str], lock: Callable[[str, 
                 unlock: Callable[[str, str], object]) -> int:
     """A review's first available editor, remembered across separate hold processes."""
     import hub_editors
-    import hub_relay
+    import hub_rebuild
     from contextlib import nullcontext
     from types import SimpleNamespace
-    from sbmap import write_atomic
 
     home = hub_git.hub_home()
     repo = os.path.realpath(hub_git.project_root(os.getcwd()))
@@ -183,12 +182,12 @@ def review_hold(a: argparse.Namespace, cmd: Sequence[str], lock: Callable[[str, 
         return 2
     folder = home / "review-editors"
     folder.mkdir(parents=True, exist_ok=True)
-    session = folder / hashlib.sha256(a.by.encode()).hexdigest()
-    chosen = ""
-    if session.exists():
-        saved = session.read_text().splitlines()
-        if len(saved) == 2 and saved[0] == a.review:
-            chosen = saved[1]
+    session = folder / (hashlib.sha256(a.by.encode()).hexdigest() + ".json")
+    try:
+        saved = json.loads(session.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    chosen = str(saved.get("editor") or "") if saved.get("review") == a.review else ""
     args = list(cmd)
     args[0] = os.path.relpath(os.path.abspath(args[0]), repo)
     pictures = list(a.picture or [])
@@ -220,7 +219,7 @@ def review_hold(a: argparse.Namespace, cmd: Sequence[str], lock: Callable[[str, 
         nonlocal chosen
         if not chosen:
             chosen = name
-            write_atomic(session, a.review + "\n" + name)
+            hub_rebuild.write_json(session, {"review": a.review, "editor": name})
 
     def local(words: Sequence[str]) -> int:
         remember("here")
@@ -297,7 +296,6 @@ def review_hold(a: argparse.Namespace, cmd: Sequence[str], lock: Callable[[str, 
         return None, busy if chosen else None
 
     return hub_run.hold(lock, unlock, a.key, a.by, cmd, a.wait, run=local, elsewhere=elsewhere)
-
 
 
 def asker(agent: str | None = None, environ: Mapping[str, str] | None = None) -> tuple[str, bool]:

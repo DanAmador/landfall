@@ -590,7 +590,7 @@ class PlayTest(EditorsCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(outside.read_bytes(), b"picture")
         self.assertFalse(list((self.folder / "Library").glob("sb-review-*")))
-        self.assertEqual(next((self.home / "review-editors").iterdir()).read_text().splitlines()[-1], "laptop")
+        self.assertEqual(json.loads(next((self.home / "review-editors").iterdir()).read_text())["editor"], "laptop")
         self.assertEqual(hub_cli.call(self.port, "/api/state")[1]["locks"], {})
         editors = hub_cli.call(self.port, "/api/devices")[1]["editors"]
         self.assertEqual({e["device"]: e["state"] for e in editors}, {None: "free", "laptop": "free"})
@@ -598,6 +598,10 @@ class PlayTest(EditorsCase):
         editors = hub_cli.call(self.port, "/api/devices")[1]["editors"]
         self.assertEqual(next(e for e in editors if e["device"] == "laptop")["by"], "ticket")
         hub_cli.call(self.port, "/api/unlock", {"key": "unity:sk4te@laptop", "by": "ticket"})
+        # The list had the hub look at the laptop, which starts Claude in laptop-home: let it end before the folder goes.
+        end = time.monotonic() + 60
+        while any(d["looking"] for d in hub_cli.call(self.port, "/api/devices")[1]["devices"]) and time.monotonic() < end:
+            time.sleep(.1)
 
     def test_review_falls_back_to_mac_and_failure_counts_only_here(self):
         self._project()
