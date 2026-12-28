@@ -2420,7 +2420,7 @@ class Hub:
         kept = Hub._kept_by_stop(item)
         for f in ("retry", "digested", "runner", "pid", "pid_start", "result", "base_sha", "first_base", "resume", "stops",
                   "log_start", "fell", "checked", "verdict", "review", "redo", "stop_asked", "fails", "look", "unreviewed",
-                  "done_when_lock", "done_when_changed", "review_hold", "land_n", "finish",
+                  "done_when_lock", "done_when_changed", "review_hold", "land_n", "finish", "machine", "failed_on",
                   "wave_held", "wave_clean", "wave_look", "wave_after"):  # `wave` stays: it is built on the one before again
             item.pop(f, None)
         item.update(state="queued", note="", ended=None, tries=0, started=None, commit=None, **kept)

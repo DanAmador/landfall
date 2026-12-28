@@ -66,6 +66,19 @@ class RecordTest(DevicesCase):
         hub_devices.give(self.home, str(b), None)
         self.assertIsNone(hub_relay.machine_for(self.home, b))
 
+    def test_a_project_is_on_one_list_of_one_device_and_the_list_says_which(self):
+        a = self.repo("a")
+        for host in ("me@one.local", "me@two.local"):
+            hub_devices.add(self.home, host)
+        said = lambda: [(p["device"], p["first"]) for p in self.list(repos=[str(a)])["projects"]]
+        for name, how, want in (("one", "first", ("one", True)), ("two", "first", ("two", True)), ("two", "repos", ("two", False)),
+                                ("one", "first", ("one", True)), (None, "repos", (None, False))):
+            hub_devices.give(self.home, str(a), name, how)
+            self.assertEqual(said(), [want])
+            m = hub_relay.machine_for(self.home, a, "first")
+            self.assertEqual(m and m["name"], name if want[1] else None)
+            self.assertEqual(bool(hub_relay.machine_for(self.home, a)), name is not None and not want[1])
+
     def test_a_device_switched_off_keeps_its_projects_which_run_here_meanwhile(self):
         a = self.repo("a")
         hub_devices.add(self.home, "me@one.local")

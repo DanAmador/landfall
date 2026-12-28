@@ -14,6 +14,7 @@ The phone page shows the same and changes nothing. `GET /api/devices`; `POST /ap
 sbhub.py machines                                             each computer, whether it answers, its projects
 sbhub.py machines set sovereign --host me@sovereign.local --accounts personal
 sbhub.py machines home ~/Code/camino sovereign                its tickets run there from now on (`here`: back)
+sbhub.py machines first ~/Code/camino sovereign               its tickets start there when it can take them, else here
 sbhub.py machines off sovereign                               nothing new starts there (`on`: back)
 sbhub.py machines remove sovereign                            off the list; its projects run here again
 sbhub.py machines editor sovereign ~/Code/camino [commit]     bring the fixed editor folder there to a commit (default: main)
@@ -23,6 +24,14 @@ It writes `$SB_HUB_HOME/machines.json`; the hub reads a change by itself.
 
 **Switched off** (the switch on its line): nothing new starts there, the hub does not contact it, and its projects run
 here until it is on again; they stay its own. What runs there now ends first.
+
+**First there, else here** (`machines first`; `first` beside `repos` in `machines.json`; `machines home <repo> here` ends
+both). A ticket starts there when the computer is switched on, answers, does not rest, runs fewer than 2 tickets, and one of
+its accounts that the queue uses has room. Else it starts here at once, with every account; one pinned to an account not
+signed in there starts here. Only when the hub knows nothing yet (just started, or no question for 5 minutes) does it wait
+the seconds its first question takes. The choice is made with the account (`Supervisor._pick`) and kept on the queue item
+(`machine`). A run that computer failed goes on here from its last commit, costs no try and no stop, and its next try stays
+here also after a restart of the hub (`failed_on`). How many tickets of the project run at once does not change.
 
 **What that computer needs**: an SSH server that takes this computer's key, `git`, `python` (3.8+; `--python` names
 another), and a `claude` signed in on its command line (`claude auth login`; the desktop app's sign-in is its own) and
@@ -49,7 +58,7 @@ Every other write is refused here, not there. A search by meaning that takes ove
 goes on from it. When the ticket's worktree here has changed since, it starts from that instead, and the worker is told
 the commit that holds the rest (`refs/sb/left/` in `~/.sb-relay/repos/`).
 
-**It waits** while the computer does not answer (tried every minute). When a run cannot start there (the key is refused,
+**It waits** (a project under `repos`) while the computer does not answer (tried every minute). When a run cannot start there (the key is refused,
 Claude there is signed out), the computer rests 1 to 10 minutes, the queue says why, and no try is spent; the account
 here stays signed in. A connection lost three times while one ticket ran ends that ticket as failed. Only accounts the
 queue uses tonight are used there.

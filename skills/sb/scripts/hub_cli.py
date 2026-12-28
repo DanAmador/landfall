@@ -1024,7 +1024,8 @@ def cmd_agents(a: argparse.Namespace) -> int:
 
 def cmd_machines(a: argparse.Namespace) -> int:
     """`machines`: each computer, whether it answers, its accounts and projects. `machines set NAME --host H --accounts
-    A,B`; `machines home REPO NAME` (NAME `here`: the hub's own); `machines off|on NAME`; `machines editor NAME REPO
+    A,B`; `machines home REPO NAME` (NAME `here`: the hub's own); `machines first REPO NAME` (there when it can take a
+    ticket at once, else here); `machines off|on NAME`; `machines editor NAME REPO
     [COMMIT]`. Writes machines.json; the hub needs no restart."""
     home = _hub_home()
     if a.action == "editor":
@@ -1041,8 +1042,8 @@ def cmd_machines(a: argparse.Namespace) -> int:
     try:
         if a.action == "set":
             hub_devices.set_device(home, a.name or "", a.host, None if a.accounts is None else a.accounts.split(","), a.python)
-        elif a.action == "home":
-            hub_devices.give(home, a.name or "", None if a.to == "here" else a.to or "")
+        elif a.action in ("home", "first"):
+            hub_devices.give(home, a.name or "", None if a.to == "here" else a.to or "", "first" if a.action == "first" else "repos")
         elif a.action == "remove":
             hub_devices.remove(home, a.name or "")
         elif a.action in ("on", "off"):
@@ -1056,7 +1057,7 @@ def cmd_machines(a: argparse.Namespace) -> int:
             hub_relay._try(e["host"])
         print("{}  {}  {}  accounts: {}  projects: {}".format(
             n, e["host"], "switched off" if e.get("off") else "answers" if hub_relay.answers(e) else "does not answer", ", ".join(e.get("accounts") or ()) or "none",
-            ", ".join(Path(r).name for r in e.get("repos") or ()) or "none"))
+            ", ".join([Path(r).name for r in e.get("repos") or ()] + [Path(r).name + " (first)" for r in e.get("first") or ()]) or "none"))
     if not all_:
         print("every project runs here")
     return 0
@@ -1342,7 +1343,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ("--mode", {"default": "after"}), ("--drain", {"action": "store_true"}), ("--agent", {}),
         ("--role", {"default": "integrator", "choices": hub_state.JOIN_ROLES}))
     add("agents", ("--scan", {"action": "store_true"}), ("--model", {"metavar": "NAME:TIER=MODEL"}))
-    add("machines", ("action", {"nargs": "?", "default": "list", "choices": ("list", "set", "home", "remove", "on", "off", "editor")}), ("name", {"nargs": "?"}),
+    add("machines", ("action", {"nargs": "?", "default": "list", "choices": ("list", "set", "home", "first", "remove", "on", "off", "editor")}), ("name", {"nargs": "?"}),
         ("to", {"nargs": "?"}), ("commit", {"nargs": "?"}), ("--host", {}), ("--accounts", {}), ("--python", {}), ("--folder", {}))
     add("watch", ("--chat", {}), ("--every", {"type": float, "default": 5.0}), ("--timeout", {"type": float}))
     add("integrate", ("key", {}), ("action", {"choices": ("land", "back")}), ("--agent", {}), ("--note", {}))

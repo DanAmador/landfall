@@ -545,6 +545,57 @@ class WhereTest(LightCase):
         self.assertEqual(self.cli("home", str(self.repo), "desktop"), 2)
         self.assertEqual(hub_relay.machines(self.hub.home), {})
 
+    def test_a_first_project_starts_there_when_that_computer_can_take_it_and_else_here_at_once(self):
+        def there(up=True, **fields):
+            item = self.item(repo=str(self.repo), **fields)
+            with mock.patch.object(hub_relay, "answers", return_value=up), mock.patch.object(hub_relay, "_TRYING", set()):
+                return self.pick(item)[0], self.sup.places[item["key"]]
+        self.assertEqual(self.cli("set", "laptop", "--host", "me@laptop.local", "--accounts", "spare"), 0)
+        self.assertEqual(self.cli("first", str(self.repo), "laptop"), 0)
+        self.assertEqual(there(), ("spare", "laptop"))
+        self.assertEqual(there(up=False), ("main", None))  # silent
+        with mock.patch.object(hub_relay, "_HELD", {}):
+            hub_relay.hold("laptop", "Permission denied")
+            self.assertEqual(there(), ("main", None))  # resting
+        self.assertEqual(self.cli("off", "laptop"), 0)
+        with mock.patch.object(hub_relay, "answers", side_effect=AssertionError("asked while switched off")):
+            self.assertEqual(self.pick(self.item(repo=str(self.repo)))[0], "main")
+        self.assertEqual(self.cli("on", "laptop"), 0)
+        self.edit("spare", limited_until=self.clock.t + 900)  # none of its accounts has room
+        self.assertEqual(there(), ("main", None))
+        self.edit("spare", limited_until=None)
+        with mock.patch.object(hub_usage, "pool", return_value=["main"]):  # nor one the queue uses
+            self.assertEqual(there(), ("main", None))
+        self.assertEqual(there(agent="main"), ("main", None))  # pinned to an account not signed in there
+        self.assertEqual(there(agent="spare"), ("spare", "laptop"))
+        self.assertEqual(there(failed_on="laptop"), ("main", None))
+        self.assertEqual(there(resume={"agent": "main", "log": "", "why": ""}), ("main", None))  # its work is in the checkout
+        self.assertEqual(there(kind="job"), ("main", None))
+        run = lambda n, **f: self.item("repo/one#{}".format(n), state="running", machine="laptop", **f)
+        with self.hub._lock:
+            items = self.hub._data["queue"]["items"]
+            items += [run(2), run(3, integrate={"log": "x"}), run(4, runner="chat")]
+        self.assertEqual(there(), ("spare", "laptop"))  # one runs there: a stage on main and a chat are here
+        with self.hub._lock:
+            items.append(run(5))
+        self.assertEqual(there(), ("main", None))
+        with self.hub._lock:
+            items.clear()
+        self.assertEqual(self.cli("home", str(self.repo), "here"), 0)
+        self.assertEqual(there(), ("main", None))
+
+    def test_a_first_project_waits_only_for_the_first_word_of_its_computer(self):
+        self.cli("set", "laptop", "--host", "me@laptop.local", "--accounts", "spare")
+        self.cli("first", str(self.repo), "laptop")
+        item = self.item(repo=str(self.repo))
+        with mock.patch.object(hub_relay, "_ANSWERS", {}), mock.patch.object(hub_relay, "_TRYING", set()), \
+                mock.patch.object(hub_relay, "_try"):  # a hub that just started: asked, and no word yet
+            self.assertEqual(self.pick(item), (None, "waits: the hub asks laptop whether it is on"))
+            hub_relay._ANSWERS["me@laptop.local"] = (time.monotonic(), False)
+            self.assertEqual(self.pick(item)[0], "main")
+            hub_relay._ANSWERS["me@laptop.local"] = (time.monotonic(), True)
+            self.assertEqual((self.pick(item)[0], self.sup.places[item["key"]]), ("spare", "laptop"))
+
     def test_an_old_answer_is_no_answer(self):
         with mock.patch.object(hub_relay, "_ANSWERS", {"h": (time.monotonic() - 7200, True), "n": (time.monotonic(), True)}), \
                 mock.patch.object(hub_relay, "_try"):
@@ -639,6 +690,99 @@ class QueueTest(RunnerCase):
             self.until(lambda: self.state_of("repo/one#1") == "queued" and "Permission denied" in (self.items()["repo/one#1"].get("note") or ""))
             it = self.items()["repo/one#1"]
             self.assertEqual((it.get("tries") or 0, it.get("stops") or 0, len(self.launched)), (0, 0, 1), it)
+
+
+class FirstTest(RunnerCase):
+    """A project given to a computer `first`: its tickets start there, and here when it cannot take them."""
+    MAPS = (("repo/one", "repoA", ("A", "one/"), ("B", "two/"), ("C", "three/")),)
+
+    def setUp(self):
+        super().setUp()
+        self.hub.home.mkdir(exist_ok=True)
+        self.repo = self.repos["repo/one"]
+        sh("git", "config", "sb.parallel", "3", cwd=self.repo)
+        hub_relay.config(self.hub.home).write_text(json.dumps({"laptop": {
+            "host": "me@laptop", "accounts": ["main"], "first": [str(self.repo)], "command": THERE,
+            "home": str(self.root / "there")}}))
+        now = self.clock.t
+        with self.hub._lock:  # both accounts with room for several runs
+            self.hub._data["queue"]["agents"] = ["main", "spare"]
+            for inst in self.hub._data["installed"].values():
+                inst["usage"] = {"five_hour": 0.1, "seven_day": 0.1, "five_hour_resets": now + 9000,
+                                 "seven_day_resets": now + 90000, "at": now}
+                inst["costs"] = {"sonnet": {"avg": 0.05, "n": 1}}
+        for p in (mock.patch.object(hub_relay, "answers", return_value=True), mock.patch.object(hub_relay, "_HELD", {})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def machine_of(self, key):
+        """The computer its newest run was started on, as the job file the relay runs from says; None: this one."""
+        return (hub_relay.carried(self.items()[key]["log"]) or {}).get("name")
+
+    def test_two_tickets_start_there_and_the_next_here(self):
+        self.mode = "hang"
+        self.only(1, 2, 3)
+        self.until(lambda: len(self.launched) == 3)
+        keys = ["repo/one#{}".format(n) for n in (1, 2, 3)]
+        self.assertEqual([self.machine_of(k) for k in keys], ["laptop", "laptop", None])
+        self.assertEqual([self.items()[k]["machine"] for k in keys], ["laptop", "laptop", None])
+
+    def works_there(self):
+        """Ticket 1 on the laptop, its first commit here already, its worker still at work: (its item, the pid of the
+        connection)."""
+        self.modes["repo/one#1"] = "work-hang"
+        self.only(1)
+        self.until(lambda: self.launched)
+        it = self.items()["repo/one#1"]
+        self.assertEqual(self.machine_of("repo/one#1"), "laptop")
+        self.until(lambda: (Path(it["tree"]) / "kept-commit.txt").exists(), LONG)
+        self.modes.clear()
+        return it, int(sh("pgrep", "-P", str(it["pid"])).split()[0])
+
+    def went_on_here(self):
+        self.until(lambda: len(self.launched) == 2, LONG)
+        self.assertIsNone(self.machine_of("repo/one#1"))
+        self.until(lambda: self.state_of("repo/one#1") == "done")
+        it = self.items()["repo/one#1"]
+        self.assertEqual((it.get("tries") or 0, it.get("stops") or 0), (0, 0), it)
+        self.assertEqual(len(self.launched), 2)
+        self.assertIn("kept-commit.txt", sh("git", "ls-files", cwd=self.repo).split())  # its commit there landed too
+
+    def restart(self):
+        """A hub started again on the same home: it knows nothing of a computer that rests."""
+        self.sup.stop()
+        hub_relay._HELD.clear()
+        installed = self.hub._data["installed"]
+        self.hub = sbhub.Hub(self.hub.home, now=self.clock, launcher=self.launcher)
+        with self.hub._lock:
+            self.hub._data["installed"] = installed
+        self.sup = sbhub.Supervisor(self.hub, port=4321)
+        self.sup.probe, self.sup.close_off = self.probe, False
+        self.addCleanup(self.sup.stop)
+
+    def test_a_run_cut_off_there_goes_on_here_from_its_last_commit(self):
+        _, link = self.works_there()
+        os.kill(link, signal.SIGKILL)
+        self.went_on_here()
+
+    def test_a_run_cut_off_there_goes_on_here_also_after_a_restart_of_the_hub(self):
+        _, link = self.works_there()
+        self.hub.queue_pause(True)  # so that the failed run waits in the queue
+        os.kill(link, signal.SIGKILL)
+        self.until(lambda: self.state_of("repo/one#1") == "queued", LONG)
+        self.restart()
+        self.hub.queue_pause(False)
+        self.went_on_here()
+
+    def test_a_run_cut_off_there_while_the_hub_was_down_goes_on_here(self):
+        it, link = self.works_there()
+        run = self.sup.procs["repo/one#1"]["p"]
+        self.sup.procs.clear()  # the hub is gone, the run's own process goes on
+        os.kill(link, signal.SIGKILL)
+        run.wait(LONG)
+        self.assertTrue(hub_relay.lost(Path(it["log"]).read_text()))
+        self.restart()
+        self.went_on_here()
 
 
 if __name__ == "__main__":

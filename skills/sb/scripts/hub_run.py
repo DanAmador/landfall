@@ -981,9 +981,12 @@ class TicketRun:
             except (OSError, ValueError, subprocess.SubprocessError):
                 rows = []
             redo = {**redo, "around": sbqueue.around(t, rows, _plain_words(t))}
-        machine = hub_relay.machine_for(self.hub.home, t["repo"]) if tree else None  # another computer runs it
+        machine = None  # another computer runs it: the one the queue picked with its account (Supervisor._pick), not asked again
+        if tree:
+            machine = hub_relay.machine(self.hub.home, item["machine"]) if "machine" in item else hub_relay.machine_for(
+                self.hub.home, t["repo"])
         if machine and name not in (machine.get("accounts") or ()):
-            machine = None  # switched on after its account was picked for here: this run stays here
+            machine = None  # its account was picked for here, or left that computer since: this run stays here
         if machine:
             sid = None  # its sessions stay there, and one from here does not exist there
         elif asked and asked.get("session"):  # the session that asked (ticket 134), in the worktree it asked in
@@ -1327,8 +1330,11 @@ class TicketRun:
         if stop is None:
             return None
         run["stopped"] = True
-        # a run its computer never started cost nothing: the computer rests (hub_relay.hold), and no stop is counted
-        stops = (item.get("stops") or 0) + (0 if stop["kind"] == "machine" and not stop.get("ran") else 1)
+        # a run its computer never started cost nothing: the computer rests (hub_relay.hold), and no stop is counted; nor
+        # is one of a `first` project, whose next try is on this computer
+        free = stop["kind"] == "machine" and (not stop.get("ran") or os.path.realpath(run["t"]["repo"]) in hub_relay.given(
+            hub_relay.carried(run["log"]) or {}, "first"))
+        stops = (item.get("stops") or 0) + (0 if free else 1)
         until = stop["until"]
         why = STOP_WHY[stop["kind"]] + (" ({}: {})".format(stop.get("machine"), stop.get("why")) if stop["kind"] == "machine" else "")
         if stops >= hub_usage.STOPS_MAX:  # something keeps cutting it off: the owner looks rather than the queue looping

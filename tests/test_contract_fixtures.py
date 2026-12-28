@@ -239,6 +239,10 @@ class ContractFixturesTest(unittest.TestCase):
             self.assertEqual((d["name"], d["state"]), ("laptop", "new"))
             moved = self.record("devices-home", "/api/devices/home", {"repo": str(self.repo), "name": "laptop"})
             self.assertEqual([p["device"] for p in moved["projects"] if p["path"] == str(self.repo)], ["laptop"])
+            hub_devices.give(self.hub.home, str(self.repo), "laptop", "first")  # `sbhub.py machines first`
+            said = self.record("devices-first", "/api/devices")
+            self.assertEqual([(p["device"], p["first"]) for p in said["projects"] if p["path"] == str(self.repo)], [("laptop", True)])
+            hub_devices.give(self.hub.home, str(self.repo), "laptop")
             [d] = self.record("devices-switch", "/api/devices/switch", {"name": "laptop", "on": False})["devices"]
             self.assertFalse(d["on"])
             self.record("devices-switch-refused", "/api/devices/switch", {"name": "laptop", "on": "no"}, 400)

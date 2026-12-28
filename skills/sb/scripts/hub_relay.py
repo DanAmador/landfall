@@ -7,7 +7,8 @@
 
 `host` is what `ssh` takes; `accounts` the hub's names of the Claude accounts signed in on that computer (its runs count
 on them here); `python` its Python (default `python`). Edit it by hand or with `sbhub.py machines`; the hub reads it
-again when it changes. A project on no computer's list runs here, as ever.
+again when it changes. A project on no computer's list runs here, as ever. `first`, a second list beside `repos`: such a
+project's ticket starts there when that computer can take it at once, and here when it cannot (Supervisor._pick).
 
 A relayed ticket is started like any other: the hub makes its worktree here and starts one process. That process is
 `hub_relay.py run <job file>`, which hands the ticket's commit to the computer over SSH, prints what the worker there
@@ -50,6 +51,7 @@ RELAYED_ENV = ("SB_HUB_AGENT", "SB_HUB_PARENT", "CLAUDE_CODE_DISABLE_BUNDLED_SKI
 LOST = "relay_lost"  # the log line of a run its computer failed
 ANSWER_STALE = 300  # seconds after which an old answer says nothing: the computer may sleep by now
 HOLDS = (60, 120, 300, 600)  # seconds a computer rests after each failure in a row
+FIRST_MAX = 2  # tickets one computer runs at once before a `first` project's next one starts here
 ASKED_MAX = 32  # vault questions of one run open at once
 ANSWER_EVERY = 60  # seconds a computer's answer holds
 NOTE = """
@@ -99,16 +101,24 @@ def machines(home: str | os.PathLike[str]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def machine_for(home: str | os.PathLike[str], repo: str | os.PathLike[str] | None) -> dict[str, Any] | None:
-    """The computer `repo`'s tickets run on, its entry with its `name`; None: this one, also while the owner has that
-    computer switched off (`off`, hub_devices.switch)."""
+def given(entry: Mapping[str, Any], how: str) -> list[str]:
+    """The project folders, resolved, on a computer's list `how`: `repos` (they run there) or `first` (there when it can)."""
+    return [os.path.realpath(os.path.expanduser(str(r))) for r in entry.get(how) or ()]
+
+
+def machine_for(home: str | os.PathLike[str], repo: str | os.PathLike[str] | None, how: str = "repos") -> dict[str, Any] | None:
+    """The computer that has `repo` on its list `how` (given), its entry with its `name`; None: this one, also while the
+    owner has that computer switched off (`off`, hub_devices.switch)."""
     if not repo:
         return None
     want = os.path.realpath(repo)
-    for name, e in machines(home).items():
-        if not e.get("off") and any(os.path.realpath(os.path.expanduser(str(r))) == want for r in e.get("repos") or ()):
-            return {**e, "name": name}
-    return None
+    return next((m for m in (machine(home, n) for n in machines(home)) if m and want in given(m, how)), None)
+
+
+def machine(home: str | os.PathLike[str], name: str | None) -> dict[str, Any] | None:
+    """The entry of the computer `name`, with its name; None when it is off the list or switched off."""
+    e = machines(home).get(name or "")
+    return {**e, "name": name} if e and not e.get("off") else None
 
 
 def _try(host: str) -> None:
@@ -135,6 +145,13 @@ def answers(machine: Mapping[str, Any]) -> bool:
             _TRYING.add(host)
             threading.Thread(target=_try, args=(host,), daemon=True).start()
     return up and time.monotonic() - at < ANSWER_STALE
+
+
+def asking(machine: Mapping[str, Any]) -> bool:
+    """Whether nothing is known yet: its first try, or the first in a long while, is still under way (seconds)."""
+    host = str(machine["host"])
+    with _LOCK:
+        return host in _TRYING and time.monotonic() - _ANSWERS.get(host, (float("-inf"), False))[0] >= ANSWER_STALE
 
 
 def hold(name: str, why: str) -> int:

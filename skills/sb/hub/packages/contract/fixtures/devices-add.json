@@ -21,6 +21,7 @@
     "projects": [
       {
         "device": null,
+        "first": false,
         "name": "repo",
         "path": "/fixture/repo",
         "why_not": null

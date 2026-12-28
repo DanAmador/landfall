@@ -407,6 +407,10 @@ const itemFields = {
   stop_asked: z.strictObject({ reason: z.string(), at: Seconds, wrap_up: z.union([Seconds, z.literal(false)]).optional() }).optional(),
   /** Why it started off its pinned account (that account was at a limit, signed out or gone). */
   fell: z.string().optional(),
+  /** The other computer its newest run was started on; null: the hub's own. */
+  machine: z.string().nullable().optional(),
+  /** The computer that failed its last run: its next try stays off it when its project only prefers that computer. */
+  failed_on: z.string().optional(),
   /** How many actions the worker's hook refused so far, and the last few; absent until the first refusal. */
   refused: z.number().int().optional(),
   refused_lines: z.array(z.string()).optional(),
@@ -1636,8 +1640,17 @@ export const Device = z.strictObject({
   claude: z.string().nullable(),
 });
 export type Device = z.infer<typeof Device>;
-/** A project, the device its tickets run on (null: this computer), and why it cannot leave this one. */
-export const DeviceProject = z.strictObject({ path: z.string(), name: z.string(), device: z.string().nullable(), why_not: z.string().nullable() });
+/**
+ * A project, the device its tickets run on (null: this computer), and why it cannot leave this one. first: they start on
+ * `device` when it can take them at once, else on this computer. The hub always sends it; the page fills in rows without.
+ */
+export const DeviceProject = z.strictObject({
+  path: z.string(),
+  name: z.string(),
+  device: z.string().nullable(),
+  first: z.boolean().optional(),
+  why_not: z.string().nullable(),
+});
 export type DeviceProject = z.infer<typeof DeviceProject>;
 /** GET /api/devices, and every POST under it. here: this computer's name; key: its public SSH key. */
 export const DevicesAnswer = z.strictObject({

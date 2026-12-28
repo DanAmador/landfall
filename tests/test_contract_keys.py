@@ -512,6 +512,8 @@ SAMPLES = {
     "sweep": True,  # hub_state queue_sweep: the Land and explain job (ticket 385)
     "after_land": ["repo/one#1"],  # hub_state queue_sweep: the landings that job waits for
     "fell": "its pinned account was at its limit",  # hub_supervisor: started off its pinned account
+    "machine": "laptop",  # hub_supervisor: the other computer its run was started on
+    "failed_on": "laptop",  # hub_supervisor: that computer failed its last run
     "not_on": ["main"],  # hub_supervisor: its last try on main left its work unsaved (ticket 270)
     "unreviewed": "the review could not start: no agent",  # hub_cli: landed, review could not start
     "result": "failed",

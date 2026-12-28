@@ -128,8 +128,9 @@ def switch(home: str | os.PathLike[str], name: str, on: bool) -> None:
         save(home, all_)
 
 
-def give(home: str | os.PathLike[str], repo: str, name: str | None) -> str:
-    """Run a project's tickets on the computer `name` from now on (None: here). The project's folder, resolved."""
+def give(home: str | os.PathLike[str], repo: str, name: str | None, how: str = "repos") -> str:
+    """Run a project's tickets on the computer `name` from now on (None: here); `how` `first`: there when it can take one
+    at once, else here (hub_relay.given). It ends what was said before, either way. The project's folder, resolved."""
     path = os.path.realpath(os.path.expanduser(repo))
     if not repo.strip() or not (Path(path) / ".git").exists():
         raise ValueError("{} is no project folder with git in it".format(repo or "that"))
@@ -141,8 +142,11 @@ def give(home: str | os.PathLike[str], repo: str, name: str | None) -> str:
         if why:
             raise ValueError("{} stays here: {}".format(Path(path).name, why))
         for n, e in all_.items():
-            e["repos"] = [r for r in e.get("repos") or [] if os.path.realpath(os.path.expanduser(r)) != path] + (
-                [path] if n == name else [])
+            for k in ("repos", "first"):
+                e[k] = [r for r, at in zip(e.get(k) or [], hub_relay.given(e, k)) if at != path] + (
+                    [path] if n == name and k == how else [])
+            if not e["first"]:
+                del e["first"]
         save(home, all_)
     return path
 
@@ -290,7 +294,7 @@ def listing(home: str | os.PathLike[str], installed: Mapping[str, Mapping[str, A
         there = hub_relay.carried(i["log"]) if i.get("state") == "running" and i.get("log") else None
         if there:
             running[str(there.get("name"))] = running.get(str(there.get("name")), 0) + 1
-    out, home_of = [], {}
+    out, home_of, first = [], {}, set()
     for name, e in all_.items():
         host = str(e["host"])
         with _LOCK:
@@ -300,8 +304,12 @@ def listing(home: str | os.PathLike[str], installed: Mapping[str, Mapping[str, A
         with _LOCK:
             busy = host in _LOOKING
         why = hub_relay.held(name)
-        its = [os.path.realpath(os.path.expanduser(str(r))) for r in e.get("repos") or ()]
-        home_of.update({r: name for r in its})
+        for r in hub_relay.given(e, "first"):
+            home_of[r] = name
+            first.add(r)
+        for r in hub_relay.given(e, "repos"):  # on both lists by hand: `repos` counts, as in Supervisor._pick
+            home_of[r] = name
+            first.discard(r)
         d = was or {"state": "new", "words": "Not looked at yet.", "fix": None, "where": None, "at": None}
         if why and d["state"] == "ready":
             d = {**d, "state": "resting", "words": "Its last run failed there, so it rests for up to 10 minutes: " + why}
@@ -309,7 +317,7 @@ def listing(home: str | os.PathLike[str], installed: Mapping[str, Mapping[str, A
                     "fix": d["fix"], "where": d["where"], "looking": busy, "at": d["at"], "running": running.get(name, 0),
                     "claude": str((d.get("facts") or {}).get("claude") or "").split(" ")[0] or None})
     known = {os.path.realpath(os.path.expanduser(r)) for r in repos if r} | set(home_of)
-    projects = [{"path": p, "name": Path(p).name, "device": home_of.get(p), "why_not": hub_relay.why_not(p)}
+    projects = [{"path": p, "name": Path(p).name, "device": home_of.get(p), "first": p in first, "why_not": hub_relay.why_not(p)}
                 for p in known if (Path(p) / ".git").exists()]
     return {"devices": out, "projects": sorted(projects, key=lambda p: (p["name"].lower(), p["path"])),
             "here": socket.gethostname().split(".")[0], "key": key()}

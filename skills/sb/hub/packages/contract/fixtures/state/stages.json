@@ -78,6 +78,7 @@
     "layer": null,
     "log": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one/1.log",
     "log_start": 0,
+    "machine": null,
     "map": "repo/one",
     "map_title": "repo/one",
     "model": "sonnet",

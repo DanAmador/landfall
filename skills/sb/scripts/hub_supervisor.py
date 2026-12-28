@@ -188,6 +188,7 @@ class Supervisor:
         self.runner = hub_run.TicketRun(hub, self.port, limit, stopping=lambda: self.stopped)  # every ticket's try runs here
         self.runner.backed_out = self._backed_out  # pyright: ignore[reportAttributeAccessIssue]  # TicketRun (hub_run, untyped) declares no backed_out hook: it is set here
         self.fell: dict[str, str] = {}  # key -> why a pinned item starts off its account, in the pool (start note)
+        self.places: dict[str, str | None] = {}  # key -> the other computer the last _pick of it chose, None: this one
         self.probe = probe or hub_usage.probe_usage  # (agent entry, cwd) -> its output; tests hand in their own
         self.probe_async, self.probing = True, []  # probes run in their own thread (tests may run them inline)
         self.codex_usage = os.environ.get("SB_HUB_CODEX_USAGE") != "0"  # read Codex accounts' session files
@@ -1773,6 +1774,12 @@ class Supervisor:
             threading.Thread(target=hub_http.notify, daemon=True, args=("sb hub: needs you", "{}: {}".format(
                 stop["machine"], stop["why"]))).start()
 
+    @staticmethod
+    def _failed_on(stop: Mapping[str, Any] | None) -> dict[str, str]:
+        """{"failed_on": name} for a run its computer failed, else {}: its next try stays off that one when its project
+        only prefers it (_first_there), also once the hub restarted and the computer's rest (hub_relay.hold) is forgotten."""
+        return {"failed_on": str(stop["machine"])} if stop and stop["kind"] == "machine" else {}
+
     def _apply(self, item: Item, res: Result, judged: bool = True) -> None:
         """Put a TicketRun result (or a job's stop) on the queue: the item ends, or goes back to the front of the
         queue (a retry on another model, or a stop at a limit or a logout); three failures of one class in a row
@@ -1789,7 +1796,8 @@ class Supervisor:
             return
         if state == "stopped":  # a stop keeps its session to go on with; a resume that failed (`fresh`) drops it
             stop = res.get("stop")
-            more = {"resume": {"agent": stop["agent"], "log": res["log"], "why": hub_run.STOP_WHY[stop["kind"]]}} if stop else {}
+            more = {"resume": {"agent": stop["agent"], "log": res["log"], "why": hub_run.STOP_WHY[stop["kind"]]},
+                    **self._failed_on(stop)} if stop else {}
             self._update(key, front=True, drop=("session", "session_dir") if res.get("fresh") else (), state="queued",
                          pid=None, pid_start=None, started=None, stops=res["stops"], note=res["note"], **more)
             return
@@ -2091,6 +2099,13 @@ class Supervisor:
                                        "tree": item.get("tree"), "branch": item.get("branch"), "folder": item.get("run")}
             self._update(item["key"], note="running on {}, started before the hub restarted".format(hub_usage.agent_of(item)))
             return
+        stop = hub_run.stop_of({"log": item["log"], "start": item.get("log_start") or 0, "agent": item.get("runner")},
+                               self.hub.now()) if item.get("machine") and item.get("log") and not item.get("integrate") else None
+        failed = self._failed_on(stop)  # its computer failed it while the hub was down, or as it stopped
+        if stop and failed:
+            self._agent_stopped(stop)
+            self._update(item["key"], **failed)
+            item = {**item, **failed}
         if item.get("bundle") and item.get("base_sha"):  # never started again: its commits are judged as they are
             self._finish_bundle(item, self._bundle_run(item), False, cut="the hub stopped while it ran")
             return
@@ -2110,7 +2125,7 @@ class Supervisor:
         from now on."""
         it = {**hub_state.Hub._item(k), "state": state, "note": note,
               "from_bundle": name or (bundled.get("bundle") or {}).get("name") or bundled.get("from_bundle") or "bundle"}
-        for f in ("night", "by", "agent"):
+        for f in ("night", "by", "agent", "failed_on"):
             if bundled.get(f) is not None:
                 it[f] = bundled[f]
         it.update(fields)
@@ -2204,7 +2219,8 @@ class Supervisor:
             b.update(done=[], cut=cut or (hub_usage.ran_past(self.limit) if over else "{} stopped {}".format(
                 run.get("agent"), hub_run.STOP_WHY[stop["kind"]]) if stop else None), total=self._spend_of(item, run),
                      session=self._session_of(item, run))
-            self._update(key, bundle=b)
+            item = {**item, **self._failed_on(stop)}  # each of its tickets keeps it (_single)
+            self._update(key, bundle=b, **self._failed_on(stop))
         tree, base = run.get("tree"), run.get("base")
         inst = run.get("inst") or self.hub._data["installed"].get(run.get("agent") or "") or {}
         if tree and not (over or cut) and Path(tree).is_dir() and hub_agents.driver_for(inst).hub_commits(inst):
@@ -3588,13 +3604,15 @@ class Supervisor:
         account is only busy or short of room for the item, and falls back to the rest of the pool (the reason is
         kept in self.fell for the start note) only when the account is gone, signed out, at a limit or past a usage gate.
         A repo's own accounts (queue["repo_agents"], ticket 371) narrow the pool for its tickets, never a pin, a job or
-        a pass on main; when none of them can take the ticket, why names them."""
+        a pass on main; when none of them can take the ticket, why names them.
+        Which computer it runs on is chosen here too, kept in self.places until its start puts it on the item (`machine`)."""
         model = item.get("model") if item.get("tries") or item["kind"] == "job" else item.get("model") or (t or {}).get("tier")
-        names, whys, busy = hub_usage.pool(q), [], False
+        names = hub_usage.pool(q)
         pin = item.get("agent")
         repo = item.get("repo") or (t or {}).get("repo")
         own = [] if item["kind"] == "job" or item.get("integrate_only") else (q.get("repo_agents") or {}).get(str(repo)) or []
         self.fell.pop(item["key"], None)
+        self.places[item["key"]] = None
         if item.get("integrate_only"):  # a pass on main is an integrator: only an agent that can run one (ticket 257)
             names = [n for n in names if hub_agents.can_integrate(self.hub._data["installed"].get(n))]
             if pin and pin not in names:
@@ -3619,6 +3637,38 @@ class Supervisor:
             if not names and not pin and not own:
                 return None, None, "waits: the queue's accounts leave out {}, which {} is signed in to".format(
                     ", ".join(its), there["name"])
+            self.places[item["key"]] = there["name"]
+        elif first := self._first_there(q, item, repo):  # there when it can take it now, else here at once
+            its = [n for n in names if n in (first.get("accounts") or ())]
+            if not pin or pin in (first.get("accounts") or ()):
+                got = self._pick_of(item, model, its, pin, own, repo, first, load, now)
+                if got[0] and hub_relay.answers(first):
+                    self.places[item["key"]] = first["name"]
+                    return got
+                self.fell.pop(item["key"], None)
+                if got[0] and hub_relay.asking(first):  # seconds, after a start of the hub or a quiet time
+                    return None, None, "waits: the hub asks {} whether it is on".format(first["name"])
+        return self._pick_of(item, model, names, pin, own, repo, there, load, now)
+
+    def _first_there(self, q: Mapping[str, Any], item: Item, repo: str | None) -> dict[str, Any] | None:
+        """The computer a ticket of a `first` project (hub_relay.given) may start on now, before its accounts and whether
+        it answers are looked at; None: it starts here."""
+        if item["kind"] == "job" or item.get("integrate_only") or item.get("failed_on"):  # that computer failed its last run
+            return None
+        if (item.get("resume") or item.get("asks")) and not item.get("tree"):
+            return None  # its last try's work is in the checkout here
+        m = hub_relay.machine_for(self.hub.home, repo, "first")
+        if m is None or hub_relay.held(m["name"]):
+            return None
+        there = [i for i in q["items"] if i["state"] == "running" and i.get("machine") == m["name"] and not i.get("integrate")
+                 and i.get("runner") != hub_state.CHAT_RUNNER]
+        return m if len(there) < hub_relay.FIRST_MAX else None
+
+    def _pick_of(self, item: Item, model: str | None, names: list[str], pin: str | None, own: Sequence[str], repo: str | None,
+                 there: Mapping[str, Any] | None, load: Mapping[str, Sequence[float]],
+                 now: float) -> tuple[str | None, dict[str, Any] | None, Any]:
+        """_pick's answer once the computer is known (`there`, None: this one): the best of `names`, the pin first."""
+        whys, busy = [], False
         off = set(item.get("not_on") or ())  # accounts that left its work unsaved: never given it again (ticket 270)
         left_on = pin if pin in off else None
         if off:
@@ -4084,8 +4134,7 @@ class Supervisor:
                         item.get("from_bundle") and item.get("tree") and item.get("branch")) or (
                         (item.get("resume") or item.get("tries") or item.get("asks")) and item.get("branch") and Path(
                             str(item.get("tree") or "/dev/null")).is_dir()) or (
-                        hub_agents.driver_for(inst).needs_worktree(inst or {})) or hub_relay.machine_for(
-                        self.hub.home, (t or {}).get("repo")):  # its own worktree; a later
+                        hub_agents.driver_for(inst).needs_worktree(inst or {})) or self.places.get(item["key"]):  # its own worktree; a later
                     # try keeps it, and so does one a chat left, which goes on from the chat's work, and a bundle's
                     # ticket that failed, which goes on from its commit, and one the owner sent on
                     # with Finish it from its kept worktree, and any later try whose worktree is there (it holds the
@@ -4100,7 +4149,8 @@ class Supervisor:
                         item["wave_after"] = prior["tree"]
                 else:
                     tree, branch, paths = None, None, None
-                item.update(state="running", runner=name, repo=t["repo"], map=t["map"], title=t["title"],  # pyright: ignore[reportOptionalSubscript]  # t is set here: a ticket with no row was skipped above
+                item.pop("failed_on", None)  # it kept this one try off that computer
+                item.update(state="running", runner=name, machine=self.places.get(item["key"]), repo=t["repo"], map=t["map"], title=t["title"],  # pyright: ignore[reportOptionalSubscript]  # t is set here: a ticket with no row was skipped above
                             model=model, started=now, ended=None, note="starting", **self._fell_of(item), tree=tree, branch=branch,
                             paths=paths, layer=layer, **hub_run.frozen_of(t))
                 take(name, need)
