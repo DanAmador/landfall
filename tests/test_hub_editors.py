@@ -961,23 +961,38 @@ class FollowTest(LandingCase):
         (self.folder / ".git" / "info" / "attributes").unlink()
         reached.unlink()
         self.reach(THERE)
-        hub_editors.recover_elsewhere(self.home, self.hub.unlock)  # Unity is idle: the turn is free again
-        for commit in (new, self.at()):  # neither the version it was on its way to nor the one it still names
-            said = self.play(commit)
-            self.assertEqual(said["status"], "not played", said)
-            self.assertIn("unusable", said["reason"])
-        self.assertNotIn("played", self.builds())
-
-        # The hub ended in that same moment: its record still says the copy is on its way.
-        os.replace(str(self.home / "editor-copies.json.then"), str(self.home / "editor-copies.json"))
-        self.restart()
-        self.assertEqual(self.row()["copying"], new)
         # A minute goes by over there: Git's own lock, left by the cut, is no longer fresh.
         mark = Path(str(self.folder) + ".sb-editor-unusable")
         said, lock = json.loads(mark.read_text()), self.folder / ".git" / "index.lock"
         self.assertTrue(lock.exists())
         mark.write_text(json.dumps({**said, "at": said["at"] - 60}))
         os.utime(lock, (lock.stat().st_mtime - 60,) * 2)
+        missing = self.folder / "README.md"
+        missing.unlink()  # a file in the index that mend would restore
+        (self.folder / "busy").touch()
+        hub_editors.recover_elsewhere(self.home, self.hub.unlock)
+        self.assertTrue(lock.exists())
+        self.assertFalse(missing.exists())
+        (self.folder / "busy").unlink()
+        hub_editors.recover_elsewhere(self.home, self.hub.unlock)  # Unity is idle: the turn is free again
+        for commit in (new, self.at()):  # neither the version it was on its way to nor the one it still names
+            said = self.play(commit)
+            self.assertEqual(said["status"], "not played", said)
+            self.assertIn("unusable", said["reason"])
+        self.assertNotIn("played", self.builds())
+        self.assertTrue(lock.exists())
+        self.assertFalse(missing.exists())
+
+        # The hub ended in that same moment: its record still says the copy is on its way.
+        os.replace(str(self.home / "editor-copies.json.then"), str(self.home / "editor-copies.json"))
+        self.restart()
+        self.assertEqual(self.row()["copying"], new)
+        (self.folder / "busy").touch()
+        self.ticks()
+        self.assertTrue(lock.exists())
+        self.assertFalse(missing.exists())
+        (self.folder / "busy").unlink()
+        self.clock.t += self.sup.copies.AGAIN
         self.copied()
         self.assertEqual(sh("git", "status", "--porcelain", cwd=self.folder), "")
         self.assertFalse(mark.exists())
@@ -1056,6 +1071,11 @@ class FollowTest(LandingCase):
         hub_devices.switch(self.home, "laptop", True)
         self.copied()
         builds = len(self.builds())
+        hub_devices.switch(self.home, "laptop", False)
+        self.ticks()
+        hub_devices.switch(self.home, "laptop", True)
+        self.copied()
+        self.assertEqual(len(self.builds()), builds)  # clean, already compiled at main
         # Main did not change while it was off, but the owner did there: it is looked at, whatever the record says.
         hub_devices.switch(self.home, "laptop", False)
         self.ticks()
@@ -1065,6 +1085,23 @@ class FollowTest(LandingCase):
         self.assertEqual((self.folder / "README.md").read_text(), "x\n")
         self.assertIn("README.md", self.row()["kept"][0])
         self.assertEqual(len(self.builds()), builds + 1)
+
+    def test_copy_and_play_record_the_version_before_releasing_the_turn(self):
+        self.copied()
+        old = self.main()
+        new = self.commit("one/a.txt", "new\n")
+        recorded = []
+        unlock = self.hub.unlock
+
+        def observe(key, by):
+            recorded.append((self.at(), self.row()["commit"], self.row()["copying"], self.row()["usable"]))
+            return unlock(key, by)
+
+        with mock.patch.object(self.hub, "unlock", side_effect=observe):
+            self.copied()
+            self.assertEqual(self.play(old)["status"], "played")
+            self.copied()
+        self.assertEqual(recorded, [(new, new, None, True), (old, old, None, True), (new, new, None, True)])
 
     def test_a_ticket_waiting_to_play_there_goes_before_a_copy(self):
         self.copied()

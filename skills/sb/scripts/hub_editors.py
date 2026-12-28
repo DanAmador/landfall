@@ -377,8 +377,6 @@ def main(stdin, out):
     reservation = guard(folder)
     AT["folder"] = folder
     was = marked(folder)
-    if was and was.get("phase") == "moving" and head_of(folder):
-        mend(folder, was)
     if settings and was and not req.get("copy") and not req.get("recover"):
         if was.get("phase") != "built":
             raise RuntimeError("the folder is unusable: an update to {} did not finish; the next copy of main repairs it"
@@ -395,6 +393,10 @@ def main(stdin, out):
     busy = why_in_use(folder)
     if busy:
         raise RuntimeError("{} is in use: {}; nothing there was moved".format(folder.as_posix(), busy))
+    if was and was.get("phase") == "moving" and head_of(folder):
+        if not settings:
+            raise RuntimeError("the folder is unusable: the next copy of main repairs it after checking the editor is idle")
+        mend(folder, was)
     exists = (folder / ".git").exists()
     have = []
     has_commit = False
@@ -445,7 +447,7 @@ def main(stdin, out):
     leave = (settings or req).get("leave") or []
     # `known`: the hub saw this very commit finish here, so with nothing changed since there is nothing to do.
     if req.get("copy") and req.get("known") and head == commit and not was and not edits(folder) and not new_files(folder, leave)[0]:
-        reply(out, {"ok": True, "folder": folder.as_posix(), "commit": commit, "status": "copied"})
+        reply(out, {"ok": True, "folder": folder.as_posix(), "commit": commit, "patch": None, "kept": None, "status": "copied"})
         return
     stamp, place = kept_place(folder)
     if settings and settings.get("before_update"):
@@ -764,7 +766,12 @@ def _turn(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str],
         temp.write_text(json.dumps(record), encoding="utf-8")
         os.replace(temp, marker)
         over = False
+        kept = []
         try:
+            if copy:
+                was = hub_devices.copies(home).get(name, {}).get(repo_path, {})
+                request["known"] = was.get("commit") == sha and bool(was.get("usable")) and not was.get("copying")
+            hub_devices.set_copy(home, name, repo_path, {"copying": sha})
             machine = hub_relay.machines(home).get(name)
             if not machine or machine.get("off"):
                 raise RuntimeError(f"{name} is unavailable")
@@ -773,7 +780,15 @@ def _turn(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str],
                 timeout=sync_timeout + 4 * timeout + idle_timeout, seen=seen)
             over = True
             hub_devices.set_editor(home, name, repo_path, result["folder"])
+            kept = kept_lines(result.get("kept"))
+            _learned(home, name, repo_path, seen, result["commit"], None)
+        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            _learned(home, name, repo_path, seen, sha, str(exc))
+            if copy and not seen.get("met") and not (seen.get("said") or {}).get("unusable"):
+                hub_devices.set_copy(home, name, repo_path, {"why": str(exc)})
+            raise
         finally:
+            hub_devices.set_copy(home, name, repo_path, {"copying": None, **({"kept": kept} if kept else {})})
             # Nothing began there, or its command ended with a clear no: the turn is over. Any other end may have left
             # something running, so the turn stays taken until recover_elsewhere finds the editor idle.
             if over or not seen.get("met") or (seen.get("said") or {}).get("errors"):
@@ -817,11 +832,8 @@ def run_elsewhere(home: str | os.PathLike[str], name: str, repo: str | os.PathLi
             raise RuntimeError("no command to run")
         result = _turn(home, name, path, commit, {"args": list(args), "pictures": list(pictures)}, by=by, seen=seen, port=port,
                        wait=wait, timeout=timeout, idle_timeout=idle_timeout, sync_timeout=sync_timeout)
-        _learned(home, name, path, seen, result["commit"], None)
         return result
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        with contextlib.suppress(OSError, ValueError):
-            _learned(home, name, path, seen, commit, str(exc))
         return {"status": "not played", "reason": str(exc)}
 
 
@@ -1157,21 +1169,16 @@ class Copies:
 
     def _copy(self, name: str, repo: str, commit: str) -> None:
         home, at, seen = self.hub.home, (name, repo), {}
-        was = hub_devices.copies(home).get(name, {}).get(repo, {})
-        known = was.get("commit") == commit and bool(was.get("usable")) and not was.get("copying")
-        kept, why = [], "the hub could not finish it"
         wait, tries = self.AGAIN, self.next.get(at, ("", 0.0, 0))
         failed = tries[2] if tries[0] == commit else 0
         try:
-            hub_devices.set_copy(home, name, repo, {"copying": commit})
-            result = _turn(home, name, repo, commit, {"copy": True, "known": known}, by="copy of main", seen=seen, hub=self.hub,
-                           timeout=self.COMMAND, idle_timeout=self.COMMAND, sync_timeout=self.SEND)
-            kept, why = kept_lines(result.get("kept")), None
+            _turn(home, name, repo, commit, {"copy": True}, by="copy of main", seen=seen, hub=self.hub,
+                  timeout=self.COMMAND, idle_timeout=self.COMMAND, sync_timeout=self.SEND)
+            wait, failed = 0, 0
             self.look.discard(at)
         except Taken:
-            wait, why = self.TAKEN, ""
-        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-            why = str(exc)
+            wait = self.TAKEN
+        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
             if (seen.get("said") or {}).get("errors"):
                 self.look.discard(at)
             elif seen.get("met"):
@@ -1179,8 +1186,3 @@ class Copies:
                 wait = min(self.AGAIN * 2 ** (failed - 1), self.AGAIN_MAX)
         finally:
             self.next[at] = (commit, self.hub.now() + wait, failed)
-            if why != "":
-                _learned(home, name, repo, seen, commit, why)
-            hub_devices.set_copy(home, name, repo, {
-                "copying": None, **({"kept": kept} if kept else {}),
-                **({"why": why} if why and not seen.get("met") and not (seen.get("said") or {}).get("unusable") else {})})
