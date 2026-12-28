@@ -393,18 +393,6 @@ UNITY_WORKER = ("\n\n## Unity is the last stage, not yours\n\nThis is a Unity pr
                 "A test the ticket asks for is met when it is written and compiles: "
                 "nobody runs a test in the night, because Unity's save-scenes box would freeze the Editor.\n")
 
-UNITY_ELSEWHERE = ("\n**Another computer's Editor plays your checks first**, on your last commit, before the ticket takes its turn here. "
-                   "It takes a check only when all of this holds; any other is played here:\n"
-                   "- its **Command** is one line in backticks: one program of the repo with its arguments (`tools/play ...`), "
-                   "with no `&&`, `;` or variable outside single quotes, and no path outside the repo;\n"
-                   "- its **Probe** is committed, or inline in the command (`--code '...'`). It compares the numbers itself: it "
-                   "returns a line that starts with one fixed text when all are within their limits, and another when not, with "
-                   "the numbers after it either way;\n"
-                   "- it has one more line, `- **Prints**:` and that fixed text in backticks, exactly as the output holds it "
-                   "when it works;\n"
-                   "- it judges none of these, which only this Mac can: {stays}. Give each of those a check of its own and name "
-                   "it by that word.\n")
-
 BLOCKED_BY_DIALOG = "blocked_by_dialog"
 DIALOG_HOLDS = "a Unity dialog holds the Editor"  # editor_answers' why for a dialog
 
@@ -790,35 +778,16 @@ def play_checks(report: str | Path) -> str:
     return "\n".join(found).strip() or "**Missing**: the worker's report has no `## Play checks` section. " + NO_PLAY_CHECKS
 
 
-def play_checks_left(report: str | Path, there: Mapping[str, Any] | None) -> str:
-    """play_checks without those that passed on another computer (`there`: device, commit, passed), and a word on them."""
-    text = play_checks(report)
-    passed = set((there or {}).get("passed") or [])
-    parts = hub_editors.split_checks(text)
-    gone = [c for numbered, c in parts if numbered and c in passed]
-    if not there or not gone:
-        return text
-    kept = [c for numbered, c in parts if not (numbered and c in passed)]
-    if not any(numbered and c not in passed for numbered, c in parts):
-        kept.append("No check is left to play. Compile, fix what does not compile, look at the console, and give your verdict; start Play "
-                    "only for an In Play line that none of the checks above covers.")
-    return ("These already passed on {}, on the ticket's own commit {}. Do not play them again, and write no probe for an In "
-            "Play line they cover. Only when you change code one of them runs, play that one (it is in the worker's "
-            "report):\n\n{}\n\n{}").format(there["device"], str(there["commit"])[:9],
-                                       "\n".join("- " + c.splitlines()[0].strip("#* ") for c in gone), "\n\n".join(kept))
-
-
-def handed_over(report: str | Path, repo: str | Path, spans: Iterable[tuple[str, str]],
-                there: Mapping[str, Any] | None = None) -> str:
+def handed_over(report: str | Path, repo: str | Path, spans: Iterable[tuple[str, str]]) -> str:
     """What an integrator's brief carries of one ticket after its Done when: the worker's Play checks, and the files
-    changed in each (before, after) of `spans`; `there`: the checks another computer played already. Put in by code, not through a {name} of the template: a hub still
+    changed in each (before, after) of `spans`. Put in by code, not through a {name} of the template: a hub still
     running older code reads the same template file and cannot fill a name it does not know."""
     files = sorted({f for before, after in spans
                     for f in hub_git._git(repo, "diff", "--name-only", before, after).splitlines()})
     listed = ["- `{}`".format(f) for f in files[:CHANGED_MAX]] or ["- none found: see its commits above"]
     if len(files) > CHANGED_MAX:
         listed.append("- and {} more: see its commits above".format(len(files) - CHANGED_MAX))
-    return ("\n\n### The worker's Play checks, to run as they are\n\n" + play_checks_left(report, there) +
+    return ("\n\n### The worker's Play checks, to run as they are\n\n" + play_checks(report) +
             "\n\n### Changed files\n\n" + "\n".join(listed))
 
 
@@ -952,16 +921,7 @@ class UnityKind(hub_kinds.PlainKind):
     def worker_brief(self, t: Mapping[str, Any], env: dict[str, str]) -> str:
         """The guard refuses the Editor to the worker; the integrator has it after landing."""
         env["SB_HUB_UNITY"] = "off"
-        try:
-            elsewhere = (hub_project.load_project(t["repo"]) or {}).get("elsewhere") or {}
-        except (OSError, ValueError, subprocess.SubprocessError):  # a project file that cannot be read is told elsewhere
-            elsewhere = {}
-        if not elsewhere.get("ready"):
-            return UNITY_WORKER
-        return UNITY_WORKER + UNITY_ELSEWHERE.format(stays=", ".join(elsewhere.get("stays_here") or []) or "none")
-
-    def play_checks(self, report: str | Path) -> str:
-        return play_checks(report)
+        return UNITY_WORKER
 
     @staticmethod
     def record(hub: Hub, repo: str | Path | None) -> dict[str, Any] | None:
@@ -1123,9 +1083,6 @@ class UnityKind(hub_kinds.PlainKind):
         compiled = {"sha": hub_git._git(repo, "rev-parse", "HEAD") or head, "at": now}
         said, live = live_words(unjudged, checks), "".join(
             "; {} skipped: {}".format(c["cmd"], c.get("skipped")) for c in checks if c.get("skipped"))
-        there = stage.get("elsewhere")
-        if there:
-            said += "; {} of its Play checks passed on {} before it landed".format(len(there["passed"]), there["device"])
         if verdict == "works":
             checked = "the integrator's verdict: works" + said + live
             runner.report_after(t, run, checked, checks)
@@ -1183,7 +1140,7 @@ class UnityKind(hub_kinds.PlainKind):
                 ticket="{}/{}".format(t["map"], nnn), repo_name=Path(repo).name, repo=repo, title=t["title"],
                 landed=landed, lock=unity_lock(repo),
                 sbmap="python3 " + shlex.quote(str(hub_base.SBMAP)), map=t["map"], num3=nnn,
-                done_when=(t.get("done_when") or "(none written)") + handed_over(report, repo, spans, stage.get("elsewhere")),
+                done_when=(t.get("done_when") or "(none written)") + handed_over(report, repo, spans),
                 minutes=integrate_minutes(1, makes_build(t)),
                 report=report, out=folder / "{}-integrate.md".format(num),
                 compiled="{} {} compiled --file {} --".format(  # the hub's own Python: a bare python3 may be older
@@ -1894,10 +1851,8 @@ class UnityKind(hub_kinds.PlainKind):
 import hub_base  # noqa: E402
 import hub_usage  # noqa: E402
 import hub_agents  # noqa: E402
-import hub_editors  # noqa: E402
 import hub_git  # noqa: E402
 import hub_http  # noqa: E402
-import hub_project  # noqa: E402
 import hub_rebuild  # noqa: E402
 import hub_run  # noqa: E402
 import hub_undo  # noqa: E402

@@ -135,19 +135,6 @@ A command's nonzero exit is returned as such. Infrastructure failures return `st
 `wait=SECONDS` waits for the editor there when it is in use; without it that is `not played` at once.
 `leave` allows extra untracked paths, and `stays_here` excludes matching requested pictures from the return.
 
-**A finished ticket plays there first** (`hub_editors.Rehearsal`, called by the landing). Before a game ticket takes
-the Mac's Unity lock, the hub plays the Play checks of its report on the first switched-on device that takes them, on
-the ticket's own last commit. A check can play there when its `Command` is one plain command of a file in the project
-(no `&&`, `$` or path outside it), it has a `Prints` line, and it names no kind in `stays_here`. It passes on exit 0
-with the `Prints` text in the output; the integrator's brief then lists it as passed and leaves it out. On exit 1, or
-without that text, it plays there again on the main the ticket started from:
-- it passes on main: the ticket goes back to its worker with both outputs, and takes no turn on the Mac;
-- it fails on main too: that device cannot judge it, and the Mac plays it.
-
-Any other end (off, busy, silent, another exit code) leaves the check to the Mac. So does main having changed, since
-the ticket started, a file the ticket changes: then nothing is played there. A bundle plays wholly on the Mac. What was
-found is kept in the run folder (`<num>-elsewhere.json`) and used again while the ticket's work stays the same.
-
 A dropped connection keeps its reservation in `editor-reservations/` in the hub home. The device also holds an OS
 file lock beside its checkout while the remote process runs. The hub retries the idle probe after a restart and
 releases the reservation only when the process has let go and `ready` succeeds. Switched-off devices are left alone.

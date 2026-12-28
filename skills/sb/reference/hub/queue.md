@@ -93,8 +93,7 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   1. **The worker codes without Unity.** It always runs in its own worktree, and its guard refuses any `unity`
      command (`SB_HUB_UNITY=off`). Its brief asks for a `## Play checks` section in its report:
      for each In Play line the exact command, its probe script (committed or in the run folder, and compiled), the
-     number expected and the minutes it plays, plus, for another computer to play it first, the text it prints when it
-     works. Those checks play there before the work lands (`machines.md`); what passed is not played again here.
+     number expected and the minutes it plays.
   2. **The integrator plays it on the checkout.** Once the work lands, the hub keeps the lock `unity:<repo>` and
      starts an integrator (Opus, `templates/integrate.md`) in the checkout. It runs on the account that built the
      ticket, or, when that one is at its limit, signed out or cannot run one, on the pool's account with the most room
