@@ -9,6 +9,7 @@ it compares never leave this file, and no sign-in leaves the computer it was mad
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -198,6 +199,40 @@ def set_editor(home: str | os.PathLike[str], name: str, repo: str, folder: str) 
         save(home, all_)
 
 
+def _copies_file(home: str | os.PathLike[str]) -> Path:
+    return Path(home) / "editor-copies.json"
+
+
+def copies(home: str | os.PathLike[str]) -> dict[str, dict[str, dict[str, Any]]]:
+    """{device: {repo: how its editor folder there stands}}: `commit`, `at` (since when), `usable` (a command may play
+    there), `why` not or why it is behind, `errors` (the compiler's lines for `commit`), `copying` (the commit on its way)
+    and `kept` (what the last copy that found work of the owner's set aside). hub_editors writes it."""
+    try:
+        said = json.loads(_copies_file(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}  # a lost record costs one more copy
+    return said if isinstance(said, dict) else {}
+
+
+def set_copy(home: str | os.PathLike[str], name: str, repo: str, found: Mapping[str, Any] | None, moved: bool = False) -> None:
+    """Change what is known of one copy; None forgets it. `moved`: `found` names the commit it is at from now on."""
+    f = _copies_file(home)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with open(f.with_suffix(".lock"), "a") as lease:  # a command line writes it too, not only the hub
+        fcntl.flock(lease, fcntl.LOCK_EX)
+        all_ = copies(home)
+        mine = all_.setdefault(name, {})
+        if found is None:
+            mine.pop(repo, None)
+        else:
+            was = mine.get(repo) or {}
+            stays = was.get("at") and was.get("commit") == found.get("commit")
+            mine[repo] = {**was, **found, **({"at": was["at"] if stays else time.time()} if moved else {})}
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(all_, indent=1) + "\n", encoding="utf-8")
+        os.replace(tmp, f)
+
+
 # ---- a look at one computer ----
 
 def key() -> str | None:
@@ -371,6 +406,12 @@ def look_soon(home: str | os.PathLike[str], name: str, installed: Mapping[str, M
 
 # ---- the list ----
 
+def _copy_row(path: str, folder: str, s: Mapping[str, Any]) -> dict[str, Any]:
+    return {"path": path, "name": Path(path).name, "folder": folder, "commit": s.get("commit"), "at": s.get("at"),
+            "usable": bool(s.get("usable")), "copying": s.get("copying"), "why": s.get("why"),
+            "errors": s.get("errors") or [], "kept": s.get("kept") or []}
+
+
 def listing(home: str | os.PathLike[str], installed: Mapping[str, Mapping[str, Any]], items: Iterable[Mapping[str, Any]],
             repos: Iterable[str], again: bool = True) -> dict[str, Any]:
     """The answer of GET /api/devices. `again`: a look older than LOOK_AGAIN is made anew, for the next answer."""
@@ -381,6 +422,7 @@ def listing(home: str | os.PathLike[str], installed: Mapping[str, Mapping[str, A
         if there:
             running[there] = running.get(there, 0) + 1
     out, home_of, first = [], {}, set()
+    stand = copies(home)
     for name, e in all_.items():
         host = str(e["host"])
         with _LOCK:
@@ -404,7 +446,9 @@ def listing(home: str | os.PathLike[str], installed: Mapping[str, Mapping[str, A
             d = {**d, "words": " ".join(([] if d["words"] == READY else [d["words"]]) + rests) or READY}
         out.append({"name": name, "host": host, "on": not e.get("off"), "accounts": list(e.get("accounts") or ()), "state": d["state"], "words": d["words"],
                     "fix": d["fix"], "where": d["where"], "looking": busy, "at": d["at"], "running": running.get(name, 0),
-                    "claude": str((d.get("facts") or {}).get("claude") or "").split(" ")[0] or None})
+                    "claude": str((d.get("facts") or {}).get("claude") or "").split(" ")[0] or None,
+                    **({"copies": [_copy_row(p, f, stand.get(name, {}).get(p) or {}) for p, f in sorted(e["editors"].items())]}
+                       if e.get("editors") else {})})
     known = {os.path.realpath(os.path.expanduser(r)) for r in repos if r} | set(home_of)
     projects = [{"path": p, "name": Path(p).name, "device": home_of.get(p), "first": p in first, "why_not": hub_relay.why_not(p)}
                 for p in known if (Path(p) / ".git").exists()]
