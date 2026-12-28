@@ -65,10 +65,26 @@ stays there; the log names it.
 **Editor folder** (`hub_editors.py`, `sbhub.py machines editor <name> <repo> [<commit>]`): keeps one fixed checkout of a
 project on another computer (by default `~/sb-editor/<repo>`, outside OneDrive; recorded per project under `editors` in
 `machines.json`) so a second Unity editor can stay open on it and only re-read what changed. Reuses the relay's SSH
-connection and incremental git bundle; sets `core.autocrlf=false` and `core.longpaths=true` before the first checkout. A
-switched-off device is refused without contacting it. Untracked files (including Unity's `Library`) are left alone;
-changes to tracked files—and any untracked file at a path the target commit adds—are saved to a `.patch` beside the
-folder before moving on. A transfer cut off midway leaves the folder untouched at its previous commit.
+connection and incremental git bundle; sets `core.autocrlf=input` (files are written as the project has them, and one
+with Windows line endings still counts as unchanged) and `core.longpaths=true`. A switched-off device is refused without
+contacting it. A transfer cut off midway leaves the folder untouched at its previous commit.
+
+**You may work in that folder too.** Before it moves to another commit:
+- Your edits go to `edits.patch`, and new files Git does not know to `new/<their path>`, in one dated folder beside the
+  copy: `<folder>-kept-<date>`. A file that differs only in line endings is no edit. What an earlier such folder already
+  holds is not kept again; the answer names that folder. Delete these folders when you no longer need them.
+- Files Git ignores (Unity's `Library`) and those matching the project file's `[elsewhere].leave` stay, unless the commit
+  has a file in their place: then they are set aside too. A left file that belongs to one set aside (`a.cs.meta` to
+  `a.cs`) is also copied along.
+- A commit that is on no branch gets the ref `refs/sb/kept/<date>`.
+- Branches never move, except `main`: when it is checked out and the commit is a later one of the project's own `main`,
+  it goes along. For any other commit the folder leaves the branch where it is (a detached HEAD).
+- On another branch than `main`, or with a merge, rebase or bisect unfinished, the folder is in use: nothing moves and the
+  answer says why. So `git switch -c my-idea` there keeps the hub's updates away until you switch back.
+
+The command prints what was set aside, where, and the commands that bring it back; `sync` returns the same as `kept`
+(`folder`, `patch`, `edits`, `new`, `again`, `ref`, `back`). New files brought back never replace a file that is there.
+Not covered: edits hidden from Git with `assume-unchanged` or `skip-worktree`.
 
 **A command in the other editor** (`hub_editors.run_elsewhere(home, name, repo, commit, args, by=..., pictures=...)`)
 requires a trusted project with `[tool].lock` and `[elsewhere].ready` on main. Give it a project-relative executable and

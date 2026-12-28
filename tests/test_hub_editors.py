@@ -1,5 +1,5 @@
 """Fixed editor folder on another computer (hub_editors.py): initial sync, incremental updates with untracked Library
-intact, saving dirty tracked files to a patch beside the folder, and recovery from a cut-off transfer."""
+intact, setting the owner's own work there aside before it moves, and recovery from a cut-off transfer."""
 import base64
 import contextlib
 import io
@@ -59,7 +59,9 @@ def sh(*a, cwd=None, env=None):
     return subprocess.run(a, cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
 
-class EditorsTest(unittest.TestCase):
+class EditorsCase(unittest.TestCase):
+    """A project here and a stand-in laptop. The tests sit in several classes: the runner runs classes side by side."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -81,6 +83,7 @@ class EditorsTest(unittest.TestCase):
         (self.repo / "Assets" / "lf.txt").write_bytes(b"line1\nline2\n")
         (self.repo / "Assets" / "crlf.txt").write_bytes(b"win1\r\nwin2\r\n")
         (self.repo / "Assets" / "scene.unity").write_text("scene v1\n", encoding="utf-8")
+        (self.repo / ".gitignore").write_text("Library/\n", encoding="utf-8")
         sh("git", "add", "-A", cwd=self.repo)
         sh("git", "commit", "-qm", "v1", cwd=self.repo)
         self.c1 = sh("git", "rev-parse", "HEAD", cwd=self.repo)
@@ -115,6 +118,8 @@ class EditorsTest(unittest.TestCase):
             code = sbhub.main(["machines", *args])
         return code, out.getvalue(), err.getvalue()
 
+
+class EditorsTest(EditorsCase):
     def test_syncs_asked_commit_then_newer_keeping_untracked_library_and_git_config(self):
         c2 = self._commit("Assets/scene.unity", "scene v2\n", "v2")
 
@@ -126,8 +131,8 @@ class EditorsTest(unittest.TestCase):
         self.assertEqual(sh("git", "rev-parse", "HEAD", cwd=expected_folder), self.c1)
         self.assertEqual((expected_folder / "Assets" / "scene.unity").read_text(encoding="utf-8"), "scene v1\n")
 
-        # core.autocrlf=false and core.longpaths=true set before first checkout (despite global autocrlf=true)
-        self.assertEqual(sh("git", "config", "--local", "core.autocrlf", cwd=expected_folder), "false")
+        # core.autocrlf=input and core.longpaths=true set before first checkout (despite global autocrlf=true)
+        self.assertEqual(sh("git", "config", "--local", "core.autocrlf", cwd=expected_folder), "input")
         self.assertEqual(sh("git", "config", "--local", "core.longpaths", cwd=expected_folder), "true")
         self.assertEqual((expected_folder / "Assets" / "lf.txt").read_bytes(), b"line1\nline2\n")
         self.assertEqual((expected_folder / "Assets" / "crlf.txt").read_bytes(), b"win1\r\nwin2\r\n")
@@ -170,12 +175,13 @@ class EditorsTest(unittest.TestCase):
 
         code, out, err = self._cli("editor", "laptop", str(self.repo), c2)
         self.assertEqual(code, 0, err)
-        self.assertIn("saved local changes to", err)
+        self.assertIn("set aside in", err)
+        self.assertIn("bring it back: git -C", err)
         self.assertEqual(sh("git", "rev-parse", "HEAD", cwd=folder), c2)
         self.assertEqual((folder / "Assets" / "scene.unity").read_text(encoding="utf-8"), "scene v2 from mac\n")
         self.assertEqual(lib_file.read_text(encoding="utf-8"), "keep-me\n")
 
-        patches = sorted(folder.parent.glob("camino-*.patch"))
+        patches = sorted(folder.parent.glob("camino-kept-*/edits.patch"))
         self.assertEqual(len(patches), 1)
         patch_text = patches[0].read_text(encoding="utf-8")
         self.assertIn("scene edited on laptop", patch_text)
@@ -276,34 +282,226 @@ class EditorsTest(unittest.TestCase):
             hub_editors.sync(self.home, "laptop", self.repo, self.c1)
         self.assertFalse(touched.exists())
 
-    def test_untracked_file_colliding_with_new_commit_is_saved_to_patch(self):
-        first = hub_editors.sync(self.home, "laptop", self.repo, self.c1)
-        folder = Path(first["folder"])
-        lib_file = folder / "Library" / "keep.bin"
-        lib_file.parent.mkdir()
-        lib_file.write_text("keep-library\n", encoding="utf-8")
 
-        clash = folder / "Assets" / "new_asset.txt"
-        clash.write_text("made on laptop\n", encoding="utf-8")
-        c2 = self._commit("Assets/new_asset.txt", "from mac\n", "add new_asset")
+class OwnCopyTest(EditorsCase):
+    """The owner's own copy, checked out with Windows line endings."""
 
-        res = hub_editors.sync(self.home, "laptop", self.repo, c2)
-        self.assertEqual(res["commit"], c2)
-        self.assertIsNotNone(res["patch"])
-        self.assertEqual(clash.read_text(encoding="utf-8"), "from mac\n")
-        self.assertEqual(lib_file.read_text(encoding="utf-8"), "keep-library\n")
+    def _own_copy(self):
+        folder = self.root / "own" / "camino"
+        sh("git", "clone", "-q", str(self.repo), str(folder))  # the global autocrlf=true applies, as on the laptop
+        for k, v in (("user.name", "Owner"), ("user.email", "owner@example.com")):
+            sh("git", "config", k, v, cwd=folder)
+        self.assertEqual((folder / "Assets" / "lf.txt").read_bytes(), b"line1\r\nline2\r\n")
+        return folder
 
-        patch_path = Path(res["patch"])
-        patch_text = patch_path.read_text(encoding="utf-8")
-        self.assertIn("made on laptop", patch_text)
-        self.assertNotIn("keep-library", patch_text)
+    def _sync(self, folder, commit=None):
+        return hub_editors.sync(self.home, "laptop", self.repo, commit, folder=str(folder))
 
-        verify_dir = self.root / "verify-untracked-patch"
-        sh("git", "clone", "-q", str(self.repo), str(verify_dir))
-        sh("git", "checkout", "-q", "--detach", self.c1, cwd=verify_dir)
-        sh("git", "apply", "--check", str(patch_path), cwd=verify_dir)
+    def _bring_back(self, res):
+        for command in res["kept"]["back"]:
+            subprocess.run(command, shell=True, check=True, capture_output=True)
+
+    def _kept_folders(self, folder):
+        return sorted(folder.parent.glob(folder.name + "-kept-*"))
+
+    def test_windows_line_endings_are_no_edit_and_one_line_edit_is_one_line(self):
+        self._commit("Assets/code.cs", "".join("line {}\n".format(i) for i in range(20)))
+        folder = self._own_copy()
+        code = folder / "Assets" / "code.cs"
+        edited = code.read_bytes().replace(b"line 9\r\n", b"line nine\r\n")
+        code.write_bytes(edited)
+        # Saved again without a change, and with the other line endings: neither is an edit.
+        (folder / "Assets" / "scene.unity").write_bytes(b"scene v1\r\n")
+        (folder / "Assets" / "crlf.txt").write_bytes(b"win1\nwin2\n")
+        (folder / "Assets" / "lf.txt").write_bytes(b"line1\nline2\n")
+        self._commit("Assets/other.cs", "other\n")
+
+        res = self._sync(folder)
+        self.assertEqual(res["kept"]["edits"], ["Assets/code.cs"])
+        patch = Path(res["patch"]).read_text(encoding="utf-8")
+        self.assertEqual([line for line in patch.splitlines() if line[:1] in "+-" and line[:3] not in ("+++", "---")],
+                         ["-line 9", "+line nine"])
+        self.assertEqual(patch.count("diff --git"), 1)
+        self.assertNotIn(b"line nine", code.read_bytes())
+        self.assertEqual(sh("git", "status", "--porcelain", cwd=folder), "")
+
+        self._bring_back(res)
+        self.assertEqual(code.read_bytes().replace(b"\r\n", b"\n"), edited.replace(b"\r\n", b"\n"))
+
+    def test_edit_of_a_file_kept_with_windows_line_endings_comes_back_too(self):
+        folder = self._own_copy()
+        (folder / "Assets" / "crlf.txt").write_bytes(b"win1\nwin2 mine\n")
+        res = self._sync(folder)
+        self.assertIn("-win2", Path(res["patch"]).read_text(encoding="utf-8"))
+        self.assertNotIn("-win1", Path(res["patch"]).read_text(encoding="utf-8"))
+        self._bring_back(res)
+        self.assertEqual((folder / "Assets" / "crlf.txt").read_bytes().split(), [b"win1", b"win2", b"mine"])
+
+    def _leave_metas(self):
+        (self.repo / ".sb").mkdir()
+        return self._commit(".sb/project.toml", 'version = 1\n[elsewhere]\nleave = ["*.meta"]\n')
+
+    def test_new_files_are_set_aside_ignored_and_left_ones_stay_and_nothing_is_kept_twice(self):
+        self._leave_metas()
+        folder = self._own_copy()
+
+        def leftovers():
+            (folder / "Assets" / "Mine").mkdir(exist_ok=True)
+            (folder / "Assets" / "Mine" / "[new] one.cs").write_text("mine\n", encoding="utf-8")
+            (folder / "Assets" / "scene.unity").write_bytes(b"rewritten by the tool\r\n")
+
+        leftovers()
+        for path in ("Library/cache.bin", "Assets/Mine/[new] one.cs.meta", "Assets/lf.txt.meta"):
+            (folder / path).parent.mkdir(exist_ok=True)
+            (folder / path).write_text(path, encoding="utf-8")
+        res = self._sync(folder)
+        kept = Path(res["kept"]["folder"])
+        self.assertEqual(kept.parent, folder.parent)
+        self.assertRegex(kept.name, r"^camino-kept-\d{8}-\d{6}$")
+        self.assertEqual(res["kept"]["new"], ["Assets/Mine/[new] one.cs"])
+        self.assertEqual((kept / "new/Assets/Mine/[new] one.cs").read_text(encoding="utf-8"), "mine\n")
+        self.assertTrue((kept / "new/Assets/Mine/[new] one.cs.meta").is_file())  # copied along; the one there stays
+        self.assertFalse((kept / "new/Assets/lf.txt.meta").exists())
+        self.assertFalse((folder / "Assets/Mine/[new] one.cs").exists())
+        for path in ("Library/cache.bin", "Assets/Mine/[new] one.cs.meta", "Assets/lf.txt.meta"):
+            self.assertEqual((folder / path).read_text(encoding="utf-8"), path)
+
+        # The same leftovers the next night, while the project went on: the answer names the copy it already has.
+        self._commit("Assets/other.cs", "other\n")
+        leftovers()
+        again = self._sync(folder)
+        self.assertEqual(self._kept_folders(folder), [kept])
+        self.assertIsNone(again["patch"])
+        self.assertEqual(again["kept"]["again"], {p: kept.as_posix() for p in ("Assets/scene.unity", "Assets/Mine/[new] one.cs")})
+        self.assertEqual(hub_editors.kept_lines(again["kept"]),
+                         ["already kept in {}: Assets/scene.unity, Assets/Mine/[new] one.cs".format(kept.as_posix())])
+        self.assertFalse((folder / "Assets/Mine/[new] one.cs").exists())
+
+        # Something else beside them: only that is kept.
+        leftovers()
+        (folder / "Assets" / "lf.txt").write_text("an edit\n", encoding="utf-8")
+        third = self._sync(folder)
+        self.assertEqual((third["kept"]["edits"], third["kept"]["new"]), (["Assets/lf.txt"], []))
+        self.assertIsNone(self._sync(folder)["kept"])
+
+        self._bring_back(res)
+        self.assertEqual((folder / "Assets/Mine/[new] one.cs").read_text(encoding="utf-8"), "mine\n")
+        self.assertIn("rewritten by the tool", (folder / "Assets/scene.unity").read_text(encoding="utf-8"))
+
+    def test_untracked_files_in_the_way_of_the_commit_are_set_aside(self):
+        self._leave_metas()
+        folder = self._own_copy()
+        mine = {"Assets/new_asset.txt": "clash", "Assets/new_asset.txt.meta": "left, yet in the way", "Assets/spot": "file for a folder",
+                "Library/pack/x.bin": "folder for a file"}
+        for path, text in mine.items():
+            (folder / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / path).write_text(text, encoding="utf-8")
+        (folder / "Library/keep.bin").write_text("keep", encoding="utf-8")
+        (folder / "Assets/equal.txt").write_bytes(b"equal\r\n")
+        for path in ("Assets/new_asset.txt", "Assets/new_asset.txt.meta", "Assets/spot/inside.txt"):
+            self._commit(path, "from mac\n")
+        self._commit("Assets/equal.txt", "equal\n")
+        (self.repo / "Library").mkdir()
+        (self.repo / "Library/pack").write_text("from mac\n", encoding="utf-8")
+        sh("git", "add", "-f", "Library/pack", cwd=self.repo)
+        sh("git", "commit", "-qm", "a file under an ignored folder", cwd=self.repo)
+
+        res = self._sync(folder)
+        self.assertEqual(res["kept"]["new"], sorted(mine))
+        for path, text in mine.items():
+            self.assertEqual((Path(res["kept"]["folder"]) / "new" / path).read_text(encoding="utf-8"), text)
+        for path in ("Assets/new_asset.txt", "Assets/new_asset.txt.meta", "Assets/spot/inside.txt", "Library/pack"):
+            self.assertEqual((folder / path).read_text(encoding="utf-8"), "from mac\n")
+        self.assertEqual((folder / "Library/keep.bin").read_text(encoding="utf-8"), "keep")
+
+    def test_commit_on_no_branch_stays_reachable_after_two_more_updates(self):
+        folder = Path(hub_editors.sync(self.home, "laptop", self.repo, self.c1)["folder"])
+        (folder / "Assets" / "lf.txt").write_text("my commit\n", encoding="utf-8")
+        sh("git", "-c", "user.name=O", "-c", "user.email=o@example.com", "commit", "-qam", "mine", cwd=folder)
+        mine = sh("git", "rev-parse", "HEAD", cwd=folder)
+        self._commit("Assets/scene.unity", "v2\n")
+        res = hub_editors.sync(self.home, "laptop", self.repo)
+        self.assertRegex(res["kept"]["ref"], r"^refs/sb/kept/\d{8}-\d{6}$")
+        self._commit("Assets/scene.unity", "v3\n")
+        self.assertIsNone(hub_editors.sync(self.home, "laptop", self.repo)["kept"])  # the hub's own commits need no ref
+        sh("git", "reflog", "expire", "--expire=now", "--all", cwd=folder)
+        sh("git", "gc", "-q", "--prune=now", cwd=folder)
+        self.assertEqual(sh("git", "for-each-ref", "--format=%(objectname)", "refs/sb/kept", cwd=folder), mine)
+        self._bring_back(res)
+        self.assertEqual((folder / "Assets" / "lf.txt").read_text(encoding="utf-8"), "my commit\n")
+
+    def test_main_goes_along_only_forward_and_only_to_the_projects_main(self):
+        folder = self._own_copy()
+
+        def at():
+            return (sh("git", "rev-parse", "HEAD", cwd=folder), sh("git", "rev-parse", "main", cwd=folder),
+                    sh("git", "branch", "--show-current", cwd=folder))
+
+        c2 = self._commit("Assets/scene.unity", "v2\n")
+        self._sync(folder)
+        self.assertEqual(at(), (c2, c2, "main"))
+        # A ticket's commit is ahead of main, but is not the project's main.
+        sh("git", "checkout", "-qb", "ticket", cwd=self.repo)
+        ticket = self._commit("Assets/scene.unity", "ticket\n")
+        self._sync(folder, ticket)
+        self.assertEqual(at(), (ticket, c2, ""))
+        sh("git", "checkout", "-q", "main", cwd=folder)
+        self._sync(folder, self.c1)  # an older one
+        self.assertEqual(at(), (self.c1, c2, ""))
+        # The owner's own commit on main: main keeps it.
+        sh("git", "checkout", "-q", "main", cwd=folder)
+        sh("git", "commit", "-q", "--allow-empty", "-m", "mine", cwd=folder)
+        mine = at()[0]
+        sh("git", "checkout", "-q", "main", cwd=self.repo)
+        c3 = self._commit("Assets/scene.unity", "v3\n")
+        self.assertIsNone(self._sync(folder)["kept"])
+        self.assertEqual(at(), (c3, mine, ""))
+
+    def test_folder_in_use_is_not_moved_and_the_answer_says_why(self):
+        folder = self._own_copy()
+        sh("git", "checkout", "-qb", "my-idea", cwd=folder)
+        (folder / "Assets" / "lf.txt").write_text("half done\n", encoding="utf-8")
+        (folder / "Assets" / "new.cs").write_text("new\n", encoding="utf-8")
+        before = sh("git", "status", "--porcelain", "--branch", cwd=folder)
+        self._commit("Assets/scene.unity", "v2\n")
+
+        code, out, err = self._cli("editor", "laptop", str(self.repo), "--folder", str(folder))
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("is in use: it is on branch my-idea; nothing there was moved", err)
+        self.assertEqual(sh("git", "status", "--porcelain", "--branch", cwd=folder), before)
+        self.assertEqual(sh("git", "rev-parse", "HEAD", cwd=folder), self.c1)
+        self.assertEqual((folder / "Assets" / "lf.txt").read_text(encoding="utf-8"), "half done\n")
+        self.assertEqual(self._kept_folders(folder), [])
+
+        sh("git", "commit", "-qam", "half", cwd=folder)
+        sh("git", "checkout", "-q", "main", cwd=folder)
+        (folder / "Assets" / "lf.txt").write_text("other half\n", encoding="utf-8")
+        sh("git", "commit", "-qam", "other", cwd=folder)
+        subprocess.run(["git", "merge", "-q", "my-idea"], cwd=folder, capture_output=True)  # stops at a conflict
+        with self.assertRaisesRegex(RuntimeError, "merge, rebase or bisect is not finished"):
+            self._sync(folder)
+
+        plain = self.root / "plain"
+        plain.mkdir()
+        (plain / "notes.txt").write_text("mine\n", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "no git copy"):
+            self._sync(plain)
+        self.assertEqual([p.name for p in plain.iterdir()], ["notes.txt"])
+
+    def test_failure_after_setting_aside_still_names_where_it_is(self):
+        folder = self._own_copy()
+        (folder / "mine.txt").write_text("mine\n", encoding="utf-8")
+        self._commit("Assets/scene.unity", "v2\n")
+        (folder / ".git" / "index.lock").touch()  # the checkout itself fails
+        with self.assertRaises(RuntimeError) as caught:
+            self._sync(folder)
+        kept, = self._kept_folders(folder)
+        self.assertIn(kept.as_posix(), str(caught.exception))
+        self.assertIn("bring it back", str(caught.exception))
+        self.assertEqual((kept / "new" / "mine.txt").read_text(encoding="utf-8"), "mine\n")
 
 
+class PlayTest(EditorsCase):
     def _project(self):
         for name, body in {
             "ready": 'test ! -e busy',
@@ -313,7 +511,7 @@ class EditorsTest(unittest.TestCase):
             path = self.repo / name
             path.write_text("#!/bin/sh\n" + body + "\n")
             path.chmod(0o755)
-        (self.repo / ".gitignore").write_text("busy\nshot.png\nchange-head\nchange-content\n")
+        (self.repo / ".gitignore").write_text("Library/\nbusy\nshot.png\nchange-head\nchange-content\n")
         (self.repo / ".sb").mkdir()
         (self.repo / ".sb/project.toml").write_text('version = 1\n[tool]\nlock = "tool:camino"\n[elsewhere]\nready = "ready"\nafter_update = "after"\n')
         sh("git", "add", "-A", cwd=self.repo)

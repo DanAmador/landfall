@@ -1034,8 +1034,8 @@ def cmd_machines(a: argparse.Namespace) -> int:
         except (ValueError, RuntimeError) as e:
             print("sbhub: {}".format(e), file=sys.stderr)
             return 2 if isinstance(e, ValueError) else 1
-        if got.get("patch"):
-            print("saved local changes to {}".format(got["patch"]), file=sys.stderr)
+        for line in hub_editors.kept_lines(got.get("kept")):
+            print(line, file=sys.stderr)
         print("{}  {}".format(got["folder"], got["commit"]))
         return 0
     try:

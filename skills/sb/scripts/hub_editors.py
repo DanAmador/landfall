@@ -2,11 +2,12 @@
 """Bring a fixed folder on another computer (for a second Unity editor) to a commit of a project here.
 
 Reuses the relay's SSH invocation (`hub_relay.SSH` and `hub_relay.BOOT`) and its incremental git bundle
-(`relay_worker.bundle`) so only commits missing on that computer travel over the network. Before the first checkout it
-sets `core.autocrlf=false` and `core.longpaths=true` on the folder. Untracked files (such as Unity's `Library`) are left alone; changes to tracked files—and any untracked file at a path
-the target commit adds—are saved to a patch beside the folder before moving on. A switched-off device is refused before
-connecting. A transfer cut off midway leaves the folder untouched at its previous commit. The folder path is recorded
-per project under the machine's `editors` map in `$SB_HUB_HOME/machines.json`.
+(`relay_worker.bundle`) so only commits missing on that computer travel over the network. The owner may work in that
+folder too: before it moves, edits and new files go into `<folder>-kept-<date>` beside it and a commit on no branch gets
+`refs/sb/kept/<date>`; a folder on another branch than main is left as it is. Files Git ignores (Unity's `Library`) and
+those under the project file's `leave` stay. A switched-off device is refused before connecting. A transfer cut off
+midway leaves the folder untouched at its previous commit. The folder path is recorded per project under the machine's
+`editors` map in `$SB_HUB_HOME/machines.json`.
 """
 from __future__ import annotations
 
@@ -34,15 +35,192 @@ EDITOR_DIR = "sb-editor"
 
 # What runs on the other computer over hub_relay.SSH + hub_relay.BOOT: Python 3.8+, standard library only.
 REMOTE = r'''
-import base64, datetime, fnmatch, json, os, shlex, subprocess, sys, time
+import base64, datetime, filecmp, fnmatch, hashlib, json, os, shlex, shutil, subprocess, sys, time
 from pathlib import Path
 
-def git(where, *args):
-    r = subprocess.run(["git", "-C", str(where), *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=120,
-                       env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+def run(where, *args):
+    return subprocess.run(["git", "--literal-pathspecs", "-C", str(where), *args], stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=600, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+
+def raw(where, *args):
+    r = run(where, *args)
     if r.returncode != 0:
         raise RuntimeError("git {} failed: {}".format(args[0], r.stderr.decode("utf-8", "replace").strip()[-400:]))
-    return r.stdout.decode("utf-8", "replace").strip()
+    return r.stdout
+
+def git(where, *args):
+    return raw(where, *args).decode("utf-8", "replace").strip()
+
+def names(where, *args):
+    return [p for p in raw(where, *args).decode("utf-8", "surrogateescape").split("\0") if p]
+
+def head_of(folder):
+    r = run(folder, "rev-parse", "--verify", "HEAD^{commit}")
+    return r.stdout.decode().strip() if r.returncode == 0 else None
+
+def branch_of(folder):
+    r = run(folder, "symbolic-ref", "-q", "--short", "HEAD")
+    return r.stdout.decode("utf-8", "replace").strip() if r.returncode == 0 else None
+
+def why_in_use(folder):
+    """Why this folder must not move at all, or None."""
+    if not (folder / ".git").exists():
+        if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+            return "it holds files but is no git copy"
+        return None
+    if not head_of(folder):
+        return None
+    branch = branch_of(folder)
+    if branch not in (None, "main"):
+        return "it is on branch " + branch
+    for mark in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG"):
+        if (folder / git(folder, "rev-parse", "--git-path", mark)).exists():
+            return "a merge, rebase or bisect is not finished there"
+    if raw(folder, "ls-files", "--unmerged"):
+        return "it has unsolved merge conflicts"
+    return None
+
+def edits(folder):
+    """{path: its patch} for each tracked file that differs from HEAD in more than line endings."""
+    found = {}
+    for path in names(folder, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", "HEAD", "--"):
+        patch = raw(folder, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--binary",
+                    "--src-prefix=a/", "--dst-prefix=b/", "--ignore-cr-at-eol", "HEAD", "--", path)
+        if patch:
+            found[path] = patch
+    return found
+
+def new_files(folder, leave):
+    """(files Git does not know and does not ignore, those among them that `leave` lets stay)."""
+    new, left = [], []
+    for path in names(folder, "ls-files", "--others", "--exclude-standard", "-z"):
+        (left if any(fnmatch.fnmatchcase(path, pattern) for pattern in leave) else new).append(path.rstrip("/"))
+    return new, left
+
+def in_the_way(folder, tree):
+    """Untracked files, ignored ones too, that a checkout of `tree` ({path: blob}) would overwrite."""
+    fold = (lambda p: p.lower()) if run(folder, "config", "--type=bool", "core.ignorecase").stdout.strip() == b"true" else str
+    tracked = {fold(p) for p in names(folder, "ls-files", "-z")}
+    found, seen = set(), set()
+    for path in tree:
+        if fold(path) in tracked:
+            continue
+        for parent in Path(path).parents:
+            parent = parent.as_posix()
+            if parent in seen or parent == ".":
+                break
+            seen.add(parent)
+            if ((folder / parent).is_file() or (folder / parent).is_symlink()) and fold(parent) not in tracked:
+                found.add(parent)
+        here = folder / path
+        if here.is_dir() and not here.is_symlink():
+            for top, dirs, files in os.walk(str(here)):
+                inside = files + [d for d in dirs if os.path.islink(os.path.join(top, d))]
+                found.update(p for p in ((Path(top) / f).relative_to(folder).as_posix() for f in inside)
+                             if fold(p) not in tracked)
+        elif os.path.lexists(str(here)):
+            found.add(path)
+    return found
+
+def is_blob(file, blob):
+    """The file holds what Git holds as `blob`, line endings aside."""
+    if file.is_symlink() or not file.is_file():
+        return False
+    data = file.read_bytes()
+    kind = hashlib.sha1 if len(blob) == 40 else hashlib.sha256
+    return any(kind(b"blob %d\0" % len(d) + d).hexdigest() == blob for d in (data, data.replace(b"\r\n", b"\n")))
+
+def same(a, b):
+    if a.is_symlink() or b.is_symlink():
+        return a.is_symlink() and b.is_symlink() and os.readlink(str(a)) == os.readlink(str(b))
+    return a.is_file() and b.is_file() and filecmp.cmp(str(a), str(b), shallow=False)
+
+def quoted(text):
+    return '"{}"'.format(text) if os.name == "nt" else shlex.quote(str(text))
+
+def set_aside(folder, commit, leave, kept):
+    """Bring everything the owner made here to safety before the folder moves to `commit`; `kept` says what went where."""
+    stamp = first = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    prefix = folder.name + "-kept-"
+    n = 0
+    while (folder.parent / (prefix + stamp)).exists() or run(folder, "rev-parse", "-q", "--verify", "refs/sb/kept/" + stamp).returncode == 0:
+        n += 1
+        stamp = "{}-{}".format(first, n)
+    place = folder.parent / (prefix + stamp)
+    earlier = sorted((d for d in folder.parent.iterdir() if d.name.startswith(prefix) and d.is_dir()), reverse=True)
+    call = "git -C {} ".format(quoted(folder))
+
+    head = head_of(folder)
+    if head:
+        if not git(folder, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", head):
+            ref = "refs/sb/kept/" + stamp
+            git(folder, "update-ref", ref, head)
+            kept["ref"] = ref
+            kept["back"].append(call + "switch -c kept-{} {}".format(stamp, ref))
+        patches = [(d, (d / "edits.patch").read_bytes()) for d in earlier if (d / "edits.patch").is_file()]
+        fresh = {}
+        for path, patch in edits(folder).items():
+            # A patch names both whole files by hash, so finding it again means the same edit of the same version.
+            old = next((d for d, text in patches if patch in text), None)
+            if old:
+                kept["again"][path] = old.as_posix()
+            else:
+                fresh[path] = patch
+        if fresh:
+            place.mkdir()
+            kept["folder"] = place.as_posix()
+            (place / "edits.patch").write_bytes(b"".join(fresh.values()))
+            kept["patch"] = (place / "edits.patch").as_posix()
+            kept["edits"] = sorted(fresh)
+            kept["back"].append(call + "apply --3way --ignore-whitespace {}".format(quoted(kept["patch"])))
+
+    tree = {}
+    for line in names(folder, "ls-tree", "-r", "-z", commit):
+        about, path = line.split("\t", 1)
+        tree[path] = about.split()[2]
+    new, left = new_files(folder, leave)
+    for path in sorted(in_the_way(folder, tree).union(new)):
+        here = folder / path
+        if path in tree and is_blob(here, tree[path]):
+            continue  # the commit brings the very same file
+        old = next((d for d in earlier if same(here, d / "new" / path)), None)
+        if old:
+            here.unlink()
+            kept["again"][path] = old.as_posix()
+        else:
+            there = place / "new" / path
+            there.parent.mkdir(parents=True, exist_ok=True)
+            if not kept["new"]:
+                kept["folder"] = place.as_posix()
+                source, target = place / "new", folder
+                kept["back"].append("robocopy {} {} /E /XC /XN /XO".format(quoted(source), quoted(target)) if os.name == "nt"
+                                    else "rsync -a --ignore-existing {}/ {}/".format(quoted(source), quoted(target)))
+            shutil.move(str(here), str(there))
+            kept["new"].append(path)
+        for parent in here.parents:
+            if parent == folder:
+                break
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+    # A file that stays but belongs to one set aside (`a.cs.meta` to `a.cs`) is copied along: its tool may drop it now.
+    owners = set(kept["new"]) | {q.as_posix() for p in kept["new"] for q in Path(p).parents}
+    for path in left:
+        there = place / "new" / path
+        if os.path.splitext(path)[0] in owners and (folder / path).is_file() and not there.exists():
+            there.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(folder / path), str(there))
+
+def move(folder, commit, on_main):
+    """Main goes along only when it is checked out and `commit` is a later one of the project's own main."""
+    if on_main and branch_of(folder) == "main" and head_of(folder) and run(
+            folder, "merge-base", "--is-ancestor", "HEAD", commit).returncode == 0:
+        git(folder, "reset", "-q", "--hard", commit)
+    else:
+        git(folder, "checkout", "-q", "--force", "--detach", commit)
+
+KEPT = {"folder": None, "patch": None, "edits": [], "new": [], "again": {}, "ref": None, "back": []}
 
 def guard(folder):
     # The remote process keeps this OS lock even if its SSH client disappears.
@@ -79,11 +257,9 @@ def ready(folder, settings, timeout):
 def verify(folder, commit, settings):
     if git(folder, "rev-parse", "HEAD") != commit:
         raise RuntimeError("editor is on another commit")
-    # Compare content against HEAD, including staged changes. Ignore only CR at EOL.
-    if git(folder, "diff", "--no-ext-diff", "--ignore-cr-at-eol", "HEAD", "--"):
+    if edits(folder):
         raise RuntimeError("tracked file content differs")
-    extra = git(folder, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
-    if any(p and not any(fnmatch.fnmatchcase(p, pattern) for pattern in settings.get("leave", [])) for p in extra):
+    if new_files(folder, settings.get("leave") or [])[0]:
         raise RuntimeError("untracked file content differs")
 
 def reply(out, data):
@@ -132,22 +308,19 @@ def main(stdin, out):
             reply(out, {"ok": True})
             return
 
+    busy = why_in_use(folder)
+    if busy:
+        raise RuntimeError("{} is in use: {}; nothing there was moved".format(folder.as_posix(), busy))
     exists = (folder / ".git").exists()
     have = []
     has_commit = False
     head = None
     if exists:
         have = git(folder, "for-each-ref", "--format=%(objectname)").split()
-        head_r = subprocess.run(["git", "-C", str(folder), "rev-parse", "--verify", "HEAD^{commit}"],
-                                stdin=subprocess.DEVNULL, capture_output=True,
-                                env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
-        if head_r.returncode == 0:
-            head = head_r.stdout.decode("utf-8", "replace").strip()
-            if head and head not in have:
-                have.append(head)
-        has_commit = subprocess.run(["git", "-C", str(folder), "cat-file", "-e", commit + "^{commit}"],
-                                    stdin=subprocess.DEVNULL, capture_output=True,
-                                    env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}).returncode == 0
+        head = head_of(folder)
+        if head and head not in have:
+            have.append(head)
+        has_commit = run(folder, "cat-file", "-e", commit + "^{commit}").returncode == 0
     out.write(json.dumps({"folder": folder.as_posix(), "have": have, "has_commit": has_commit}).encode() + b"\n")
     out.flush()
 
@@ -171,7 +344,8 @@ def main(stdin, out):
         if not exists:
             folder.mkdir(parents=True, exist_ok=True)
             git(folder, "init", "-q")
-        for k, v in (("core.autocrlf", "false"), ("core.longpaths", "true")):
+        # `input` writes files as the project has them and still takes a file with Windows line endings as unchanged.
+        for k, v in (("core.autocrlf", "input"), ("core.longpaths", "true")):
             git(folder, "config", k, v)
         if pack is not None:
             git(folder, "-c", "transfer.fsckObjects=true", "fetch", "-q", "--no-tags", "--no-prune",
@@ -188,36 +362,8 @@ def main(stdin, out):
         code, output = command(folder, [settings["before_update"]], settings, req["timeout"])
         if code:
             raise RuntimeError("before_update failed: " + output)
-    patch_path = None
-    head_r = subprocess.run(["git", "-C", str(folder), "rev-parse", "--verify", "HEAD^{commit}"],
-                            stdin=subprocess.DEVNULL, capture_output=True,
-                            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
-    if head_r.returncode == 0:
-        added_r = subprocess.run(["git", "-C", str(folder), "diff", "--no-renames", "--name-only", "--diff-filter=A",
-                                  "-z", "HEAD", commit],
-                                 stdin=subprocess.DEVNULL, capture_output=True,
-                                 env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
-        if added_r.returncode == 0 and added_r.stdout:
-            clashes = [p for p in added_r.stdout.decode("utf-8", "surrogateescape").split("\0")
-                       if p and ((folder / p).is_file() or (folder / p).is_symlink())]
-            for i in range(0, len(clashes), 100):
-                git(folder, "add", "-f", "--", *clashes[i:i + 100])
-        diff_r = subprocess.run(["git", "-C", str(folder), "diff", "--binary", "HEAD"],
-                                stdin=subprocess.DEVNULL, capture_output=True,
-                                env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
-        if diff_r.returncode != 0:
-            raise RuntimeError("git diff failed: {}".format(diff_r.stderr.decode("utf-8", "replace").strip()[-400:]))
-        if diff_r.stdout:
-            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-            cand = folder.parent / "{}-{}.patch".format(folder.name, stamp)
-            n = 1
-            while cand.exists():
-                cand = folder.parent / "{}-{}-{}.patch".format(folder.name, stamp, n)
-                n += 1
-            cand.write_bytes(diff_r.stdout)
-            patch_path = cand.as_posix()
-
-    git(folder, "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "checkout", "-q", "--force", "--detach", commit)
+    set_aside(folder, commit, (settings or req).get("leave") or [], KEPT)
+    move(folder, commit, req.get("on_main"))
     git(folder, "update-ref", "refs/sb/editor/current", commit)
     result = {}
     if settings:
@@ -227,12 +373,17 @@ def main(stdin, out):
                 raise RuntimeError("after_update failed: " + output)
         ready(folder, settings, req["timeout"])
         result = play(folder, commit, settings, req)
-    reply(out, {"ok": True, "folder": folder.as_posix(), "commit": commit, "patch": patch_path, **result})
+    reply(out, {"ok": True, "folder": folder.as_posix(), "commit": commit, "patch": KEPT["patch"],
+                "kept": KEPT if KEPT["folder"] or KEPT["again"] or KEPT["ref"] else None, **result})
 
 try:
     main(sys.stdin.buffer, sys.stdout.buffer)
 except Exception as e:
-    sys.stdout.buffer.write(json.dumps({"ok": False, "error": str(e)}).encode("utf-8", "replace") + b"\n")
+    said = str(e)
+    if KEPT["back"]:  # it broke after your work was set aside: still say where that is
+        said += "; set aside before that: {}. To bring it back: {}".format(
+            " and ".join(x for x in (KEPT["folder"], KEPT["ref"]) if x), " ; ".join(KEPT["back"]))
+    sys.stdout.buffer.write(json.dumps({"ok": False, "error": said}).encode("utf-8", "replace") + b"\n")
     sys.stdout.buffer.flush()
     sys.exit(1)
 '''
@@ -279,7 +430,9 @@ def _exchange(p: subprocess.Popen[bytes], repo_path: str, commit: str, target_fo
     """Run the handshake + incremental bundle transfer over an already-started remote Python process."""
     assert p.stdin is not None and p.stdout is not None
     script = REMOTE.encode("utf-8")
-    req = {"folder": target_folder, "commit": commit, "repo_name": _repo_name(repo_path), **(request or {})}
+    on_main = subprocess.run(["git", "-C", repo_path, "merge-base", "--is-ancestor", commit, "refs/heads/main"],
+                             capture_output=True, timeout=timeout).returncode == 0
+    req = {"folder": target_folder, "commit": commit, "repo_name": _repo_name(repo_path), "on_main": on_main, **(request or {})}
     p.stdin.write(b"%d\n" % len(script) + script + json.dumps(req).encode("utf-8") + b"\n")
     p.stdin.flush()
 
@@ -318,6 +471,7 @@ def _exchange(p: subprocess.Popen[bytes], repo_path: str, commit: str, target_fo
         "commit": str(done["commit"]),
         "patch": str(done["patch"]) if done.get("patch") else None,
         "bytes": size,
+        "kept": done.get("kept"),
         **{k: done[k] for k in ("status", "output", "exit_code", "pictures") if k in done},
     }
 
@@ -325,7 +479,10 @@ def _exchange(p: subprocess.Popen[bytes], repo_path: str, commit: str, target_fo
 def sync(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], commit: str | None = None,
          folder: str | None = None) -> dict[str, Any]:
     """Bring the fixed editor folder for `repo` on machine `name` to `commit` (default: `main`'s newest).
-    Records the folder in `$SB_HUB_HOME/machines.json` and returns `{folder, commit, patch, bytes}`."""
+    Records the folder in `$SB_HUB_HOME/machines.json` and returns `{folder, commit, patch, bytes, kept}`. `kept` is None
+    or what was set aside: `folder` (dated, beside the copy), `patch` with its `edits`, `new` files, `again` ({path: the
+    earlier folder that already holds it}), `ref` of a commit that was on no branch, and `back`, the commands that bring
+    it back. RuntimeError when the folder is in use (another branch, an unfinished merge): nothing moved."""
     if not name:
         raise ValueError("name the device")
     m = hub_relay.machines(home).get(name)
@@ -336,12 +493,27 @@ def sync(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], 
     repo_path, sha = resolve_commit(repo, commit)
     recorded = (m.get("editors") or {}).get(repo_path) if isinstance(m.get("editors"), dict) else None
     target_folder = folder or (str(recorded) if recorded else None)
+    project = hub_project.load_project(repo_path) or {}
     try:
-        result = _transport(m, repo_path, sha, target_folder)
+        result = _transport(m, repo_path, sha, target_folder, {"leave": project.get("elsewhere", {}).get("leave") or []})
     except RuntimeError as exc:
         raise RuntimeError(f"editor sync to {name} failed: {exc}") from exc
     hub_devices.set_editor(home, name, repo_path, result["folder"])
     return result
+
+
+def kept_lines(kept: dict[str, Any] | None) -> list[str]:
+    """What an update set aside, where, and the commands that bring it back, one line each."""
+    if not kept:
+        return []
+    lines = []
+    if kept["folder"]:
+        lines.append("set aside in {}: {}".format(kept["folder"], ", ".join([*kept["edits"], *kept["new"]])))
+    if kept["ref"]:
+        lines.append("a commit on no branch is kept as {}".format(kept["ref"]))
+    lines += ["already kept in {}: {}".format(folder, ", ".join(p for p, f in kept["again"].items() if f == folder))
+              for folder in sorted(set(kept["again"].values()))]
+    return lines + ["bring it back: " + command for command in kept["back"]]
 
 
 def _transport(machine: dict[str, Any], repo: str, commit: str, folder: str | None,
