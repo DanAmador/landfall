@@ -1810,6 +1810,12 @@ class Supervisor:
         if state == "integrate":
             self.kinds.of(res["integrate"]["repo"]).start_stage(self, item, res)
             return
+        if state == "recheck" and res.get("integrate"):  # stayed landed (exit 75 / remote editor lost): retries stage
+            self._update(key, state="recheck", integrate=res["integrate"], ended=None,
+                         commit=res["commit"] or item.get("commit"), pid=None, pid_start=None, started=None,
+                         recheck_at=res.get("recheck_at") or self.hub.now() + hub_base.RECHECK_EVERY,
+                         checked=None, note=res["note"])
+            return
         repo = item.get("repo") or (res.get("t") or {}).get("repo")
         if any(kind.applied(self, item, res, repo) for kind in self.kinds.all()):  # a kind put it on the queue itself
             return
@@ -1837,7 +1843,8 @@ class Supervisor:
         if state == "landed" and res.get("unplayed"):  # compiled, not played: it waits for an integrator (ticket 257)
             self._update(key, state="queued", integrate_only=True, unplayed=res["unplayed"], ended=None, pid=None,
                          pid_start=None, started=None, rechecks=None, recheck_at=None, commit=res["commit"],
-                         compiled=res.get("compiled"), drop=("played", "land_n"), checked=None, note=res["note"])
+                         compiled=res.get("compiled"), drop=("played", "land_n"), checked=None, note=res["note"],
+                         **({"mac_only": True} if res.get("mac_only") else {}))
             return
         if state == "landed" and res.get("unclosed"):  # judged, only its close timed out: no second review, nothing asked
             self._update(key, state="landed", unclosed=True, ended=None, landed_at=item.get("landed_at") or self.hub.now(),
@@ -2052,8 +2059,8 @@ class Supervisor:
             with self.hub._lock:
                 it = next((dict(i) for i in self.hub._data["queue"]["items"] if i["key"] == landing["key"]), None)
             if it and it.get("integrate"):
-                if stage_still_runs(it):
-                    continue  # its integrator still runs: _recover adopts it, and it is judged when it ends
+                if stage_still_runs(it) or it.get("state") == "recheck":
+                    continue  # its integrator still runs (_recover adopts it) or waits for a free Editor (stays landed)
                 kind = self.kinds.of(landing["repo"])
                 kind.undo_stage(self, it, "the hub stopped during its {} stage".format(kind.name), landing.get("tree"))
                 continue
@@ -2380,7 +2387,7 @@ class Supervisor:
             run["t"] = row
         if item.get("integrate"):  # its stage ended: its kind judges it (the integrator's verdict and the checks)
             res = self.kinds.of(item["integrate"]["repo"]).stage_result(self.runner, item, run, over)
-            self._update(key, drop=("integrate", "integrate_only"))
+            self._update(key, drop=("integrate", "integrate_only", "mac_only"))
         else:
             to = None if over else self.hub.integrator_for(item)
             res = self.runner.finish(item, run, over, to=to)
@@ -2772,6 +2779,14 @@ class Supervisor:
             return
         if row is None:
             self._end(key, "skipped", note="no longer open: it was resolved or dropped while its checks waited")
+            return
+        if item.get("integrate"):  # landed, its stage waits for a free Editor (ticket 416)
+            stage = dict(item["integrate"])
+            self.kinds.of(stage["repo"]).start_stage(self, item, {
+                "t": row, "run": stage.get("folder") or item.get("run") or str(self.hub.home),
+                "integrate": stage, "base": item.get("base_sha") or stage["before"],
+                "commit": item.get("commit") or stage["sha"], "review": item.get("review"),
+                "report": stage.get("report")})
             return
         if item.get("checked") is not None:  # the checks passed and the review could not run: only it runs again
             self._update(key, state="review", recheck_at=None, note="the review runs again")  # in its map's next one

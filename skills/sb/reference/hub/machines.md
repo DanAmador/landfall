@@ -158,5 +158,14 @@ Use `--check` for the In Play line, `--prints` for its expected output, and repe
 `--` separator for its evidence. A failed remote command is repeated on the Mac; the Mac's result counts. For evidence that fails despite a zero exit code, the reviewer repeats with `--mac`. Finished
 tickets already waiting for the remote editor go first. Checks listed in `elsewhere.stays_here` use the Mac.
 
+**The Unity stage runs there when the Mac's Editor is closed or busy.** When a landed ticket's Unity stage starts and
+this Mac's Editor is not open (or stays busy past `MAC_BUSY_LIMIT`), the hub takes the turn of the first switched-on
+computer whose Unity is free for the whole stage (`hub_editors.take_stage`), moves its copy to the landed commit first
+so `Copies` does not move it back in between, and runs the integrator against that computer (`sbhub.py editor-run` to
+run a command there, `sbhub.py editor-fetch` to bring files back). After-landing check lines run on that same computer
+and commit; an exit 75 alone keeps a `works` landing instead of backing it out. Checks matching `elsewhere.stays_here`
+still wait for this Mac while the ticket stays landed and its other checks play there. When no Editor is free anywhere,
+the ticket stays landed and waits to try again. The report and the board record which computer it played on.
+
 `GET /api/devices` includes `editors` when editors are configured, with the project, device (null for the Mac),
 state (`free`, `in use`, or `not answering`) and current lock holder in `by`.

@@ -235,7 +235,7 @@ class StageResultTest(SupCase):
                 (hub_git, "drop_tree", lambda *a: self.dropped.append(a)),
                 (hub_unity, "flood_reload", lambda repo, now, run=None: self.flood),
                 (self.sup.runner, "after_landing",
-                 lambda landing, lines, checks, trust=True: self.after_ran.append((landing, lines)) or self.after)):
+                 lambda landing, lines, checks, trust=True, **kw: self.after_ran.append((landing, lines)) or self.after)):
             p = mock.patch.object(target, name, fake)
             p.start()
             self.addCleanup(p.stop)
@@ -1084,6 +1084,281 @@ class BundleStageEndTest(SupCase):
         self.assertIn("back in the queue as a single run: game/m#2 came before it", third["note"])
         self.assertIn("game/m#3", self.released)
         self.assertNotIn("integrate", self.item())
+
+
+class ElsewhereStageTest(unittest.TestCase):
+    """Ticket 416: when this Mac's Unity Editor is closed or stays busy past MAC_BUSY_LIMIT, a landed ticket's Unity
+    stage and its after-landing check lines run on the first switched-on computer whose Unity is free, holding its turn
+    for the whole stage; stays_here checks wait for the Mac while the rest play; no free Editor anywhere keeps it landed
+    and waits; Mac answering in time uses the Mac as today."""
+
+    THERE = [sys.executable, "-c",
+             "import sys; n=int(sys.stdin.buffer.readline()); exec(compile(sys.stdin.buffer.read(n),'<remote>','exec'),{})"]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.home = self.root / "hub"
+        self.home.mkdir()
+        self.repo = self.root / "game"
+        self.laptop = self.root / "laptop-game"
+        self.folder = self.root / "run"
+        self.folder.mkdir()
+        self.repo.mkdir()
+        self._git("init", "-b", "main")
+        self._git("config", "user.email", "test@example.com")
+        self._git("config", "user.name", "Test")
+        (self.repo / "ProjectSettings").mkdir()
+        (self.repo / "ProjectSettings" / "ProjectVersion.txt").write_text("m_EditorVersion: 6000.5.5f1\n")
+        (self.repo / ".sb").mkdir()
+        (self.repo / ".sb" / "project.toml").write_text(
+            'version = 1\n\n[tool]\nlock = "unity:game"\n\n'
+            '[elsewhere]\nready = "tools/ready"\nafter_update = "tools/compile"\nstays_here = ["audio", "screenshot"]\n')
+        (self.repo / "tools").mkdir()
+        self.log_file = self.root / "remote-runs.log"
+        self._script("tools/ready",
+                     "#!/usr/bin/env python3\nimport pathlib, sys\n"
+                     "if (pathlib.Path.cwd() / 'busy').exists():\n  print('editor busy'); sys.exit(1)\n")
+        self._script("tools/compile",
+                     "#!/usr/bin/env python3\nimport pathlib, subprocess, sys\n"
+                     "sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()\n"
+                     "with open({!r}, 'a') as f: f.write('compile:' + sha + '\\n')\n"
+                     "print('compiled ' + sha[:9])\n".format(str(self.log_file)))
+        self._script("tools/play",
+                     "#!/usr/bin/env python3\nimport pathlib, subprocess, sys\n"
+                     "sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()\n"
+                     "with open({!r}, 'a') as f: f.write('play:' + sha + '\\n')\n"
+                     "p = pathlib.Path('Library/shot.png'); p.parent.mkdir(exist_ok=True); p.write_bytes(b'PNGDATA')\n"
+                     "print('PLAY_OK ' + sha[:9])\n".format(str(self.log_file)))
+        self._script(".sb/checks-compile.py",
+                     "#!/usr/bin/env python3\nimport pathlib, subprocess, sys\n"
+                     "if (pathlib.Path.cwd() / 'exit75').exists():\n  print('no editor'); sys.exit(75)\n"
+                     "sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()\n"
+                     "with open({!r}, 'a') as f: f.write('after:' + sha + '\\n')\n"
+                     "print('after-landing ok ' + sha[:9])\n".format(str(self.log_file)))
+        (self.repo / "Assets").mkdir()
+        (self.repo / "Assets" / "Base.cs").write_text("class Base {}\n")
+        self._git("add", "-A")
+        self._git("commit", "-m", "base")
+        self.base_sha = self._git("rev-parse", "HEAD")
+
+        # Landed commit for ticket 1
+        (self.repo / "Assets" / "Feature.cs").write_text("class Feature {}\n")
+        self._git("add", "Assets/Feature.cs")
+        self._git("commit", "-m", "feat\n\nTicket: game/m/001")
+        self.landed_sha = self._git("rev-parse", "HEAD")
+
+        # Real Hub + HTTP server + Supervisor
+        self.clock = Clock(1_765_000_000.0)
+        self.hub = Hub(self.home, now=self.clock)
+        self.addCleanup(self.hub.inbox.close)
+        self.hub._fresh_tickets = lambda: []
+        import hub_devices, hub_editors, hub_providers
+        hub_providers.set_trusted(self.home, str(self.repo), True)
+        hub_devices.save(self.home, {"laptop": {
+            "host": "fake", "command": self.THERE,
+            "editors": {os.path.realpath(str(self.repo)): str(self.laptop)},
+        }})
+        hub_editors.sync(self.home, "laptop", self.repo, self.base_sha, str(self.laptop))
+        # Start a real HTTP server on an ephemeral port so `sbhub.py editor-run` / `editor-fetch` talk to this hub.
+        from http.server import ThreadingHTTPServer
+        import threading
+        server = ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.port = port
+
+        self.sup = Supervisor(self.hub, port=port)
+        self.sup.close_off = False
+        self.addCleanup(self.sup.stop)
+        self.kind = self.sup.kinds.get(sbhub.UnityKind)
+        self.kind.sleep = lambda s: setattr(self.clock, "t", self.clock.t + s)
+        self.briefs, self.envs = [], []
+        self.fetched_dir = self.root / "fetched"
+        with self.hub._lock:
+            self.hub._data["installed"]["claude"] = {"kind": "claude"}
+        self.hub.launcher = self._launch
+        for target, name, fake in (
+                (hub_http, "notify", lambda *a: None),
+                (self.sup.runner, "sbmap", lambda *a: (0, "", ""))):
+            p = mock.patch.object(target, name, fake)
+            p.start()
+            self.addCleanup(p.stop)
+        self.env_patch = mock.patch.dict(os.environ, {"SB_HUB_HOME": str(self.home), "SB_HUB_OWNER_WAIT": "0"})
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
+        self.lock = hub_unity.unity_lock(self.repo)
+        self.report_file = self.folder / "1.md"
+        self.report_file.write_text(
+            "## In plain words\n\nAdded Feature.\n\n## Play checks\n\n"
+            "1. Feature works\n- **Command**: `tools/play`\n- **Minutes**: 1\n")
+
+    def _git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.repo), *args], text=True).strip()
+
+    def _script(self, rel, body):
+        p = self.repo / rel
+        p.write_text(body)
+        p.chmod(0o755)
+
+    def _launch(self, inst, brief, repo, model, env, log):
+        self.briefs.append(brief)
+        self.envs.append(dict(env))
+        Path(log).write_text("integrator started\n")
+        # If this is a remote brief, actually run the brief's editor-run and editor-fetch commands against the real hub!
+        if "editor-run" in brief:
+            run_env = {**os.environ, **env}
+            sbhub_py = str(hub_base.SBHUB)
+            for cmd in (["tools/compile"], ["tools/play"]):
+                r = subprocess.run([sys.executable, sbhub_py, "editor-run", "--port", str(self.port),
+                                    "--repo", str(self.repo), "laptop", "--", *cmd],
+                                   env=run_env, capture_output=True, text=True, timeout=60)
+                if r.returncode != 0:
+                    raise AssertionError(f"editor-run {cmd} failed ({r.returncode}): {r.stdout} {r.stderr}")
+            r = subprocess.run([sys.executable, sbhub_py, "editor-fetch", "--port", str(self.port),
+                                "--repo", str(self.repo), "--to", str(self.fetched_dir), "laptop", "Library/shot.png"],
+                               env=run_env, capture_output=True, text=True, timeout=60)
+            if r.returncode != 0:
+                raise AssertionError(f"editor-fetch failed ({r.returncode}): {r.stdout} {r.stderr}")
+        (self.folder / "1-integrate.md").write_text("## In plain words\n\nPlayed and works.\n\nVERDICT: works\n")
+        return subprocess.Popen([sys.executable, "-c", "pass"])
+
+    def _start_and_finish(self, done_when="1. In Play: Feature works"):
+        stage = {"key": "game/m#1", "repo": str(self.repo), "before": self.base_sha, "sha": self.landed_sha,
+                 "tree": None, "branch": "", "dirty": []}
+        self.assertTrue(self.hub.lock(self.lock, hub_git._landing_by(stage), landing=stage)["ok"])
+        item = {"key": "game/m#1", "kind": "ticket", "repo": str(self.repo), "state": "checking",
+                "map": "game/m", "model": "sonnet", "runner": "claude"}
+        with self.hub._lock:
+            self.hub._data["queue"]["items"].append(item)
+        t = {"num": 1, "map": "game/m", "title": "Feature", "repo": str(self.repo), "done_when": done_when,
+             "checks": ["after-landing: python3 .sb/checks-compile.py"]}
+        self.kind.start_stage(self.sup, item, {"t": t, "run": str(self.folder), "base": self.base_sha,
+                                               "commit": self.landed_sha, "integrate": stage,
+                                               "report": str(self.report_file)})
+        with self.hub._lock:
+            cur = dict(next(i for i in self.hub._data["queue"]["items"] if i["key"] == "game/m#1"))
+        if cur["state"] == "running":
+            run = self.sup.procs.pop("game/m#1")
+            run["p"].wait(timeout=10)
+            res = self.kind.stage_result(self.sup.runner, cur, run, False)
+            self.sup._update("game/m#1", drop=("integrate", "integrate_only", "mac_only"))
+            self.sup._apply(cur, res)
+            with self.hub._lock:
+                cur = dict(next(i for i in self.hub._data["queue"]["items"] if i["key"] == "game/m#1"))
+            return cur, res
+        return cur, None
+
+    def _mac_status(self, responses):
+        it = iter(responses)
+        last = responses[-1]
+        def fake_run(cmd, **kw):
+            payload = next(it, last)
+            if isinstance(payload, str):
+                return subprocess.CompletedProcess(cmd, 1, "", payload)
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+        self.kind.unity_cmd = fake_run
+
+    def test_mac_closed_runs_stage_and_after_landing_on_other_computer(self):
+        self._mac_status(["EDITOR_NOT_RUNNING"])
+        cur, res = self._start_and_finish()
+        self.assertEqual(cur["state"], "landed")
+        self.assertEqual(res["played"]["device"], "laptop")
+        self.assertIn("laptop", cur["note"])
+        self.assertIn("laptop", self.report_file.read_text())
+        self.assertIn("editor-run", self.briefs[0])
+        self.assertIn("editor-fetch", self.briefs[0])
+        self.assertIn("laptop", self.briefs[0])
+        self.assertEqual((self.fetched_dir / "Library" / "shot.png").read_bytes(), b"PNGDATA")
+        runs = self.log_file.read_text().splitlines()
+        self.assertIn("compile:" + self.landed_sha, runs)
+        self.assertIn("play:" + self.landed_sha, runs)
+        self.assertIn("after:" + self.landed_sha, runs)
+        self.assertEqual(self._git("rev-parse", "HEAD"), self.landed_sha)  # nothing taken back
+        with self.hub._lock:
+            self.assertEqual(self.hub._data["locks"], {})  # both Mac and laptop locks released
+
+    def test_mac_busy_past_limit_runs_stage_on_other_computer(self):
+        self._mac_status([{"status": "compiling", "compiling": True}])
+        start_t = self.clock.t
+        cur, res = self._start_and_finish()
+        self.assertGreaterEqual(self.clock.t - start_t, hub_unity.MAC_BUSY_LIMIT)
+        self.assertEqual(cur["state"], "landed")
+        self.assertEqual(res["played"]["device"], "laptop")
+        self.assertIn("after:" + self.landed_sha, self.log_file.read_text().splitlines())
+        self.assertEqual(self._git("rev-parse", "HEAD"), self.landed_sha)
+
+    def test_mac_ready_in_time_uses_mac_as_today(self):
+        self._mac_status([{"status": "compiling", "compiling": True}, {"status": "ready"}])
+        cur, res = self._start_and_finish()
+        self.assertEqual(cur["state"], "landed")
+        self.assertNotIn("device", res["played"])
+        self.assertNotIn("editor-run", self.briefs[0])
+        self.assertIn("after:" + self.landed_sha, self.log_file.read_text().splitlines())
+        laptop_head = subprocess.check_output(["git", "-C", str(self.laptop), "rev-parse", "HEAD"], text=True).strip()
+        self.assertEqual(laptop_head, self.base_sha)  # laptop was never moved to landed_sha
+
+    def test_stays_here_check_waits_for_mac_still_landed_with_other_checks_played(self):
+        self.report_file.write_text(
+            "## In plain words\n\nAdded audio + movement.\n\n## Play checks\n\n"
+            "1. Movement works\n- **Command**: `tools/play`\n- **Minutes**: 1\n\n"
+            "2. Audio cue plays\n- **Command**: `tools/play --audio`\n- **Minutes**: 1\n")
+        self._mac_status(["EDITOR_NOT_RUNNING"])
+        cur, res = self._start_and_finish(done_when="1. In Play: Movement works\n2. In Play: Audio cue plays")
+        self.assertEqual(cur["state"], "queued")
+        self.assertTrue(cur.get("integrate_only"))
+        self.assertTrue(cur.get("mac_only"))
+        self.assertIn("laptop", cur["note"])
+        self.assertIn("Mac", cur["note"])
+        self.assertIn("play:" + self.landed_sha, self.log_file.read_text().splitlines())
+        self.assertIn("These checks stay on this Mac", self.briefs[0])
+        self.assertEqual(self._git("rev-parse", "HEAD"), self.landed_sha)  # stays landed
+
+    def test_no_editor_free_anywhere_waits_without_taking_back(self):
+        (self.laptop / "busy").touch()
+        self._mac_status(["EDITOR_NOT_RUNNING"])
+        cur, res = self._start_and_finish()
+        self.assertIsNone(res)
+        self.assertEqual(cur["state"], "recheck")
+        self.assertIn("no Editor is free anywhere", cur["note"])
+        self.assertTrue(cur.get("integrate"))
+        self.assertEqual(self._git("rev-parse", "HEAD"), self.landed_sha)  # nothing taken back
+
+    def test_exit_75_after_works_keeps_landing_and_retries(self):
+        # Sync laptop first, then make after-landing exit 75 during stage_result.
+        self._mac_status(["EDITOR_NOT_RUNNING"])
+        stage = {"key": "game/m#1", "repo": str(self.repo), "before": self.base_sha, "sha": self.landed_sha,
+                 "tree": None, "branch": "", "dirty": []}
+        self.assertTrue(self.hub.lock(self.lock, hub_git._landing_by(stage), landing=stage)["ok"])
+        item = {"key": "game/m#1", "kind": "ticket", "repo": str(self.repo), "state": "checking",
+                "map": "game/m", "model": "sonnet", "runner": "claude"}
+        with self.hub._lock:
+            self.hub._data["queue"]["items"].append(item)
+        t = {"num": 1, "map": "game/m", "title": "Feature", "repo": str(self.repo),
+             "done_when": "1. In Play: Feature works",
+             "checks": ["after-landing: python3 .sb/checks-compile.py"]}
+        self.kind.start_stage(self.sup, item, {"t": t, "run": str(self.folder), "base": self.base_sha,
+                                               "commit": self.landed_sha, "integrate": stage,
+                                               "report": str(self.report_file)})
+        with self.hub._lock:
+            cur = dict(next(i for i in self.hub._data["queue"]["items"] if i["key"] == "game/m#1"))
+        run = self.sup.procs.pop("game/m#1")
+        run["p"].wait(timeout=10)
+        # Simulate laptop's after-landing check exiting 75 after integrator wrote VERDICT: works.
+        (self.laptop / "exit75").touch()
+        res = self.kind.stage_result(self.sup.runner, cur, run, False)
+        self.sup._update("game/m#1", drop=("integrate", "integrate_only", "mac_only"))
+        self.sup._apply(cur, res)
+        with self.hub._lock:
+            after_75 = dict(next(i for i in self.hub._data["queue"]["items"] if i["key"] == "game/m#1"))
+        self.assertEqual(after_75["state"], "recheck")
+        self.assertTrue(after_75.get("integrate", {}).get("after_only"))
+        self.assertEqual(self._git("rev-parse", "HEAD"), self.landed_sha)  # NOT taken back!
+
 
 if __name__ == "__main__":
     unittest.main()

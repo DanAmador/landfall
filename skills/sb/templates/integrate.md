@@ -160,3 +160,75 @@ If the Editor could not be reached at all, end the report with:
 - Done when: {done_when}
 - In Play lines:
 {play_lines}
+<!-- form: elsewhere. The integrator's prompt when this Mac's Unity is closed or busy and the stage runs on another
+     computer's Unity Editor (`hub_unity.UnityKind.start_stage`, ticket 416). -->
+# Bring {ticket} into {repo_name}'s build (on {device})
+
+You are the sb hub's integrator. You run alone and headless, editing and committing in {repo_name}'s main folder
+(`{repo}`) on this Mac, while **compiling and playing on `{device}`'s Unity Editor** (this Mac's Unity Editor was not
+available). Nobody is there to answer questions while you run.
+
+A worker wrote **{title}** in its own folder, without Unity. {landed} You are the ticket's last stage: the hub holds
+`{device}`'s Unity turn for this whole stage and has already moved `{device}`'s copy to the landed commit, so nothing
+else will move it back while you work. Work steadily, and end once it works or once you know it will not.
+
+What you need is in this brief. **Your first command is the compile on `{device}`** (step 1), before you read anything.
+
+- Computer running Unity for this stage: **`{device}`**
+- The one command that runs a project command on `{device}` (syncs `{device}` to `HEAD` when you commit a fix, then
+  runs the command there):
+  `{run_there} <command> [args...]`
+- The one command that brings files (screenshots, videos, logs) back from `{device}`:
+  `{fetch_there} <remote-relative-path> [...] [--to <local-dir>]`
+- The whole ticket, only if you need more: `{sbmap} show {map} {num3}`
+- The worker's whole report, only if you need more: {report}
+- Its commits: `git log --stat --grep "Ticket: {map}/{num3}"`
+
+## Done when
+
+{done_when}
+
+## How
+
+Never run `unity` commands directly on this Mac for this stage: run every compile and Play command on `{device}` through
+`{run_there} ...` (one command per shell call, never chained with `sleep` or inside a loop). Edit files and commit fixes
+in `{repo}` on this Mac; the next `{run_there}` call syncs `{device}` to your new `HEAD` automatically.
+
+1. **Compile on `{device}`, at once.** Run the project's compile command through the hub so it records the clean compile
+   for `HEAD`:
+   `{compiled} {run_there} tools/compile`
+   Fix every compile error with the smallest change in `{repo}`, commit it, and compile again on `{device}`. Your last
+   compile comes after your last commit, with every fix committed.
+2. **If `{device}`'s Editor cannot be reached** (exits 75 or reports not ready / unreachable after retrying once in a
+   new call): write the report with `VERDICT: no unity` and end.
+3. **Play on `{device}`.** Run each of the worker's Play checks through `{run_there} ...`, and bring any screenshot or
+   recording back with `{fetch_there} <path> --to <local-dir>` so you can inspect it. Compare what each check prints
+   with the number it expects. Fix what does not work, staying inside what the ticket asked for, commit your fix in
+   `{repo}`, and re-run on `{device}`.
+   **At most 15 minutes of Play in all**, the shortest checks first. A check that asks for more is played for the
+   time that is left: write it down as played in part, with the numbers you saw. That alone is never `broken`.
+   **A bug the ticket did not cause** is not fixed in this turn: describe it under `## Found on the way` in your
+   report. Only a compile error is fixed whoever caused it.
+4. **Leave `{repo}` clean.** Commit every change you mean by path:
+   `git commit -m "fix(integrate): <what you fixed, in plain words>" -m "Ticket: {map}/{num3}" -- <paths>`.
+   Files changed only during Play that you do not mean to keep, leave alone.
+5. **Never** do any of the following:
+   - stash, reset, rebase, check out a branch, amend, push or tag;
+   - start a second Editor, a batch Editor or a clone;
+   - start Unity's Test Runner;
+   - take or free `{lock}` (it is yours until you end);
+   - resolve the ticket (the hub does).
+
+When it works, end. When you cannot make it work within about {minutes} minutes, or making it work needs a decision,
+stop. Commit what is a clear fix and say why you stopped.
+
+## Your report
+
+Write it to `{out}`. Open with `## In plain words`: two to four sentences the owner can read on a phone, saying that it
+was played on `{device}`, what you played, what works, and what you fixed or could not fix. Then, for each Play check,
+what you saw (all of it, or played in part). Then your commits. Then, when you found a bug the ticket did not cause,
+`## Found on the way`: one line each, what happens and where. The **last line** is exactly one of:
+
+    VERDICT: works
+    VERDICT: broken
+    VERDICT: no unity

@@ -13,6 +13,7 @@ commit by itself. `Rehearsal` plays a finished ticket's Play checks there before
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import fcntl
 import hashlib
@@ -27,7 +28,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, IO, Callable, NamedTuple, Sequence
+from typing import Any, IO, Callable, Mapping, NamedTuple, Sequence
 
 import hub_devices
 import hub_git
@@ -305,14 +306,20 @@ def git_bash():
     raise RuntimeError("Git for Windows bash.exe not found beside git on PATH")
 
 def command(folder, args, settings, timeout):
-    file = (folder / args[0]).resolve()
-    if not file.is_file() or folder not in file.parents:
-        raise RuntimeError("command must be a file inside the project: " + args[0])
-    argv = [str(file), *args[1:]]
-    if settings.get("shell") == "git-bash":
-        argv = [git_bash(), file.as_posix(), *args[1:]]
-    elif settings.get("shell"):
-        argv = [settings["shell"], "-c", " ".join(shlex.quote(a) for a in [file.as_posix(), *args[1:]])]
+    if args[0] in ("python", "python3") and len(args) >= 2 and not args[1].startswith("-"):
+        file = (folder / args[1]).resolve()
+        if not file.is_file() or folder not in file.parents:
+            raise RuntimeError("command must be a file inside the project: " + args[1])
+        argv = [sys.executable, str(file), *args[2:]]
+    else:
+        file = (folder / args[0]).resolve()
+        if not file.is_file() or folder not in file.parents:
+            raise RuntimeError("command must be a file inside the project: " + args[0])
+        argv = [str(file), *args[1:]]
+        if settings.get("shell") == "git-bash":
+            argv = [git_bash(), file.as_posix(), *args[1:]]
+        elif settings.get("shell"):
+            argv = [settings["shell"], "-c", " ".join(shlex.quote(a) for a in [file.as_posix(), *args[1:]])]
     with tempfile.TemporaryFile() as said:  # no pipe: a child it leaves behind would hold that open past the limit
         try:
             code = subprocess.run(argv, cwd=str(folder), stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT,
@@ -341,7 +348,11 @@ def reply(out, data):
 
 def play(folder, commit, settings, request):
     timeout = request["timeout"]
-    verify(folder, commit, settings)
+    if request.get("stage"):
+        if git(folder, "rev-parse", "HEAD") != commit:
+            raise RuntimeError("editor is on another commit")
+    else:
+        verify(folder, commit, settings)
     args = list(request["args"])
     picture_folder = request.get("picture_folder")
     scratch = (folder / picture_folder).resolve() if picture_folder else None
@@ -396,12 +407,23 @@ def main(stdin, out):
     # All operations on this folder, including manual sync, exclude a detached remote process.
     reservation = guard(folder)
     AT["folder"] = folder
+    if req.get("fetch"):
+        files = {}
+        for path in req["fetch"]:
+            file = (folder / path).resolve()
+            if folder not in file.parents:
+                raise RuntimeError("file must be inside the project: " + path)
+            if not file.is_file():
+                raise RuntimeError("file not found on remote computer: " + path)
+            files[path] = base64.b64encode(file.read_bytes()).decode("ascii")
+        reply(out, {"ok": True, "folder": folder.as_posix(), "commit": head_of(folder) or commit, "files": files})
+        return
     was = marked(folder)
     if settings and was and not req.get("copy") and not req.get("recover"):
         if was.get("phase") != "built":
             raise RuntimeError("the folder is unusable: an update to {} did not finish; the next copy of main repairs it"
                                .format(str(was.get("to"))[:9]))
-        if was.get("to") == commit:
+        if was.get("to") == commit and not req.get("stage"):
             AT["errors"] = was.get("errors")
             raise RuntimeError("{} failed for this commit: {}".format(settings.get("after_update"), was.get("errors")))
     if settings:
@@ -498,9 +520,13 @@ def main(stdin, out):
             AT["errors"] = output.strip()[-8000:] or "it said nothing"
             mark(folder, "built", commit, owed, AT["errors"])
         if code:
-            raise RuntimeError("after_update failed: " + output)
+            if req.get("stage") and req.get("args") and code == 1:
+                pass
+            else:
+                raise RuntimeError("after_update failed: " + output)
     if settings or not owed:
-        mark_file(folder).unlink()
+        if not (req.get("stage") and AT["errors"]):
+            mark_file(folder).unlink()
     else:
         mark(folder, "updating", commit, owed)  # moved by hand, with no `after_update`: the next copy runs it
     if settings:
@@ -678,7 +704,7 @@ def _transport(machine: dict[str, Any], repo: str, commit: str, folder: str | No
         timer = threading.Timer(timeout, lambda: (late.set(), p.kill()))
         timer.start()
         try:
-            if request and request.get("recover"):
+            if request and (request.get("recover") or request.get("fetch")):
                 assert p.stdin is not None and p.stdout is not None
                 script = REMOTE.encode("utf-8")
                 payload = {"folder": folder, "repo_name": _repo_name(repo), "commit": commit, **request}
@@ -844,7 +870,9 @@ def _learned(home: str | os.PathLike[str], name: str, repo: str, seen: dict[str,
         hub_devices.set_copy(home, name, repo, {"commit": said.get("commit"), "usable": False, "errors": lines[:50],
                                                 "why": "it does not build there"}, moved=True)
     elif said and (seen.get("met") or said.get("unusable")):
-        hub_devices.set_copy(home, name, repo, {"commit": said.get("commit"), "usable": not said.get("unusable"),
+        was = hub_devices.copies(home).get(name, {}).get(repo, {})
+        still_usable = not said.get("unusable") and bool(was.get("usable")) and was.get("commit") == said.get("commit")
+        hub_devices.set_copy(home, name, repo, {"commit": said.get("commit"), "usable": still_usable,
                                                 "why": why, "errors": None}, moved=True)
     elif seen.get("met"):  # no last word from there: it may have stopped anywhere
         hub_devices.set_copy(home, name, repo, {"usable": False, "why": why, "errors": None})
@@ -894,6 +922,208 @@ def recover_elsewhere(home: str | os.PathLike[str], unlock: Callable[[str, str],
                     marker.unlink()
         except (OSError, RuntimeError, ValueError, KeyError):
             continue
+
+
+# ---- a Unity stage held on another computer for its whole run (ticket 416) ----
+
+def _stage_config(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str]) -> tuple[dict[str, Any], str, dict[str, Any], str]:
+    """(machine, real repo path, elsewhere settings, lock key) for a stage on `name`, or RuntimeError."""
+    machine = hub_relay.machines(home).get(name)
+    if not machine or machine.get("off"):
+        raise RuntimeError(f"{name} is unavailable")
+    repo_path = os.path.realpath(os.path.expanduser(repo))
+    project = hub_project.load_project(repo_path)
+    if project is None:
+        raise RuntimeError("project has no elsewhere configuration")
+    settings = project.get("elsewhere")
+    tool_lock = project.get("tool", {}).get("lock")
+    if not settings or not settings.get("ready") or not tool_lock:
+        raise RuntimeError("project has no complete elsewhere configuration")
+    if repo_path not in hub_providers.read_trusted(home):
+        raise RuntimeError("project is not trusted")
+    return machine, repo_path, settings, f"{tool_lock}@{name}"
+
+
+def stage_devices(home: str | os.PathLike[str], repo: str | os.PathLike[str]) -> list[str]:
+    """Switched-on computers with an editor folder for `repo`, when `repo` is trusted and configured for elsewhere."""
+    repo_path = os.path.realpath(os.path.expanduser(repo))
+    try:
+        project = hub_project.load_project(repo_path) or {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    settings = project.get("elsewhere") or {}
+    tool_lock = (project.get("tool") or {}).get("lock")
+    if not settings.get("ready") or not tool_lock or repo_path not in hub_providers.read_trusted(home):
+        return []
+    return [n for n, m in hub_relay.machines(home).items()
+            if not m.get("off") and repo_path in (m.get("editors") or {})]
+
+
+def _hub_ask(home: str | os.PathLike[str], hub: Any, port: int | None, what: str, payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    if hub is not None:
+        return getattr(hub, what)(payload["key"], payload["by"])
+    if port is None:
+        from hub_http import hub_port_file
+        try:
+            port = int(hub_port_file(home).read_text().strip())
+        except (OSError, ValueError):
+            raise RuntimeError("hub is unavailable") from None
+    from hub_cli import call
+    code, answer = call(port, "/api/" + what, payload, timeout=10)
+    return answer if code in (200, 409) else {"ok": False}
+
+
+def _holds_stage(home: str | os.PathLike[str], hub: Any, port: int | None, key: str, by: str) -> bool:
+    if hub is not None:
+        with hub._lock:
+            return (hub._data["locks"].get(key) or {}).get("by") == by
+    if port is None:
+        from hub_http import hub_port_file
+        try:
+            port = int(hub_port_file(home).read_text().strip())
+        except (OSError, ValueError):
+            raise RuntimeError("hub is unavailable") from None
+    from hub_cli import call
+    code, state = call(port, "/api/state", timeout=10)
+    if code != 200 or not isinstance(state, dict):
+        return False
+    return ((state.get("locks") or {}).get(key) or {}).get("by") == by
+
+
+def take_stage(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], commit: str, *, by: str,
+               hub: Any = None, port: int | None = None, timeout: float = 300, idle_timeout: float = 300,
+               sync_timeout: float = 600) -> dict[str, Any]:
+    """Take `name`'s editor turn for a whole Unity stage and move its copy to `commit` first.
+    Keeps `<tool.lock>@<name>` held on success (including when `after_update` exits 1 with compile errors, since the
+    integrator fixes those); releases it and raises Taken/RuntimeError on any infrastructure or busy failure."""
+    machine, repo_path, settings, key = _stage_config(home, name, repo)
+    _, sha = resolve_commit(repo_path, commit)
+    payload = {"key": key, "by": by}
+    marker = _reservation(home, key)
+    record = {**payload, "name": name, "repo": repo_path, "commit": sha,
+              "folder": (machine.get("editors") or {}).get(repo_path), "settings": settings, "armed": False}
+    seen: dict[str, Any] = {}
+    with open(marker.with_suffix(".lock"), "a+b") as lease, open(marker.with_suffix(".wait"), "a+b") as line:
+        why = _take(lease, line, marker, record, False, lambda: _hub_ask(home, hub, port, "lock", payload))
+        if why:
+            raise Taken(why)
+        record["armed"] = True
+        temp = marker.with_suffix(".tmp")
+        temp.write_text(json.dumps(record), encoding="utf-8")
+        os.replace(temp, marker)
+        keep_lock = False
+        over = False
+        kept: list[str] = []
+        try:
+            hub_devices.set_copy(home, name, repo_path, {"copying": sha})
+            result = _transport(machine, repo_path, sha, record["folder"], {
+                "settings": settings, "timeout": timeout, "idle_timeout": idle_timeout, "copy": True},
+                timeout=sync_timeout + 4 * timeout + idle_timeout, seen=seen)
+            over = True
+            keep_lock = True
+            hub_devices.set_editor(home, name, repo_path, result["folder"])
+            kept = kept_lines(result.get("kept"))
+            _learned(home, name, repo_path, seen, result["commit"], None)
+            marker.unlink(missing_ok=True)
+            return {"device": name, "folder": result["folder"], "commit": result["commit"], "kept": kept}
+        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            _learned(home, name, repo_path, seen, sha, str(exc))
+            said = seen.get("said") or {}
+            if said.get("errors"):
+                # The copy moved to `sha` and Unity answered; the landed commit just has compile errors to fix.
+                keep_lock = True
+                marker.unlink(missing_ok=True)
+                return {"device": name, "folder": record["folder"], "commit": sha, "errors": said["errors"]}
+            raise
+        finally:
+            hub_devices.set_copy(home, name, repo_path, {"copying": None, **({"kept": kept} if kept else {})})
+            if not keep_lock and (over or not seen.get("met") or (seen.get("said") or {}).get("errors")):
+                if _hub_ask(home, hub, port, "unlock", payload).get("ok"):
+                    marker.unlink(missing_ok=True)
+
+
+def release_stage(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], *, by: str,
+                  hub: Any = None, port: int | None = None) -> None:
+    """Release a stage's held editor lock on `name`."""
+    try:
+        _, _, _, key = _stage_config(home, name, repo)
+    except RuntimeError:
+        repo_path = os.path.realpath(os.path.expanduser(repo))
+        try:
+            tool_lock = (hub_project.load_project(repo_path) or {}).get("tool", {}).get("lock")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            tool_lock = None
+        if not tool_lock:
+            return
+        key = f"{tool_lock}@{name}"
+    _hub_ask(home, hub, port, "unlock", {"key": key, "by": by})
+    marker = _reservation(home, key)
+    if marker.exists():
+        try:
+            if json.loads(marker.read_text(encoding="utf-8")).get("by") == by:
+                marker.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+
+
+def run_stage_command(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], commit: str,
+                      args: Sequence[str], *, by: str, hub: Any = None, port: int | None = None,
+                      timeout: float = 300, idle_timeout: float = 300, sync_timeout: float = 600) -> dict[str, Any]:
+    """Run one project-relative command on `name` under the stage's already-held `<tool.lock>@<name>` turn.
+    Syncs `name`'s copy to `commit` if HEAD moved (e.g. after an integrator commit)."""
+    seen: dict[str, Any] = {}
+    try:
+        if not args:
+            raise RuntimeError("no command to run")
+        machine, repo_path, settings, key = _stage_config(home, name, repo)
+        _, sha = resolve_commit(repo_path, commit)
+        if not _holds_stage(home, hub, port, key, by):
+            raise RuntimeError(f"stage does not hold {key}")
+        marker = _reservation(home, key)
+        folder = (machine.get("editors") or {}).get(repo_path)
+        with open(marker.with_suffix(".lock"), "a+b") as lease:
+            fcntl.flock(lease, fcntl.LOCK_EX)
+            try:
+                result = _transport(machine, repo_path, sha, folder, {
+                    "settings": settings, "timeout": timeout, "idle_timeout": idle_timeout,
+                    "args": list(args), "pictures": [], "stage": True},
+                    timeout=sync_timeout + 4 * timeout + idle_timeout, seen=seen)
+                hub_devices.set_editor(home, name, repo_path, result["folder"])
+                _learned(home, name, repo_path, seen, result["commit"], None)
+                return result
+            except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+                _learned(home, name, repo_path, seen, sha, str(exc))
+                raise
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        return {"status": "not played", "reason": str(exc)}
+
+
+def fetch_stage_files(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], paths: Sequence[str], *,
+                      dest: str | os.PathLike[str] | None = None, by: str, hub: Any = None, port: int | None = None,
+                      timeout: float = 120) -> list[str]:
+    """Fetch project-relative files from `name`'s editor folder under the stage's held lock."""
+    if not paths:
+        raise ValueError("name at least one file to fetch")
+    machine, repo_path, settings, key = _stage_config(home, name, repo)
+    if not _holds_stage(home, hub, port, key, by):
+        raise RuntimeError(f"stage does not hold {key}")
+    folder = (machine.get("editors") or {}).get(repo_path)
+    marker = _reservation(home, key)
+    with open(marker.with_suffix(".lock"), "a+b") as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX)
+        result = _transport(machine, repo_path, "HEAD", folder,
+                            {"settings": settings, "timeout": timeout, "fetch": list(paths)}, timeout=timeout + 30)
+    files = result.get("files") or {}
+    written: list[str] = []
+    base = Path(dest) if dest else Path(repo_path)
+    for rel in paths:
+        if rel not in files:
+            raise RuntimeError("missing file in remote reply: " + rel)
+        target = base / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(base64.b64decode(files[rel]))
+        written.append(str(target))
+    return written
 
 
 # ---- a finished ticket's Play checks, before its turn on this computer ----

@@ -139,6 +139,49 @@ def cmd_lock(a: argparse.Namespace, verb: str) -> int:
     return 1
 
 
+def cmd_editor_run(a: argparse.Namespace, cmd: Sequence[str]) -> int:
+    """`sbhub.py editor-run <device> [--repo R] [--commit SHA] [--by B] [--timeout S] -- <cmd> [args...]`:
+    run one project-relative command on `device` under this stage's held turn."""
+    if not cmd:
+        print("sbhub editor-run: name the command after --", file=sys.stderr)
+        return 2
+    import hub_editors
+    repo = os.path.realpath(a.repo) if a.repo else os.path.realpath(hub_git.project_root(os.getcwd()))
+    by = a.by or os.environ.get(hub_base.LOCK_BY_ENV) or ""
+    if not by:
+        print("sbhub editor-run: --by or {} is required".format(hub_base.LOCK_BY_ENV), file=sys.stderr)
+        return 2
+    commit = a.commit or hub_git._git(repo, "rev-parse", "HEAD")
+    res = hub_editors.run_stage_command(
+        _hub_home(), a.device, repo, commit, list(cmd), by=by, port=a.port, timeout=a.timeout)
+    if res.get("status") != "played":
+        print("sbhub editor-run: {}".format(res.get("reason") or "not played"), file=sys.stderr)
+        return 75
+    if res.get("output"):
+        print(res["output"], end="", flush=True)
+    return int(res.get("exit_code") or 0)
+
+
+def cmd_editor_fetch(a: argparse.Namespace) -> int:
+    """`sbhub.py editor-fetch <device> [--repo R] [--to DIR] [--by B] <path> [...]`:
+    bring project-relative files back from `device`'s editor folder under this stage's held turn."""
+    import hub_editors
+    repo = os.path.realpath(a.repo) if a.repo else os.path.realpath(hub_git.project_root(os.getcwd()))
+    by = a.by or os.environ.get(hub_base.LOCK_BY_ENV) or ""
+    if not by:
+        print("sbhub editor-fetch: --by or {} is required".format(hub_base.LOCK_BY_ENV), file=sys.stderr)
+        return 2
+    try:
+        written = hub_editors.fetch_stage_files(
+            _hub_home(), a.device, repo, a.paths, dest=a.to, by=by, port=a.port, timeout=a.timeout)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print("sbhub editor-fetch: {}".format(exc), file=sys.stderr)
+        return 1
+    for path in written:
+        print(path)
+    return 0
+
+
 def cmd_hold(a: argparse.Namespace, cmd: Sequence[str]) -> int:
     """`sbhub.py hold <key> --by A [--wait S] -- <command>`: the command run while A holds the lock (hub_run.hold),
     freed when it ends; a SIGTERM (the review's process group stopped) frees it too."""
@@ -1462,8 +1505,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not argv:
         print(__doc__)
         return 0
-    held: list[str] = []  # `hold`'s or `compiled`'s command: everything after its first `--`, kept from argparse
-    if argv[0] in ("hold", "compiled") and "--" in argv:
+    held: list[str] = []  # `hold`'s, `compiled`'s or `editor-run`'s command: everything after its first `--`
+    if argv[0] in ("hold", "compiled", "editor-run") and "--" in argv:
         cut = list(argv).index("--")
         argv, held = list(argv[:cut]), list(argv[cut + 1:])
     p = argparse.ArgumentParser(prog="sbhub.py")
@@ -1483,6 +1526,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     add("lock", ("key", {}), ("--by", {"required": True}))
     add("unlock", ("key", {}), ("--by", {"required": True}))
     add("compiled", ("--file", {"required": True}))
+    add("editor-run", ("device", {}), ("--repo", {}), ("--commit", {}), ("--by", {}),
+        ("--timeout", {"type": float, "default": 300.0}))
+    add("editor-fetch", ("device", {}), ("paths", {"nargs": "+"}), ("--repo", {}), ("--to", {}), ("--by", {}),
+        ("--timeout", {"type": float, "default": 120.0}))
     add("hold", ("key", {}), ("--by", {"required": True}), ("--wait", {"type": float, "default": hub_run.REVIEW_LOCK_WAIT}),
         ("--review", {}), ("--picture", {"action": "append"}), ("--check", {}), ("--prints", {}), ("--mac", {"action": "store_true"}))
     add("ask", ("--agent", {"required": True}), ("--q", {"required": True}),
@@ -1534,6 +1581,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_lock(a, a.cmd)
     if a.cmd == "hold":
         return cmd_hold(a, held)
+    if a.cmd == "editor-run":
+        return cmd_editor_run(a, held)
+    if a.cmd == "editor-fetch":
+        return cmd_editor_fetch(a)
     if a.cmd == "compiled":
         if not held:
             print("sbhub compiled: name the compile command after --", file=sys.stderr)

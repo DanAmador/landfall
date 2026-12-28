@@ -1629,12 +1629,13 @@ class TicketRun:
         tried = same = False  # its Play checks were tried on another computer; they just were, and nothing else changed
         while True:
             nothing = t.get("type") == "research" and hub_git._git(tree, "rev-parse", "HEAD") == run.get("base")
-            down = None if nothing else self.down(t["repo"])  # research with no commit lands nothing (ticket 193)
+            other_editors = bool(kind.stage(t["repo"]) and hub_editors.stage_devices(self.hub.home, t["repo"]))
+            down = None if nothing or other_editors else self.down(t["repo"])  # research with no commit lands nothing (ticket 193)
             if down:  # no landing while the repo's tool does not answer (ticket 189)
                 return None, "could not land yet: " + down, hub_git._git(tree, "rev-parse", "HEAD") or None, checks
             if not nothing and run.get("no_fixer") != "chat" and self.rebuild.first():  # its checks and stage run after it
                 return None, "could not land yet: " + hub_rebuild.RESTART_FIRST, hub_git._git(tree, "rev-parse", "HEAD") or None, checks
-            busy = "" if nothing else kind.busy(t["repo"])
+            busy = "" if nothing or other_editors else kind.busy(t["repo"])
             if busy:  # the owner works in the repo's tool: it waits as for a busy one, no try spent
                 return None, "could not land yet: " + busy, hub_git._git(tree, "rev-parse", "HEAD") or None, checks
             wrong = hub_git.session_branch_wait(t["repo"])
@@ -2064,8 +2065,44 @@ class TicketRun:
                 return "{} is held by {}".format(key, got.get("held_by"))
             time.sleep(hub_git.LAND_LOCK_POLL)
 
+    def _run_checks_elsewhere(self, cmds: Sequence[str], repo: str | Path, commit: str, device: str,
+                              landing: Landing, checks: list[CheckRecord]) -> str | None:
+        """Run after-landing check lines on `device` at `commit` under the stage's held turn."""
+        by = hub_git._landing_by(landing)
+        for cmd in cmds:
+            try:
+                args = shlex.split(cmd)
+            except ValueError as exc:
+                return f"check failed: {cmd} ({exc})"
+            if not args:
+                continue
+            began = time.monotonic()
+            res = hub_editors.run_stage_command(
+                self.hub.home, device, repo, commit, args, by=by, hub=self.hub, timeout=sbqueue.CHECK_TIMEOUT)
+            secs = round(time.monotonic() - began, 1)
+            if res.get("status") != "played":
+                reason = str(res.get("reason") or "not played")
+                rec: CheckRecord = {"cmd": f"{cmd} (on {device})", "code": sbqueue.EX_TEMPFAIL, "secs": secs,
+                                    "tail": reason[-1500:]}
+                checks.append(rec)
+                self.hub.event("check run", key=landing["key"], outcome="failed", reason=rec["cmd"], check=rec)
+                return f"{sbqueue.NOT_RUN}: {cmd} (on {device}: {reason})"
+            code = int(res.get("exit_code") or 0)
+            out = str(res.get("output") or "")
+            tail = "\n".join(out.splitlines()[-25:])[-1500:]
+            rec = {"cmd": f"{cmd} (on {device})", "code": code, "secs": secs, "tail": tail}
+            checks.append(rec)
+            self.hub.event("check run", key=landing["key"], outcome="done" if code == 0 else "failed",
+                           reason=rec["cmd"], check=rec)
+            if code == sbqueue.EX_TEMPFAIL:
+                return f"{sbqueue.NOT_RUN}: {cmd} exited {sbqueue.EX_TEMPFAIL} on {device}\n{tail}".rstrip()
+            if code != 0:
+                return f"check failed: {cmd} (exit {code} on {device})\n{tail}".rstrip()
+        return None
+
     def after_landing(self, landing: Landing, cmds: Sequence[str], checks: list[CheckRecord],
-                      trust: bool = True) -> tuple[bool | None, str] | None:
+                      trust: bool = True, device: str | None = None,
+                      keep_on_not_run: bool = False) -> tuple[bool | None, str] | None:
         """Run the after-landing checks in the checkout, which holds the ticket's work now; then let go of the repo's
         lock. None when they pass, else (passed, reason): False when one failed (the landing is reverted, the ticket
         tried again or failed as any failed check), None when one could not run (reverted too: it lands again at
@@ -2094,13 +2131,17 @@ class TicketRun:
         compiles = [c for c in cmds if sbqueue.is_compile_line(c) and not sbqueue.is_unity_line(c)]
         lock = self.kinds.of(repo).lock(repo)
         self.checking(landing, True)  # a hub that stops now backs it out (Supervisor._unland), lock or none
-        if self.kinds.lockless(cmds):  # a kind's lines only: the lock is free until one of them needs it
+        if not device and self.kinds.lockless(cmds):  # a kind's lines only: the lock is free until one of them needs it
             self.hub.unlock(lock, hub_git._landing_by(landing))
+        keep_lock = False
         try:
             changed = "\n".join([hub_git._git(repo, "diff", "--name-only", landing["before"], landing["sha"])] + [
                 hub_git._git(repo, "show", "--name-only", "--format=", c) for c in landing.get("own") or ()]).strip()
-            failed = self.run_checks(cmds, repo, self.recording(checks), changed, landing)
-            if failed and not failed.startswith(sbqueue.NOT_RUN):
+            if device:
+                failed = self._run_checks_elsewhere(cmds, repo, now or landing["sha"], device, landing, checks)
+            else:
+                failed = self.run_checks(cmds, repo, self.recording(checks), changed, landing)
+            if failed and not failed.startswith(sbqueue.NOT_RUN) and not device:
                 failed = self._blame_earlier(landing, failed, set(changed.split()), cmds, checks)
             if not failed:
                 green = hub_git._git(repo, "rev-parse", "HEAD")
@@ -2108,6 +2149,10 @@ class TicketRun:
                 if compiles and green == now and not any(c.get("not_judged") for c in checks):
                     self.keep_compile(repo, green, "the after-landing check of {}".format(landing["key"]))
                 return None
+            if failed.startswith(sbqueue.NOT_RUN) and keep_on_not_run:
+                keep_lock = True
+                return None, "after landing, {}\nKept landed on {}; the checks run again.".format(
+                    failed, Path(repo).name)
             files, lines = compile_errors(failed)
             elsewhere = [] if failed.startswith(sbqueue.NOT_RUN) else broken_elsewhere(failed, changed.split())
             if failed.startswith(sbqueue.NOT_RUN):  # the board shows the first line: what was last known broken
@@ -2141,7 +2186,8 @@ class TicketRun:
                 return None, "after landing, {} ({}): {}".format(hub_git.HELD, ", ".join(elsewhere[:3]), why)
             return (None if failed.startswith(sbqueue.NOT_RUN) and not err else False), "after landing, " + why
         finally:
-            self.hub.unlock(lock, hub_git._landing_by(landing))
+            if not keep_lock:
+                self.hub.unlock(lock, hub_git._landing_by(landing))
             self.checking(landing, False)
 
     def checking(self, landing: Landing, on: bool) -> None:

@@ -1120,6 +1120,44 @@ class FollowTest(LandingCase):
         self.assertEqual(json.loads(self.asked.read_text().splitlines()[-1])[1], "ok: no unsaved scene")
         self.assertEqual(list(self.folder.parent.glob("repoA-kept-*")), [folder])  # no empty folder is left
 
+    def test_stage_turn_keeps_copy_at_landed_commit_and_follows_main_after(self):
+        self.copied()
+        before = self.main()
+        landed = self.commit("one/landed.txt", "landed\n")
+        landing = {"key": "repo/one#9", "repo": str(self.repo), "before": before, "sha": landed, "tree": "", "branch": ""}
+        by = hub_git._landing_by(landing)
+        self.assertTrue(self.hub.lock("unity:repoA", by, landing=landing)["ok"])
+        self.assertEqual(hub_editors.finished(self.hub, str(self.repo)), before)
+        got = hub_editors.take_stage(self.home, "laptop", self.repo, landed, by=by, hub=self.hub)
+        self.assertEqual(got["commit"], landed)
+        self.assertEqual(self.at(), landed)
+        # While the stage holds its turn on the laptop, Copies must not move it back to `before`.
+        self.ticks()
+        self.ticks(self.sup.copies.AGAIN + 1)
+        self.assertEqual(self.at(), landed)
+        # Once the stage ends and releases its locks, Copies moves the laptop to main's newest finished commit.
+        hub_editors.release_stage(self.home, "laptop", self.repo, by=by, hub=self.hub)
+        self.hub.unlock("unity:repoA", by)
+        newest = self.commit("one/after.txt", "after\n")
+        self.copied()
+        self.assertEqual(self.at(), newest)
+
+    def test_hand_linked_copy_whose_before_update_fails_stays_unusable_until_after_update_passes(self):
+        # Link a copy at main's commit by hand (no after_update has run yet).
+        commit = self.main()
+        hub_editors.sync(self.home, "laptop", self.repo, commit, str(self.folder))
+        self.assertEqual(self.at(), commit)
+        self.assertEqual(self.builds(), [])
+        (self.folder / "in-play").touch()  # makes before_update fail
+        self.ticks()
+        self.assertFalse(self.row()["usable"], self.row())
+        self.assertIn("Unity is in Play", self.row()["why"])
+        self.assertEqual(self.builds(), [])
+        # Once before_update can succeed, Copies retries and marks it usable only after after_update goes through.
+        (self.folder / "in-play").unlink()
+        self.copied_after(self.sup.copies.AGAIN)
+        self.assertEqual(self.builds(), [commit])
+
     def test_a_compile_error_is_kept_with_its_version_and_the_next_landing_clears_it(self):
         self.copied()
         broken = self.commit("one/a.cs", "broken\n")
@@ -1279,6 +1317,8 @@ class FirstThereTest(LandingCase):
         hub_devices.save(self.home, devices)
 
     def report(self, *checks):
+        self.sup.kinds.get(sbhub.UnityKind).unity_cmd = lambda cmd, **kw: subprocess.CompletedProcess(
+            cmd, 0, '{"status": "ready"}', "")
         os.environ["FAKE_REPORT"] = "## In plain words\n\nIt jumps.\n\n## Play checks\n\n{}\n\n## Files\n\nnone\n".format("\n\n".join(checks))
 
     def main_moves(self, name, body):
