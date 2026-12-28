@@ -806,6 +806,12 @@ def with_integrator_report(report_text: str, integ: str | Path, integ_text: str)
         report_text.rstrip() or "(the worker wrote no report)", integ, integ_text.strip())
 
 
+def _there_record(play: Mapping[str, Any], code: int, output: str) -> CheckRecord:
+    """A Play check another computer played, as the ticket's checks list it."""
+    return {"cmd": "on {}: {}".format(play["device"], shlex.join(play["args"])), "code": code, "secs": play["secs"],
+            "tail": "\n".join(output.splitlines()[-hub_base.CHECK_TAIL:])}
+
+
 class TicketRun:
     """Start a ticket's worker (`start`) and judge it once it ended (`finish`). It claims, briefs, launches, checks,
     resolves or comments, and releases through sbmap; it never touches the hub's queue state: the caller applies the
@@ -827,7 +833,8 @@ class TicketRun:
         # `aside(key, name)` is held while it runs: the Supervisor's lets go of the repo's lock meanwhile; `cut_off`
         # hears of an account that stopped at its limit or logged out
         self.fixer_agent: Callable[[Mapping[str, Any]], tuple[str, dict[str, Any]] | None] = self._any_fixer
-        self.aside: Callable[[str, str], AbstractContextManager[object]] = lambda key, name: nullcontext()
+        # with a note, no fixer runs: the ticket plays on another computer (_play_there), and the note says so
+        self.aside: Callable[..., AbstractContextManager[object]] = lambda key, name, note=None: nullcontext()
         self.cut_off: Callable[[StopRecord], object] = lambda stop: None
         self.kinds = hub_kinds.Kinds()  # what each repo's kind adds to its runs (hub_kinds; the one place it is picked)
 
@@ -1606,6 +1613,8 @@ class TicketRun:
         kind = self.kinds.of(t["repo"])
         checked: str | None = None  # the checkout's commit its full checks last passed on
         full = quick = 0
+        there = self._rehearsal(t, tree, report) if kind.stage(t["repo"]) else None
+        tried = same = False  # its Play checks were tried on another computer; they just were, and nothing else changed
         while True:
             nothing = t.get("type") == "research" and hub_git._git(tree, "rev-parse", "HEAD") == run.get("base")
             down = None if nothing else self.down(t["repo"])  # research with no commit lands nothing (ticket 193)
@@ -1635,12 +1644,17 @@ class TicketRun:
             stops = self._on_main(t, run, tree)
             if stops:
                 return stops[0], ("could not land: " if stops[0] is False else "could not land yet: ") + stops[1], stops[2], checks
+            if there:
+                there.note(tree, rebased=True)
             # what it sits on: main may have moved since, which the fast-forward below finds (MOVED)
             head = hub_git._git(tree, "merge-base", "HEAD", hub_git._git(t["repo"], "rev-parse", "HEAD"))
             # main moved while its checks ran: when no file main gained since is one of its own or beside one, it lands
             # on top at once, unchecked again; the after-landing checks judge the two together (they back it out)
             gained = set(hub_git._git(t["repo"], "diff", "--name-only", checked, head).split()) if checked else None
-            if gained is not None and after and quick < hub_git.LAND_QUICK and not hub_git.gained_meets(gained, touched):
+            stands, same = same and gained == set(), False
+            if stands:
+                pass  # judged a moment ago, before it played on the other computer, and main is as it was
+            elif gained is not None and after and quick < hub_git.LAND_QUICK and not hub_git.gained_meets(gained, touched):
                 quick += 1
                 passed, reason, sha = sbqueue.verdict({**first, "checks": []}, tree, head, report=report,
                                                         first_base=run.get("first_base"))
@@ -1656,7 +1670,8 @@ class TicketRun:
                 passed, reason, sha = sbqueue.verdict(first, tree, head, run=self.recording(checks), report=report,
                                                         first_base=run.get("first_base"), unjudged=unjudged)
                 checked = head
-            passed, reason, sha = self._as_merged(t, run, tree, passed, reason, sha)
+            if not stands:
+                passed, reason, sha = self._as_merged(t, run, tree, passed, reason, sha)
             elsewhere = broken_elsewhere(reason, hub_git._git(tree, "diff", "--name-only", head, sha).split()) \
                 if passed is False and sha else []
             if elsewhere and self.check_main(t["repo"], {"cmd": _failed_cmd(reason), "after": False}, head) is False:
@@ -1668,12 +1683,21 @@ class TicketRun:
                 return None, "{} ({}): {}".format(hub_git.HELD, ", ".join(elsewhere[:3]), reason), sha, checks
             if not passed:
                 return passed, reason, sha, checks
-            if sha:
-                self.on_landing(sbqueue.key(t), sha)
             staged = kind.stage(t["repo"])
             # a landing its kind's tool never reads, with nothing to play, holds the lock while it lands and has no stage
             stage = staged and (bool(unjudged or t.get("wave_plays") or sbqueue.play_lines(t.get("done_when"))) or not sha
                                 or kind.stage_for(t["repo"], hub_git._git(tree, "diff", "--name-only", head, sha).splitlines()))
+            played: list[dict[str, Any]] = []  # its Play checks that passed on another computer, so its stage leaves them out
+            if there and stage and sha and report:
+                broke, played, ran = self._play_there(there, t, report, head, tried, checks)
+                if broke:
+                    return False, broke, sha, checks
+                tried = True
+                if ran:  # that took minutes: whether it may land is asked again
+                    same = True
+                    continue
+            if sha:
+                self.on_landing(sbqueue.key(t), sha)
             if staged and not stage:
                 after = [c for c in after if not (sbqueue.is_compile_line(c) or sbqueue.is_unity_line(c))]
                 reason += "; it changed no file {0} reads, so it had no {0} stage".format(kind.name)
@@ -1695,6 +1719,10 @@ class TicketRun:
                 run["integrate"] = {**locked, "dirty": hub_undo.dirty_files(t["repo"])}  # pyright: ignore[reportGeneralTypeIssues]  # locked is the landing dict here; pyright widens `landing` with list
                 if unjudged:
                     run["integrate"]["not_judged"] = "; ".join(unjudged)
+                if played and there:
+                    run["integrate"]["elsewhere"] = {"device": played[0]["device"], "commit": there.seen["commit"],
+                                                     "passed": [p["check"] for p in played]}
+                    checks = checks + [_there_record(p, 0, p["output"]) for p in played]
                 return True, reason, sha, checks
             if landing and after and why is None:
                 failed = self.after_landing(landing, after, checks, trust=not unjudged)  # pyright: ignore[reportArgumentType]  # landing is the dict here; pyright widens it with list
@@ -1714,6 +1742,55 @@ class TicketRun:
             return passed, reason, sha, checks
         return (None if hub_git.main_merge(tree) else False,  # a settled conflict never costs a try
                 "could not land: the checkout kept gaining commits ({} tries)".format(hub_git.LAND_TRIES), sha, checks)
+
+    # ---- its Play checks on another computer first (ticket 363) ----
+
+    def _rehearsal(self, t: Mapping[str, Any], tree: str, report: Path | None) -> hub_editors.Rehearsal | None:
+        """The ticket's Play checks on another computer, its work noted before the landing moves it; None when no other
+        computer has an editor for its project, or that cannot be told: this computer plays all of it."""
+        repo = os.path.realpath(str(t["repo"]))
+        if not report or not any(repo in (m.get("editors") or {}) for m in hub_relay.machines(self.hub.home).values()):
+            return None
+        there = hub_editors.Rehearsal(self.hub.home, repo, report.with_name("{}-elsewhere.json".format(int(t["num"]))),
+                                      sbqueue.key(t), self.port)
+        try:
+            there.note(tree)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
+            print("sb hub queue: {}: not played elsewhere: {}".format(sbqueue.key(t), e), file=sys.stderr, flush=True)
+            return None
+        return there
+
+    def _play_there(self, there: hub_editors.Rehearsal, t: Mapping[str, Any], report: Path, head: str, tried: bool,
+                    checks: list[CheckRecord]) -> tuple[str, list[dict[str, Any]], bool]:
+        """(why it goes back to its writer, the checks that passed there, whether something played just now). Asked
+        before the repo's lock is taken, on main's commit `head`; `tried`: only what earlier plays found. The repo's
+        other tickets are checked and land meanwhile (aside). Whatever goes wrong, this computer plays the checks."""
+        key = sbqueue.key(t)
+
+        def going() -> None:
+            if key in hub_base._STOP_ASKED:
+                raise hub_base.StopAsked(key)
+        try:
+            if there.met(head):
+                return "", [], False
+            text = self.kinds.of(t["repo"]).play_checks(report)
+            left, on = ([], []) if tried else (there.left(text), there.devices())
+            if not left or not on:
+                return "", there.passed(text), False
+            known = len(there.passed(text))
+            with self.aside(key, "", "its checks passed; its Play checks play on {} first".format(" or ".join(on))):
+                broke = there.play(left, on, going)
+        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as e:
+            print("sb hub queue: {}: not played elsewhere: {}".format(key, e), file=sys.stderr, flush=True)
+            return "", [], False
+        passed = there.passed(text)
+        for c in [_there_record(p, 0, p["output"]) for p in passed[known:]]:
+            self.hub.event("check run", key=key, outcome="done", reason=c["cmd"], check=c)
+        for b in broke:
+            c = _there_record(b, b["ticket"]["exit_code"] or 1, b["ticket"]["output"])
+            checks.append(c)
+            self.hub.event("check run", key=key, outcome="failed", reason=c["cmd"], check=c)
+        return hub_editors.broke_text(broke, there.seen["commit"], there.seen["base"]) if broke else "", passed, True
 
     # ---- a landing that conflicts with main (ticket 344): the merge fixer settles it on the ticket's branch ----
 
@@ -2618,6 +2695,7 @@ import hub_outcomes  # noqa: E402
 import hub_git  # noqa: E402
 import hub_providers  # noqa: E402
 import hub_rebuild  # noqa: E402
+import hub_editors  # noqa: E402
 import hub_undo  # noqa: E402
 import hub_kinds  # noqa: E402
 import hub_usage  # noqa: E402
