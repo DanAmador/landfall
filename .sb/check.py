@@ -91,6 +91,7 @@ REACHES = {
     "skills/sb/scripts/sbruns.py": "hub_runs hub_feed",
     "skills/sb/scripts/wiki_bridge.py": "wiki_bridge wiki_tickets",
     "skills/sb/hooks/guard_git.py": "guard_git chat_guard hub_guard hub_relay",
+    "skills/sb/hooks/sem_hint.py": "sem_hint",
     "skills/sb/hooks/install_chat_guard.py": "chat_guard",
     "skills/sb/templates": "hub_land_sweep queue_rules reviews search_rule start_crash bundles",
 }
