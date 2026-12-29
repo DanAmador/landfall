@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterable, Mapping, NotRequired, Sequence, Type
 import hub_bwrap
 import hub_relay
 import hub_usage
+from hub_caches import sem_cache_env
 
 
 class ScannedAgent(TypedDict):
@@ -111,7 +112,7 @@ SEARCH_RULE_SEM = ("- sem find <name> (--context for code, callers and callees; 
                    "sem impact <name> before you change a signature: what depends on it. "
                    "sem diff (or sem diff <base>..HEAD) lists the functions a change touched: read it before a whole git diff. "
                    "sem impact --tests is not trusted to pick tests: it misses tests that drive a running hub.\n")
-SEARCH_RULE_SEM_GREP = " Run it as sem grep '<text>' [path]: the same file:line:text, from sem's index; plain grep or rg only when sem grep fails."
+SEARCH_RULE_SEM_GREP = " Run it as sem grep '<text>' [path]: the same file:line:text, from sem's index; plain grep or rg only when sem grep fails. The text is a regex and there is no -F: write a bracket as \\( or \\[."
 SEARCH_RULE_GRAPH = ("- codegraph explore \"<symbols or question>\" when you have a question but no name{sem_part}. "
                      "Its index is the main checkout's: it misses your edits.\n")
 SEARCH_RULE_GREP = ("- grep only for text that is not a name (a log line, a string, a config key, prose){last}.{sem_grep} "
@@ -164,20 +165,6 @@ def worker_env(repo: str | os.PathLike[str], env: Mapping[str, str]) -> dict[str
     keep = set(ENV_KEEP) | {l for l in extra if l and not l.startswith("#")}
     return {**{k: v for k, v in os.environ.items() if k in keep or k.startswith(("LC_", "SB_HUB_"))},
             "GIT_OPTIONAL_LOCKS": "0", **sem_cache_env(repo), **env}
-
-
-def sem_cache_env(repo: str | os.PathLike[str]) -> dict[str, str]:
-    """SEM_CACHE_DIR for a linked worktree: `<its git folder>/sem-cache`, so `git worktree remove` or `prune` takes
-    sem's index (about 400 MB for a Unity repo, 7 s to rebuild) with the tree. sem's default keeps one per path in
-    ~/Library/Caches/sem and never removes it: 376 gone trees once held 70 GB there. A checkout keeps the default.
-    Read from the tree's `.git` file (`gitdir: <common>/worktrees/<name>`, which holds `commondir`), not from git."""
-    try:
-        m = re.match(r"gitdir: *(.+)", (Path(repo) / ".git").read_text(encoding="utf-8").strip())
-    except (OSError, UnicodeDecodeError):
-        return {}  # a checkout (.git is a folder) or no repo
-    own = os.path.realpath(Path(repo) / m.group(1).strip()) if m else ""
-    return {"SEM_CACHE_DIR": os.path.join(own, "sem-cache")} if own and os.path.isfile(
-        os.path.join(own, "commondir")) else {}  # a submodule's git folder has no commondir: it keeps the default
 
 
 class AgentDriver:

@@ -20,6 +20,7 @@ from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, NotRe
 import sbhub_snapshot
 import sbqueue
 import hub_base
+import hub_caches
 import hub_editors
 import hub_relay
 import hub_project
@@ -243,6 +244,7 @@ class Supervisor:
         # the hourly tidy of the hub's old work folders (ticket 251): `serve` turns it on; tests of other things never
         # touch their temp home's worktrees. tidy_at: when the last pass started; tidying: one runs now (its thread)
         self.tidy_on, self.tidy_async, self.tidy_at, self.tidying = False, False, 0.0, False
+        self.caches_on = False  # the daily clearing of the user's own sem and npx caches: only `serve` turns it on
         self.swept_at = 0.0
         self.folder_sizes: dict[str, tuple[float, int]] = {}
         # the board's quiet rows leave on their own every CLEAR_QUIET_EVERY (ticket 252), counted from the hub's start
@@ -793,6 +795,8 @@ class Supervisor:
                 self.sweep(now)  # first, so the tidy sees what it keeps
                 if hourly:
                     self.tidy(now)
+                    if self.caches_on:
+                        self.clean_caches(now)
             finally:
                 self.tidying = False
 
@@ -855,6 +859,19 @@ class Supervisor:
         # what the sweep keeps is listed on the board: the tidy leaves it where it is
         found.update(os.path.realpath(k["tree"]) for k in self.hub.kept_folders if k["tree"])
         return found
+
+    def clean_caches(self, now: float) -> None:
+        """Once a day, a restart included (the hub's home holds when): hub_caches.clean. Never raises."""
+        stamp = self.hub.home / "caches-cleaned"
+        try:
+            if stamp.exists() and 0 <= now - stamp.stat().st_mtime < hub_caches.EVERY:
+                return
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.touch()
+            os.utime(stamp, (now, now))
+            hub_caches.clean(now, True, lambda line: print("sb hub caches: " + line, file=sys.stderr, flush=True))
+        except Exception as e:  # housekeeping, as the tidy: told, and tomorrow's pass tries again
+            print("sb hub caches: the pass failed: {}: {}".format(type(e).__name__, e), file=sys.stderr, flush=True)
 
     def tidy(self, now: float | None = None) -> list[str]:
         """One tidy pass now (hub_git.tidy_trees): a patch of unsaved files and a loose patch go to the vault's

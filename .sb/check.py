@@ -55,6 +55,7 @@ REACHES = {
     "skills/sb/scripts/hub_agents.py": "hub_models hub_drivers harness_cost start_crash hub_relay",
     "skills/sb/scripts/hub_base.py": "contract_keys hub_log hub_pacing ticket_list_cache",
     "skills/sb/scripts/hub_bwrap.py": "hub_bwrap",
+    "skills/sb/scripts/hub_caches.py": "hub_caches hub_drivers queue_rules hub_tidy",
     "skills/sb/scripts/hub_cli.py": "hub_cli run_ticket hub_land_all hub_editors",
     "skills/sb/scripts/hub_events.py": "hub_events hub_stages safe_restart hub_stops hub_window",
     "skills/sb/scripts/hub_window.py": "hub_window",

@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+import hub_caches
 import hub_outcomes
 
 PRIORITY = "SABCDEF"
@@ -735,7 +736,7 @@ def _where(t, repo, deadline):
         if left <= 0:
             raise subprocess.TimeoutExpired(sem, WHERE_SECONDS)
         return subprocess.run([sem, "find", *args], cwd=repo, capture_output=True, text=True, errors="replace",
-                              timeout=left)
+                              timeout=left, env={**os.environ, **hub_caches.sem_cache_env(repo)})
 
     out = []
     try:

@@ -22,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from collections import Counter
@@ -106,7 +107,8 @@ def main():
     ap.add_argument("pattern", nargs="*", default=ALL, help="file patterns; several are added together")
     a = ap.parse_args()
     whole = a.pattern == ALL
-    with slot(whole) as held:
+    with slot(whole) as held, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as sem:
+        os.environ["SEM_CACHE_DIR"] = sem  # sem never removes the index of a test's temp repo: 559 were left by 12-28
         a.j = a.j or (CPUS if whole and held is not False else FEW)
         return suite(a)
 

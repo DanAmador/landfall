@@ -586,6 +586,8 @@ def serve(port: int) -> int:
         supervisor.check_async = True  # checks and landing on a thread of their own: the loop is never held up
         supervisor.agy_list_on = supervisor.agy_usage  # `agy models`, once an hour, for the page's list (ticket 367)
         supervisor.tidy_on = supervisor.tidy_async = True  # the hourly tidy of old work folders (ticket 251)
+        # the daily clearing of sem's and npx's leftovers (hub_caches): the user's own, so only by the user's own hub
+        supervisor.caches_on = Path(home).resolve() == (Path.home() / ".sb-hub").resolve()
         if (hub_run._vault() / "wayfinder").is_dir():
             supervisor.note_path = hub_run._vault() / "wayfinder" / "runs" / "hub-now.md"  # pyright: ignore[reportAttributeAccessIssue]  # Supervisor.note_path is None in untyped hub_supervisor
         threading.Thread(target=supervisor.run, daemon=True).start()
