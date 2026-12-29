@@ -359,6 +359,8 @@ def makes_build(t: Mapping[str, Any]) -> bool:
 
 UNITY_WAIT = "waits for Unity"  # a recheck note: another ticket is in its Unity stage; not a try, not counted
 UNITY_POLL = 2 * 60
+MAC_BUSY_LIMIT = 2 * 60  # seconds to wait for a busy Mac Editor before sending a Unity stage to another computer
+MAC_BUSY_POLL = 5.0  # seconds between polls while waiting for a busy Mac Editor
 STAGE_WAIT = "is in its Unity stage"  # ...the words of stage_wait: what Hub._wake_waiting looks for
 # ---- Unity not answering (ticket 189): an integrator that ended `no unity`, or a Unity check line that was not judged,
 # makes the hub ask editor status itself. When the Editor does not answer, the repo is down (queue["unity_down"][repo]
@@ -808,17 +810,45 @@ def play_checks_left(report: str | Path, there: Mapping[str, Any] | None) -> str
                                        "\n".join("- " + c.splitlines()[0].strip("#* ") for c in gone), "\n\n".join(kept))
 
 
+def split_stays_here(report: str | Path, done_when: str | None, stays_here: Sequence[str]) -> tuple[list[str], list[str]]:
+    """(checks/lines that stay on the Mac, checks/lines that can play on another computer)."""
+    if not stays_here:
+        return [], []
+    mac: list[str] = []
+    other: list[str] = []
+    if Path(report).is_file():
+        for numbered, chunk in hub_editors.split_checks(play_checks(report)):
+            if not numbered:
+                continue
+            (mac if hub_editors.stays_on_mac(chunk, stays_here) else other).append(chunk)
+    for line in sbqueue.play_lines(done_when):
+        if hub_editors.stays_on_mac(line, stays_here):
+            if not any(line in m for m in mac):
+                mac.append(line)
+        elif not other:
+            other.append(line)
+    return mac, other
+
+
 def handed_over(report: str | Path, repo: str | Path, spans: Iterable[tuple[str, str]],
-                there: Mapping[str, Any] | None = None) -> str:
+                there: Mapping[str, Any] | None = None, mac_checks: Sequence[str] = ()) -> str:
     """What an integrator's brief carries of one ticket after its Done when: the worker's Play checks, and the files
-    changed in each (before, after) of `spans`; `there`: the checks another computer played already. Put in by code, not through a {name} of the template: a hub still
-    running older code reads the same template file and cannot fill a name it does not know."""
+    changed in each (before, after) of `spans`; `there`: the checks another computer played already; `mac_checks`:
+    checks in `stays_here` skipped on another computer so they wait for this Mac. Put in by code, not through a {name}
+    of the template: a hub still running older code reads the same template file and cannot fill a name it does not know."""
     files = sorted({f for before, after in spans
                     for f in hub_git._git(repo, "diff", "--name-only", before, after).splitlines()})
     listed = ["- `{}`".format(f) for f in files[:CHANGED_MAX]] or ["- none found: see its commits above"]
     if len(files) > CHANGED_MAX:
         listed.append("- and {} more: see its commits above".format(len(files) - CHANGED_MAX))
-    return ("\n\n### The worker's Play checks, to run as they are\n\n" + play_checks_left(report, there) +
+    checks_text = play_checks_left(report, there)
+    if mac_checks:
+        mac_set = set(mac_checks)
+        kept = [c for numbered, c in hub_editors.split_checks(checks_text) if not (numbered and c in mac_set)]
+        skipped = "\n".join("- " + c.splitlines()[0].strip("#* ") for c in mac_checks)
+        checks_text = ("These checks stay on this Mac (do not play them here; this ticket will stay landed and wait "
+                       "for this Mac's Unity to play them):\n\n{}\n\n{}".format(skipped, "\n\n".join(kept)))
+    return ("\n\n### The worker's Play checks, to run as they are\n\n" + checks_text +
             "\n\n### Changed files\n\n" + "\n".join(listed))
 
 
@@ -936,6 +966,22 @@ class UnityKind(hub_kinds.PlainKind):
         # one of its own floating panels (an undocked Inspector, a picker), never a dialog waiting for a click
         self.editor_answers: Callable[[str], str] = lambda repo: editor_answers(repo, run=self.unity_cmd)
         self.unity_asking: set[str] = set()  # repos whose Unity is asked editor status again right now (watch)
+        self.sleep: Callable[[float], object] = time.sleep  # swapped in tests for MAC_BUSY_LIMIT waits
+
+    def mac_editor_ready(self, repo: str | Path, sup: Supervisor) -> bool:
+        """True when this Mac's Unity Editor answers and is ready within MAC_BUSY_LIMIT; False right away when it is
+        not open, not answering, or held by a dialog, and False once it stays busy past MAC_BUSY_LIMIT."""
+        deadline = sup.hub.now() + MAC_BUSY_LIMIT
+        while True:
+            if not owner_in_unity(self.unity_cmd):
+                result, why = _editor_status(repo, self.unity_cmd)
+                if why or status_dialog(result):
+                    return False
+                if not unity_not_ready(result):
+                    return True
+            if sup.hub.now() >= deadline or sup.runner.stopping():
+                return False
+            self.sleep(min(MAC_BUSY_POLL, max(0.0, deadline - sup.hub.now())))
 
     def dialogs_now(self, repo: str) -> list[str]:
         """The dialogs Unity shows now: the small windows the window list gives, unless the Editor answers (a modal
@@ -1070,6 +1116,7 @@ class UnityKind(hub_kinds.PlainKind):
         integrator's report; `no unity`: backed out, not a try, it lands again at its recheck."""
         t, stage = run["t"], dict(cast("Mapping[str, Any]", item.get("integrate") or run.get("integrate")))  # cast: integrated runs only once one of them holds the stage
         repo, num = stage["repo"], int(t["num"])
+        device = stage.get("device")
         folder = Path(stage.get("folder") or run.get("folder") or Path(run["log"]).parent)
         report = folder / "{}-integrate.md".format(num)
         hub_undo.tidy_stage(repo, stage, folder / "{}-unity-leftovers.patch".format(num))
@@ -1079,85 +1126,194 @@ class UnityKind(hub_kinds.PlainKind):
         verdict = "broken" if over else hub_undo.stage_verdict(report)
         tell = "\nThe integrator's report: {}".format(report) if report.is_file() else ""
         checks: list[CheckRecord] = []
-        if verdict == "no unity" and not over and not stage.get("only"):
-            flood = flood_reload(repo, runner.hub.now())
-            if flood:  # ticket 294: a flooded Editor is alive: its landing stays, its Unity stage runs again
-                return {**runner.result(item, "integrate", "{}; its Unity stage runs again".format(flood), run,
-                                      stage["sha"], checks), "integrate": stage, "t": t}
-        if verdict in ("broken", "no unity"):
-            why = ("the integrator " + hub_usage.ran_past(hub_base.integrate_limit(1, bool(stage.get("build")))) if over else
-                   "the integrator could not make it work in Unity" if verdict == "broken" else NO_UNITY)
-            err = hub_undo.undo_landing(landing, why)
-            if err and verdict == "no unity" and not over and hub_undo.main_backed_out(landing):  # Unity was out of reach
+        try:
+            if verdict == "no unity" and not over and not stage.get("only"):
+                if device:
+                    # Remote editor became unreachable: keep landed and try again on the next recheck.
+                    return {**runner.result(item, "recheck",
+                                            "{} on {}; stays landed on {} and tries again".format(NO_UNITY, device, head[:9]),
+                                            run, head, checks),
+                            "integrate": {k: v for k, v in stage.items() if k != "device"},
+                            "recheck_at": runner.hub.now() + UNITY_POLL}
+                flood = flood_reload(repo, runner.hub.now())
+                if flood:  # ticket 294: a flooded Editor is alive: its landing stays, its Unity stage runs again
+                    return {**runner.result(item, "integrate", "{}; its Unity stage runs again".format(flood), run,
+                                          stage["sha"], checks), "integrate": stage, "t": t}
+            if verdict in ("broken", "no unity"):
+                why = ("the integrator " + hub_usage.ran_past(hub_base.integrate_limit(1, bool(stage.get("build")))) if over else
+                       "the integrator could not make it work in Unity" if verdict == "broken" else NO_UNITY)
+                err = hub_undo.undo_landing(landing, why)
+                if err and verdict == "no unity" and not over and hub_undo.main_backed_out(landing):  # Unity was out of reach
+                    runner.hub.unlock(unity_lock(repo), hub_git._landing_by(landing))
+                    return runner.fail(item, run, "{}; {}{}".format(why, hub_undo.REPLAY_FAILED.format(
+                        landing.get("tree") or "none kept", err, unity_lock(repo)), tell), head, checks)
+                if err:  # its map waits for the owner; the rest of the repo goes on (ticket 192). Not a broken build:
+                    # the integrator judges Play, and hold_undo names the landing and its files.
+                    hub_undo.hold_undo(runner.hub, landing, err)
+                    return runner.fail(item, run, "{}, and {}: {}\n{}{}".format(why, hub_git.UNDO_FAILED, err, hub_undo.UNDO_HELD.format(
+                        sbqueue.map_of(landing["key"]), unity_lock(repo)), tell), head, checks)
                 runner.hub.unlock(unity_lock(repo), hub_git._landing_by(landing))
-                return runner.fail(item, run, "{}; {}{}".format(why, hub_undo.REPLAY_FAILED.format(
-                    landing.get("tree") or "none kept", err, unity_lock(repo)), tell), head, checks)
-            if err:  # its map waits for the owner; the rest of the repo goes on (ticket 192). Not a broken build:
-                # the integrator judges Play, and hold_undo names the landing and its files.
-                hub_undo.hold_undo(runner.hub, landing, err)
-                return runner.fail(item, run, "{}, and {}: {}\n{}{}".format(why, hub_git.UNDO_FAILED, err, hub_undo.UNDO_HELD.format(
-                    sbqueue.map_of(landing["key"]), unity_lock(repo)), tell), head, checks)
-            runner.hub.unlock(unity_lock(repo), hub_git._landing_by(landing))
-            tell = hub_undo.dropped_of(repo, hub_git._git(repo, "rev-parse", "HEAD")) + tell
-            if stage.get("only"):  # a Unity pass: its fixes undone, the ticket is the owner's again
-                return runner.fail(item, run, "the Unity pass: {}; its fixes were backed out.{}".format(why, tell),
-                                 stage["sha"], checks)
-            if verdict == "no unity":
-                return runner.result(item, "recheck", why + "; backed out, it lands again", run, stage["sha"], checks)
-            return unity_failed(runner.stage_again(item, run, landing, "{}; its landing was backed out.{}".format(why, tell),  # pyright: ignore[reportArgumentType, reportReturnType]  # unity_failed takes and returns the result as dict[str, Any]
-                                                   checks))
-        for sha in hub_run.clean_compiles(hub_run.compiles_file(folder, num)):
-            runner.keep_compile(repo, sha, "the integrator of {}".format(stage["key"]))
-        unjudged = stage.get("not_judged")  # its worktree compile could not judge it: no kept compile is trusted
-        failed = runner.after_landing(landing, sbqueue.after_landing(t["checks"]), checks, trust=not unjudged)
-        if failed:
-            passed, reason = failed
-            if stage.get("only"):
-                return runner.fail(item, run, "the Unity pass: " + reason + tell, stage["sha"], checks)
-            if passed is None:
-                return runner.result(item, "recheck", reason.splitlines()[0], run, stage["sha"], checks)
-            return unity_failed(runner.stage_again(item, run, landing, reason + tell, checks))  # pyright: ignore[reportArgumentType, reportReturnType]  # unity_failed takes and returns the result as dict[str, Any]
-        if stage.get("tree"):
-            hub_git.drop_tree(repo, stage["tree"], stage.get("branch") or "")
-        run["landed_on"] = stage["before"]
-        now = runner.hub.now()
-        # the compile and the play are two facts, each tied to the commit it ran on (ticket 257): the integrator
-        # played `head`; the after-landing checks compiled what the checkout holds once they passed
-        compiled = {"sha": hub_git._git(repo, "rev-parse", "HEAD") or head, "at": now}
-        said, live = live_words(unjudged, checks), "".join(
-            "; {} skipped: {}".format(c["cmd"], c.get("skipped")) for c in checks if c.get("skipped"))
-        there = stage.get("elsewhere")
-        if there:
-            said += "; {} of its Play checks passed on {} before it landed".format(len(there["passed"]), there["device"])
-        if verdict == "works":
-            checked = "the integrator's verdict: works" + said + live
-            runner.report_after(t, run, checked, checks)
-            played = {"sha": head, "at": now, "by": "integrator", "report": str(report) if report.is_file() else None}
-            return {**runner.result(item, "landed", "landed and played in Unity on {}; the Opus review judges it with its "
-                                  "map's next batch".format(head[:9]) + said, run, head, checks),
-                    "checked": checked, "compiled": compiled, "played": played}
-        why = stage.get("unplayed") or "the integrator ended with no verdict"
-        what, note = unplayed_outcome(why, bool(stage.get("only")), bool(sbqueue.play_lines(t.get("done_when"))),
-                                      compiled["sha"], tell)
-        note += said
-        nothing = "the after-landing checks (compile only): nothing was played" + said + live
-        runner.report_after(t, run, nothing, checks)
-        if what == "owner":  # a Unity pass that played nothing: the owner's again, never a second pass in a row
-            return {**runner.fail(item, run, note, head, checks), "compiled": compiled}
-        if what == "waits":  # it needs a play: it waits for an integrator that can give it one
-            return {**runner.result(item, "landed", note, run, head, checks), "unplayed": why, "checked": nothing,
-                    "compiled": compiled}
-        return {**runner.result(item, "landed", note, run, head, checks), "compiled": compiled, "checked": nothing}
+                tell = hub_undo.dropped_of(repo, hub_git._git(repo, "rev-parse", "HEAD")) + tell
+                if stage.get("only"):  # a Unity pass: its fixes undone, the ticket is the owner's again
+                    return runner.fail(item, run, "the Unity pass: {}; its fixes were backed out.{}".format(why, tell),
+                                     stage["sha"], checks)
+                if verdict == "no unity":
+                    return runner.result(item, "recheck", why + "; backed out, it lands again", run, stage["sha"], checks)
+                return unity_failed(runner.stage_again(item, run, landing, "{}; its landing was backed out.{}".format(why, tell),  # pyright: ignore[reportArgumentType, reportReturnType]  # unity_failed takes and returns the result as dict[str, Any]
+                                                       checks))
+            for sha in hub_run.clean_compiles(hub_run.compiles_file(folder, num)):
+                runner.keep_compile(repo, sha, "the integrator of {}".format(stage["key"]))
+            unjudged = stage.get("not_judged")  # its worktree compile could not judge it: no kept compile is trusted
+            after_kw: dict[str, Any] = {}
+            if device:
+                after_kw["device"] = device
+            if verdict == "works":
+                after_kw["keep_on_not_run"] = True
+            failed = runner.after_landing(landing, sbqueue.after_landing(t["checks"]), checks,
+                                          trust=not unjudged, **after_kw)
+            if failed:
+                passed, reason = failed
+                if stage.get("only"):
+                    return runner.fail(item, run, "the Unity pass: " + reason + tell, stage["sha"], checks)
+                if passed is None:
+                    if verdict == "works":
+                        return {**runner.result(item, "recheck", reason.splitlines()[0], run, head, checks),
+                                "integrate": {**{k: v for k, v in stage.items() if k != "device"}, "after_only": True},
+                                "recheck_at": runner.hub.now() + UNITY_POLL}
+                    return runner.result(item, "recheck", reason.splitlines()[0], run, stage["sha"], checks)
+                return unity_failed(runner.stage_again(item, run, landing, reason + tell, checks))  # pyright: ignore[reportArgumentType, reportReturnType]  # unity_failed takes and returns the result as dict[str, Any]
+            if stage.get("tree"):
+                hub_git.drop_tree(repo, stage["tree"], stage.get("branch") or "")
+            run["landed_on"] = stage["before"]
+            now = runner.hub.now()
+            # the compile and the play are two facts, each tied to the commit it ran on (ticket 257): the integrator
+            # played `head`; the after-landing checks compiled what the checkout holds once they passed
+            compiled = {"sha": hub_git._git(repo, "rev-parse", "HEAD") or head, "at": now}
+            said, live = live_words(unjudged, checks), "".join(
+                "; {} skipped: {}".format(c["cmd"], c.get("skipped")) for c in checks if c.get("skipped"))
+            there = stage.get("elsewhere")
+            if there:
+                said += "; {} of its Play checks passed on {} before it landed".format(len(there["passed"]), there["device"])
+            if verdict == "works" and stage.get("mac_checks"):
+                mac_why = ("its other checks were played on {}; waits for this Mac's Unity to play its Mac-only checks".format(
+                    device or "another computer"))
+                checked = "the integrator's verdict: works on {} (Mac-only checks still wait for this Mac)".format(
+                    device or "another computer") + said + live
+                runner.report_after(t, run, checked, checks)
+                note = ("landed and compiled on {}, other checks played on {}; waits for this Mac's Unity for its "
+                        "Mac-only checks").format(head[:9], device or "another computer") + said
+                return {**runner.result(item, "landed", note, run, head, checks),
+                        "unplayed": mac_why, "mac_only": True, "checked": checked, "compiled": compiled}
+            if verdict == "works":
+                where = " on {}".format(device) if device else ""
+                checked = "the integrator's verdict: works{}".format(where) + said + live
+                runner.report_after(t, run, checked, checks)
+                played: dict[str, Any] = {"sha": head, "at": now, "by": "integrator",
+                                          "report": str(report) if report.is_file() else None}
+                if device:
+                    played["device"] = device
+                note = ("landed and played in Unity on {} ({}); the Opus review judges it with its map's next batch".format(
+                    device, head[:9]) if device else
+                    "landed and played in Unity on {}; the Opus review judges it with its map's next batch".format(head[:9])) + said
+                return {**runner.result(item, "landed", note, run, head, checks),
+                        "checked": checked, "compiled": compiled, "played": played}
+            why = stage.get("unplayed") or "the integrator ended with no verdict"
+            what, note = unplayed_outcome(why, bool(stage.get("only")), bool(sbqueue.play_lines(t.get("done_when"))),
+                                          compiled["sha"], tell)
+            note += said
+            nothing = "the after-landing checks (compile only): nothing was played" + said + live
+            runner.report_after(t, run, nothing, checks)
+            if what == "owner":  # a Unity pass that played nothing: the owner's again, never a second pass in a row
+                return {**runner.fail(item, run, note, head, checks), "compiled": compiled}
+            if what == "waits":  # it needs a play: it waits for an integrator that can give it one
+                return {**runner.result(item, "landed", note, run, head, checks), "unplayed": why, "checked": nothing,
+                        "compiled": compiled}
+            return {**runner.result(item, "landed", note, run, head, checks), "compiled": compiled, "checked": nothing}
+        finally:
+            if device:
+                hub_editors.release_stage(runner.hub.home, device, repo, by=hub_git._landing_by(stage), hub=runner.hub)
 
     def start_stage(self, sup: Supervisor, item: dict[str, Any], res: Mapping[str, Any]) -> None:
         """A Unity project's ticket landed in the main folder and holds the repo's Unity lock: its integrator starts
         there (templates/integrate.md) and the item runs until it ends; _finish judges it (TicketRun.integrated).
-        One whose integrator cannot start (or whose agent cannot run one: Codex) is judged at once on its checks, and
-        nothing is marked played (ticket 257): one with In Play lines waits for an integrator (TicketRun.integrated)."""
+        When this Mac's Unity is not open or stays busy past MAC_BUSY_LIMIT, the stage runs on the first switched-on
+        computer whose Unity is free, holding its turn for the whole stage. When no Unity is free anywhere, the ticket
+        stays landed and waits. One whose integrator cannot start (or whose agent cannot run one: Codex) is judged at
+        once on its checks, and nothing is marked played (ticket 257)."""
         key, t = item["key"], res["t"]
         num, folder = int(t["num"]), Path(res["run"])
         stage = {**res["integrate"], "folder": str(folder), "log": str(folder / "{}-integrate.log".format(num)),
                  **({"build": True} if makes_build(t) else {})}
+        repo, nnn = stage["repo"], "{:03d}".format(num)
+        report = res.get("report") or folder / "{}.md".format(num)
+        # Choose Mac vs another computer when remote editors are configured (unless this is a Mac-only pass)
+        devices = hub_editors.stage_devices(sup.hub.home, repo)
+        mac_only = bool(stage.get("mac_only") or item.get("mac_only"))
+        if stage.get("after_only"):
+            # Integrator already said works; an after-landing check exited 75 earlier. Retry after-landing on a free Editor.
+            chosen: str | None = None
+            if devices and not self.mac_editor_ready(repo, sup):
+                for dev in devices:
+                    try:
+                        hub_editors.take_stage(sup.hub.home, dev, repo, hub_git._git(repo, "rev-parse", "HEAD") or stage["sha"],
+                                               by=hub_git._landing_by(stage), hub=sup.hub)
+                        chosen = dev
+                        break
+                    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+                        continue
+                if chosen is None:
+                    sup._update(key, state="recheck", integrate=stage, commit=res["commit"], pid=None, pid_start=None,
+                                started=None, recheck_at=sup.hub.now() + UNITY_POLL, checked=None,
+                                note="{}: no Editor is free anywhere; stays landed on {} and tries again".format(
+                                    UNITY_WAIT, stage["sha"][:9]))
+                    return
+                stage["device"] = chosen
+            stage.pop("after_only", None)
+            run_retry = {"t": t, "agent": item.get("runner"), "inst": {}, "base": res["base"],
+                         "first_base": item.get("first_base"), "log": stage["log"], "start": stage.get("log_start") or 0,
+                         "folder": str(folder), "tree": stage["tree"], "branch": stage["branch"], "integrate": stage}
+            got = self.stage_result(sup.runner, {**item, "integrate": stage}, run_retry, False)
+            sup._update(key, drop=("integrate", "integrate_only", "mac_only"))
+            sup._apply(item, got)
+            return
+        if mac_only:
+            if not self.mac_editor_ready(repo, sup):
+                sup._update(key, state="recheck", integrate=stage, commit=res["commit"], pid=None, pid_start=None,
+                            started=None, recheck_at=sup.hub.now() + UNITY_POLL, checked=None,
+                            note="{}: waits for this Mac's Unity to play its Mac-only checks (stays landed on {})".format(
+                                UNITY_WAIT, stage["sha"][:9]))
+                return
+        elif devices and not self.mac_editor_ready(repo, sup):
+            try:
+                stays = (hub_project.load_project(repo) or {}).get("elsewhere", {}).get("stays_here") or []
+            except (OSError, ValueError, subprocess.SubprocessError):
+                stays = []
+            mac_checks, other_checks = split_stays_here(report, t.get("done_when"), stays)
+            if mac_checks and not other_checks:
+                stage["mac_only"] = True
+                sup._update(key, state="recheck", integrate=stage, commit=res["commit"], pid=None, pid_start=None,
+                            started=None, recheck_at=sup.hub.now() + UNITY_POLL, checked=None,
+                            note="{}: its checks stay on this Mac; stays landed on {} and waits for the Mac's Editor".format(
+                                UNITY_WAIT, stage["sha"][:9]))
+                return
+            chosen_dev: str | None = None
+            for dev in devices:
+                try:
+                    hub_editors.take_stage(sup.hub.home, dev, repo, stage["sha"],
+                                           by=hub_git._landing_by(stage), hub=sup.hub)
+                    chosen_dev = dev
+                    break
+                except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+                    continue
+            if chosen_dev is None:
+                sup._update(key, state="recheck", integrate=stage, commit=res["commit"], pid=None, pid_start=None,
+                            started=None, recheck_at=sup.hub.now() + UNITY_POLL, checked=None,
+                            note="{}: no Editor is free anywhere; stays landed on {} and tries again".format(
+                                UNITY_WAIT, stage["sha"][:9]))
+                return
+            stage["device"] = chosen_dev
+            if mac_checks:
+                stage["mac_checks"] = mac_checks
         try:
             start = os.path.getsize(stage["log"])
         except OSError:
@@ -1170,7 +1326,6 @@ class UnityKind(hub_kinds.PlainKind):
         run = {"t": t, "agent": name, "inst": inst, "base": res["base"], "first_base": item.get("first_base"),
                "log": stage["log"], "start": start, "folder": str(folder), "tree": stage["tree"],
                "branch": stage["branch"], "integrate": stage}
-        repo, nnn = stage["repo"], "{:03d}".format(num)
         try:
             if out:
                 raise OSError(out)
@@ -1178,20 +1333,39 @@ class UnityKind(hub_kinds.PlainKind):
                 raise OSError("{} cannot run an integrator".format(
                     "its agent {} ({})".format(name, inst.get("kind")) if inst else "it has no agent that"))
             landed = stage_landed(stage, res.get("review"))
-            report = res.get("report") or folder / "{}.md".format(num)
             spans = [(stage["before"], stage["sha"])]
             if stage.get("only"):  # a pass lands nothing: the ticket's own commits, from its landed one on
                 spans = [(c + "^", c) for c in hub_undo.stage_commits(repo, res["commit"] + "^", key)]
-            brief = sbqueue._form(INTEGRATE).format(
-                ticket="{}/{}".format(t["map"], nnn), repo_name=Path(repo).name, repo=repo, title=t["title"],
-                landed=landed, lock=unity_lock(repo),
-                sbmap="python3 " + shlex.quote(str(hub_base.SBMAP)), map=t["map"], num3=nnn,
-                done_when=(t.get("done_when") or "(none written)") + handed_over(report, repo, spans, stage.get("elsewhere")),
-                minutes=integrate_minutes(1, makes_build(t)),
-                report=report, out=folder / "{}-integrate.md".format(num),
-                compiled="{} {} compiled --file {} --".format(  # the hub's own Python: a bare python3 may be older
-                    shlex.quote(sys.executable), shlex.quote(str(hub_base.SBHUB)),
-                    shlex.quote(str(hub_run.compiles_file(folder, num)))))
+            compiled_prefix = "{} {} compiled --file {} --".format(  # the hub's own Python: a bare python3 may be older
+                shlex.quote(sys.executable), shlex.quote(str(hub_base.SBHUB)),
+                shlex.quote(str(hub_run.compiles_file(folder, num))))
+            done_when_text = (t.get("done_when") or "(none written)") + handed_over(
+                report, repo, spans, stage.get("elsewhere"), stage.get("mac_checks") or ())
+            device = stage.get("device")
+            if device:
+                sbhub_base = "{} {}".format(shlex.quote(sys.executable), shlex.quote(str(hub_base.SBHUB)))
+                run_there = "{} editor-run --port {} --repo {} {} --".format(
+                    sbhub_base, sup.runner.port, shlex.quote(repo), shlex.quote(device))
+                fetch_there = "{} editor-fetch --port {} --repo {} {}".format(
+                    sbhub_base, sup.runner.port, shlex.quote(repo), shlex.quote(device))
+                brief = sbqueue._fill(INTEGRATE, {
+                    "ticket": "{}/{}".format(t["map"], nnn), "repo_name": Path(repo).name, "repo": repo,
+                    "title": t["title"], "landed": landed, "lock": unity_lock(repo), "device": device,
+                    "run_there": run_there, "fetch_there": fetch_there,
+                    "sbmap": "python3 " + shlex.quote(str(hub_base.SBMAP)), "map": t["map"], "num3": nnn,
+                    "done_when": done_when_text, "minutes": str(integrate_minutes(1, makes_build(t))),
+                    "report": str(report), "out": str(folder / "{}-integrate.md".format(num)),
+                    "compiled": compiled_prefix,
+                }, form="elsewhere")
+            else:
+                brief = sbqueue._form(INTEGRATE).format(
+                    ticket="{}/{}".format(t["map"], nnn), repo_name=Path(repo).name, repo=repo, title=t["title"],
+                    landed=landed, lock=unity_lock(repo),
+                    sbmap="python3 " + shlex.quote(str(hub_base.SBMAP)), map=t["map"], num3=nnn,
+                    done_when=done_when_text,
+                    minutes=integrate_minutes(1, makes_build(t)),
+                    report=report, out=folder / "{}-integrate.md".format(num),
+                    compiled=compiled_prefix)
             env = {"SB_HUB_AGENT": key, "SB_HUB_PARENT": "queue", "SB_HUB_PORT": str(sup.runner.port),
                    "SB_HUB_RUN": str(folder), "SB_HUB_UNITY": "integrator",
                    hub_base.LOCK_BY_ENV: hub_git._landing_by(stage)}
@@ -1206,9 +1380,10 @@ class UnityKind(hub_kinds.PlainKind):
             sup._apply(item, got)
             return
         sup._track(key, run)
+        note = ("in its Unity stage on {}: the integrator builds and plays it there".format(stage["device"])
+                if stage.get("device") else "in its Unity stage: the integrator builds and plays it on the main folder")
         sup._update(key, state="running", integrate=stage, commit=res["commit"], started=sup.hub.now(),
-                     pid=run["p"].pid, pid_start=hub_agents._proc_start(run["p"].pid),
-                     note="in its Unity stage: the integrator builds and plays it on the main folder")
+                     pid=run["p"].pid, pid_start=hub_agents._proc_start(run["p"].pid), note=note)
 
     def start_pass(self, sup: Supervisor, item: dict[str, Any], t: Mapping[str, Any], name: str) -> None:
         """A Unity pass (Hub.queue_integrate): no worker. The integrator takes the repo's Unity lock on the checkout
@@ -1219,8 +1394,12 @@ class UnityKind(hub_kinds.PlainKind):
         head = hub_git._git(repo, "rev-parse", "HEAD")
         landing = {"key": key, "repo": str(repo), "before": head, "sha": head, "tree": None, "branch": "",
                    "only": True}
-        busy = owner_in_unity(self.unity_cmd)
-        if busy:  # the owner is at the Editor: the pass waits in the queue as for a busy one
+        mac_only = bool(item.get("mac_only"))
+        other_editors = bool(not mac_only and hub_editors.stage_devices(sup.hub.home, repo))
+        busy = "" if other_editors else owner_in_unity(self.unity_cmd)
+        if not busy and mac_only and editor_answers(repo, run=self.unity_cmd):
+            busy = "{}: waits for this Mac's Unity to play its Mac-only checks".format(UNITY_WAIT)
+        if busy:  # the owner is at the Editor (or Mac-only checks wait for the Mac): the pass waits in the queue
             sup._update(key, state="queued", started=None, note=busy)
             return
         got = sup.hub.lock(unity_lock(repo), hub_git._landing_by(landing), landing=landing) if head else {
@@ -1251,6 +1430,8 @@ class UnityKind(hub_kinds.PlainKind):
         lock; with `requeue`, it lands again as a recheck (its worker does not run again)."""
         stage = item["integrate"]
         repo = stage["repo"]
+        if stage.get("device"):
+            hub_editors.release_stage(sup.hub.home, stage["device"], repo, by=hub_git._landing_by(stage), hub=sup.hub)
         hub_undo.tidy_stage(repo, stage, Path(stage.get("folder") or sup.hub.home) /
                             "{}-unity-leftovers.patch".format(item["key"].rsplit("#", 1)[-1]))
         stage_keys: str | list[str] = [m["key"] for m in stage["members"]] if stage.get("members") else stage["key"]

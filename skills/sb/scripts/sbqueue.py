@@ -1203,15 +1203,18 @@ not answer, the case cannot be reached) is `{not_played}`, with why."""
 
 PLAY_SESSIONS = """## The In Play lines: you play them on main, one Editor command at a time
 
-Some tickets list In Play lines. Read and judge the code here, in your own copy, holding nothing: the one Unity Editor
+Some tickets list In Play lines. Read and judge the code here, in your own copy, holding nothing: the Mac Unity Editor
 has the main folder ({repo}) open, and tickets land and get checked there while you read. Each time you drive the
 Editor (a recompile and its console, a Play session), run that one command from the main folder inside the hub's hold,
-which waits for the repo's Unity lock `{lock}`, takes it for that command alone and frees it when the command ends:
+which prefers the laptop when available and otherwise waits for the repo's Unity lock `{lock}`. It frees the lock when the command ends:
 
     cd {repo} && {hold} <command>
 
 For the repo's own `tools/play` or `tools/compile`, add `--by "{by}"` so they run under the lock the hold took, as in
-`cd {repo} && {hold} tools/play --by "{by}" probe.cs`. Never take or free that lock yourself. Main may move between two
+`cd {repo} && {hold} tools/play --by "{by}" probe.cs`. Never take or free that lock yourself. Before the `--`, add `--check "<In Play line>"` and `--prints "<expected success text>"` when the check names it,
+and `--picture <path>` for each picture to bring back. Hold repeats a failing remote command on the Mac.
+If the hold says it played on the laptop but the evidence fails, repeat with `--mac` before the `--` and judge the Mac's result.
+Main may move between two
 of your commands as tickets land: recompile at the start of each Play. First read the integrator's report under the
 ticket. An In Play line it played, with the number or behaviour it saw, is judged from that report: `met` or `not met`.
 Do not play it again. Play only a line the report skips, or one the code contradicts, in one held command. Edit no file and commit nothing. In that line

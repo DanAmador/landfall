@@ -1981,8 +1981,9 @@ class PlayReviewTest(RunnerCase):
         self.assertEqual([t for t in self.takes if t[0] == "unity:repoA"], [])
         [rv] = self.reviewed
         self.assertNotEqual(Path(rv["cwd"]).resolve(), self.repos["repo/one"].resolve())
-        hold = "{} {} hold unity:repoA --by 'sb-hub play repo/one' --wait {} --".format(
-            shlex.quote(sys.executable), shlex.quote(str(Path(SCRIPT).resolve())), sbhub.REVIEW_LOCK_WAIT)
+        hold = "{} {} hold unity:repoA --by 'sb-hub play repo/one' --wait {} --review {} --".format(
+            shlex.quote(sys.executable), shlex.quote(str(Path(SCRIPT).resolve())), sbhub.REVIEW_LOCK_WAIT,
+            re.search(r"--review ([0-9a-f]{32}) ", rv["brief"])[1])  # this review's own id: its plays keep to one editor
         self.assertIn("    cd {} && {} <command>".format(self.repos["repo/one"], hold), rv["brief"])
         self.assertIn('tools/play --by "sb-hub play repo/one" probe.cs', rv["brief"])
         self.assertNotIn("The hub took the repo's Unity lock", rv["brief"])

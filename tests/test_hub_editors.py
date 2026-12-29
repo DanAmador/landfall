@@ -567,6 +567,80 @@ class PlayTest(EditorsCase):
         return hub_editors.run_elsewhere(self.home, "laptop", self.repo, commit or self.sha, ["play"],
                                          by="same name", pictures=["shot.png"], port=self.port, **kw)
 
+    def _review_hold(self, *args, session="a" * 32):
+        return subprocess.run([sys.executable, SCRIPT, "hold", "unity:sk4te", "--port", str(self.port),
+                               "--by", "sb-hub play map", "--review", session, "--wait", "0", *args],
+                              cwd=self.repo, capture_output=True, text=True)
+
+    def test_review_prefers_laptop_and_returns_picture_and_probe(self):
+        self._project()
+        self._commit("play", '#!/bin/sh\ncat "$1"; printf picture > "${2:-shot.png}"\n')
+        self._start_hub()
+        probe = self.root / "probe.cs"
+        probe.write_text("probe passed")
+        for _ in range(2):
+            result = self._review_hold("--picture", "shot.png", "--", "./play", str(probe))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "probe passed")
+            self.assertIn("played on laptop", result.stderr)
+            self.assertEqual((self.repo / "shot.png").read_bytes(), b"picture")
+            self.assertEqual((self.folder / "shot.png").read_bytes(), b"picture")
+        outside = self.root / "media" / "shot.png"
+        result = self._review_hold("--picture", str(outside), "--", "./play", str(probe), str(outside))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(outside.read_bytes(), b"picture")
+        self.assertFalse(list((self.folder / "Library").glob("sb-review-*")))
+        self.assertEqual(json.loads(next((self.home / "review-editors").iterdir()).read_text())["editor"], "laptop")
+        self.assertEqual(hub_cli.call(self.port, "/api/state")[1]["locks"], {})
+        editors = hub_cli.call(self.port, "/api/devices")[1]["editors"]
+        self.assertEqual({e["device"]: e["state"] for e in editors}, {None: "free", "laptop": "free"})
+        hub_cli.call(self.port, "/api/lock", {"key": "unity:sk4te@laptop", "by": "ticket"})
+        editors = hub_cli.call(self.port, "/api/devices")[1]["editors"]
+        self.assertEqual(next(e for e in editors if e["device"] == "laptop")["by"], "ticket")
+        hub_cli.call(self.port, "/api/unlock", {"key": "unity:sk4te@laptop", "by": "ticket"})
+        # The list had the hub look at the laptop, which starts Claude in laptop-home: let it end before the folder goes.
+        end = time.monotonic() + 60
+        while any(d["looking"] for d in hub_cli.call(self.port, "/api/devices")[1]["devices"]) and time.monotonic() < end:
+            time.sleep(.1)
+
+    def test_review_falls_back_to_mac_and_failure_counts_only_here(self):
+        self._project()
+        self._commit("play", '#!/bin/sh\nif test -e remote; then echo remote-failure; exit 7; fi\necho local-success\n')
+        # Ignore the remote marker so verification allows the command to run.
+        sha = self._commit(".gitignore", (self.repo / ".gitignore").read_text() + "remote\n")
+        hub_editors.sync(self.home, "laptop", self.repo, sha)
+        self._start_hub()
+        (self.folder / "remote").touch()
+        result = self._review_hold("--", "./play")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "local-success\n")
+        self.assertIn("playing again", result.stderr)
+        self._commit("play", '#!/bin/sh\nif test -e remote; then echo remote-no-match; else echo local-success; fi\n')
+        result = self._review_hold("--prints", "local-success", "--", "./play")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "local-success\n")
+        self.assertIn("playing again", result.stderr)
+        result = self._review_hold("--mac", "--", "./play")
+        self.assertEqual(result.stdout, "local-success\n")
+        self.assertNotIn("played on laptop", result.stderr)
+        for index, reason in enumerate(("off", "busy", "silent", "stays")):
+            hub_devices.switch(self.home, "laptop", reason != "off")
+            devices = hub_relay.machines(self.home)
+            devices["laptop"]["command"] = ["/usr/bin/false"] if reason == "silent" else THERE
+            hub_devices.save(self.home, devices)
+            key = "unity:sk4te@laptop"
+            if reason == "busy":
+                hub_cli.call(self.port, "/api/lock", {"key": key, "by": "ticket"})
+            extra = ["--check", "saved pictures"] if reason == "stays" else []
+            result = self._review_hold(*extra, "--", "./play", session=str(index) * 32)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "local-success\n")
+            if reason == "busy":
+                hub_cli.call(self.port, "/api/unlock", {"key": key, "by": "ticket"})
+                result = self._review_hold("--", "./play", session=str(index) * 32)
+                self.assertEqual(result.stdout, "local-success\n")
+                self.assertNotIn("playing again", result.stderr)
+
     def test_remote_play_returns_output_exit_picture_and_accepts_crlf(self):
         self._project()
         self._start_hub()
@@ -662,7 +736,7 @@ sys.exit(255)
         devices["laptop"]["command"] = [sys.executable, "-c", wrapper]
         hub_devices.save(self.home, devices)
         server = self._start_hub()
-        result = self._play(next_sha, timeout=5, idle_timeout=5, sync_timeout=3)
+        result = self._play(next_sha, timeout=5, idle_timeout=5, sync_timeout=3, review=True)
         devices["laptop"]["command"] = THERE
         hub_devices.save(self.home, devices)
         self.assertEqual(result["status"], "not played", result)
@@ -1046,6 +1120,44 @@ class FollowTest(LandingCase):
         self.assertEqual(json.loads(self.asked.read_text().splitlines()[-1])[1], "ok: no unsaved scene")
         self.assertEqual(list(self.folder.parent.glob("repoA-kept-*")), [folder])  # no empty folder is left
 
+    def test_stage_turn_keeps_copy_at_landed_commit_and_follows_main_after(self):
+        self.copied()
+        before = self.main()
+        landed = self.commit("one/landed.txt", "landed\n")
+        landing = {"key": "repo/one#9", "repo": str(self.repo), "before": before, "sha": landed, "tree": "", "branch": ""}
+        by = hub_git._landing_by(landing)
+        self.assertTrue(self.hub.lock("unity:repoA", by, landing=landing)["ok"])
+        self.assertEqual(hub_editors.finished(self.hub, str(self.repo)), before)
+        got = hub_editors.take_stage(self.home, "laptop", self.repo, landed, by=by, hub=self.hub)
+        self.assertEqual(got["commit"], landed)
+        self.assertEqual(self.at(), landed)
+        # While the stage holds its turn on the laptop, Copies must not move it back to `before`.
+        self.ticks()
+        self.ticks(self.sup.copies.AGAIN + 1)
+        self.assertEqual(self.at(), landed)
+        # Once the stage ends and releases its locks, Copies moves the laptop to main's newest finished commit.
+        hub_editors.release_stage(self.home, "laptop", self.repo, by=by, hub=self.hub)
+        self.hub.unlock("unity:repoA", by)
+        newest = self.commit("one/after.txt", "after\n")
+        self.copied()
+        self.assertEqual(self.at(), newest)
+
+    def test_hand_linked_copy_whose_before_update_fails_stays_unusable_until_after_update_passes(self):
+        # Link a copy at main's commit by hand (no after_update has run yet).
+        commit = self.main()
+        hub_editors.sync(self.home, "laptop", self.repo, commit, str(self.folder))
+        self.assertEqual(self.at(), commit)
+        self.assertEqual(self.builds(), [])
+        (self.folder / "in-play").touch()  # makes before_update fail
+        self.ticks()
+        self.assertFalse(self.row()["usable"], self.row())
+        self.assertIn("Unity is in Play", self.row()["why"])
+        self.assertEqual(self.builds(), [])
+        # Once before_update can succeed, Copies retries and marks it usable only after after_update goes through.
+        (self.folder / "in-play").unlink()
+        self.copied_after(self.sup.copies.AGAIN)
+        self.assertEqual(self.builds(), [commit])
+
     def test_a_compile_error_is_kept_with_its_version_and_the_next_landing_clears_it(self):
         self.copied()
         broken = self.commit("one/a.cs", "broken\n")
@@ -1116,6 +1228,8 @@ class FollowTest(LandingCase):
             end = time.monotonic() + 10
             while time.monotonic() < end and not self.waited(line):
                 time.sleep(.02)
+            review = self.play(old, review=True)
+            self.assertEqual(review, {"status": "not played", "reason": "a ticket waits to play there"})
             with mock.patch.object(hub_editors, "_take", wraps=hub_editors._take) as take:
                 self.ticks()  # due, but somebody has the editor and a ticket waits
                 self.assertTrue(any(c.args[4] for c in take.call_args_list))
@@ -1203,6 +1317,8 @@ class FirstThereTest(LandingCase):
         hub_devices.save(self.home, devices)
 
     def report(self, *checks):
+        self.sup.kinds.get(sbhub.UnityKind).unity_cmd = lambda cmd, **kw: subprocess.CompletedProcess(
+            cmd, 0, '{"status": "ready"}', "")
         os.environ["FAKE_REPORT"] = "## In plain words\n\nIt jumps.\n\n## Play checks\n\n{}\n\n## Files\n\nnone\n".format("\n\n".join(checks))
 
     def main_moves(self, name, body):

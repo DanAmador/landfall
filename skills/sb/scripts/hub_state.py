@@ -3758,7 +3758,7 @@ class Hub:
 
     # what a try, a night or a chat left on an item that says nothing about its landing: gone once it is queued to land
     LAND_DROPS = ("retry", "digested", "pid", "pid_start", "result", "resume", "stop_asked", "unreviewed", "look",
-                  "done_when_changed", "review_hold", "integrate", "integrate_only", "integrate_ask", "done_ask", "unplayed",
+                  "done_when_changed", "review_hold", "integrate", "integrate_only", "mac_only", "integrate_ask", "done_ask", "unplayed",
                   "unclosed", "bundle", "handed", "held", "waits", "check", "asks", "by",
                   "wave", "wave_held", "wave_clean", "wave_look", "wave_after")  # you land it: it waits for no wave
 
@@ -4421,7 +4421,9 @@ class Hub:
         with self._lock:
             items = [{k: i.get(k) for k in ("state", "log", "repo")} for i in self._data["queue"]["items"]]
         repos = {str(r) for r in [*(t.get("repo") for t in self.tickets()), *(i["repo"] for i in items)] if r}
-        return hub_devices.listing(self.home, installed, items, repos)
+        with self._lock:
+            locks = dict(self._data["locks"])
+        return hub_devices.listing(self.home, installed, items, repos, locks=locks)
 
     def agents_models(self) -> ModelsReply:
         """GET /api/agents/models: per account, the model it runs for each tier and whether that is a saved pick

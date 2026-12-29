@@ -484,6 +484,8 @@ export const TicketItem = z.strictObject({
   wave_after: z.string().optional(),
   /** Queued for a Unity pass: its work is already in the main folder, so no worker runs; the integrator plays it. */
   integrate_only: z.boolean().optional(),
+  /** Its remaining Unity checks are in `stays_here`, so its pass waits for this Mac's Editor. */
+  mac_only: z.boolean().optional(),
   /** Queued only to land its finished branch (ticket 345): no worker runs for it, and one repo's land one after the
    * other, lowest first. Gone once it landed or is queued for a worker again. */
   land_n: z.number().int().positive().optional(),
@@ -500,7 +502,7 @@ export const TicketItem = z.strictObject({
   /** Its integrator played it and said it works: the commit it played, when, who and the report. Null or absent:
    * nothing was played, whatever compiled. */
   played: z
-    .strictObject({ sha: z.string(), at: Seconds, by: z.string(), report: z.string().nullable() })
+    .strictObject({ sha: z.string(), at: Seconds, by: z.string(), device: z.string().optional(), report: z.string().nullable() })
     .nullable()
     .optional(),
   /** Its worker's open question (ticket 134): the question card's id and words, the session and worktree that asked,
@@ -1677,6 +1679,12 @@ export type DeviceProject = z.infer<typeof DeviceProject>;
 export const DevicesAnswer = z.strictObject({
   devices: z.array(Device),
   projects: z.array(DeviceProject),
+  editors: z.array(z.strictObject({
+    project: z.string(),
+    device: z.string().nullable(),
+    state: z.enum(["free", "in use", "not answering"]),
+    by: z.string().nullable(),
+  })).optional(),
   here: z.string(),
   key: z.string().nullable(),
 });
