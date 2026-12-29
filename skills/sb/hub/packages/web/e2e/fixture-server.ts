@@ -378,6 +378,8 @@ const detailOf = (key: string): unknown => {
 /** How much of each 5-hour window was used, as the hub's own code worked it out (tests/test_hub_window.py records it);
  * POST /api/__windows puts it in the state, __restore takes it out. */
 let windows: unknown = null;
+/** POST /api/__locks: its body (`locks`, `lock_next`) goes into the state, until __restore. */
+let lockFields: object = {};
 
 function state(): State {
   return State.parse({
@@ -409,6 +411,7 @@ function state(): State {
     ],
     now: now(),
     ...(windows === null ? {} : { windows }),
+    ...lockFields,
     // the timers table's pending rows (ticket 137): POST /api/__hub sets them
     timers: hubTimers.map(({ in: wait, ...t }, id) => ({ id: id + 1, repeat: null, status: "pending", ...t, due: now() + wait })),
     queue: (addLinks("GET /api/state", { queue }, ctx) as { queue: unknown }).queue,
@@ -878,6 +881,7 @@ createServer((req, res) => {
     }
     if (req.method === "POST" && path === "/api/__bundle") { queue.items = [...queue.items.filter((i) => !bundles.some((b) => b.key === i.key)), ...bundles]; queue.version += 1; send(res, 200, { ok: true }); return; }
     if (req.method === "POST" && path === "/api/__behind") { queue.items = [...queue.items.filter((i) => !behind.some((b) => b.key === i.key)), ...behind]; queue.version += 1; send(res, 200, { ok: true }); return; }
+    if (req.method === "POST" && path === "/api/__locks") { lockFields = (await body(req)) as object; queue.version += 1; send(res, 200, { ok: true }); return; }
     if (req.method === "POST" && path === "/api/__windows") { windows = JSON.parse(readFileSync(new URL("../../contract/fixtures/state/windows.json", import.meta.url), "utf8")); queue.version += 1; send(res, 200, { ok: true }); return; }
     if (req.method === "POST" && path === "/api/__many") { queue.items = manyItems(); syncMaps(); queue.version += 1; send(res, 200, { ok: true }); return; }
     if (req.method === "POST" && path === "/api/__outcomes") { queue.items = outcomeItems(); queue.version += 1; send(res, 200, { ok: true }); return; }
@@ -898,7 +902,7 @@ createServer((req, res) => {
       return;
     }
     if (req.method === "POST" && path === "/api/__bare") { bareListed = true; send(res, 200, { ok: true }); return; }
-    if (req.method === "POST" && path === "/api/__restore") { windows = null; models = agentsModels(); bareListed = false; idle = false; answered = null; ruled.clear(); phoneInfo = { ...DEFAULT_PHONE }; queue.repos = freshRepos(); calls.parallel.length = 0; devices = freshDevices(); stops.length = 0; stopCalls.length = 0; liveId = "n-live"; queue.night = "n-live"; nights = freshNights(); oldRun = oldItems(); queue.items = JSON.parse(first) as Raw<QueueItem>[]; syncMaps(); queue.version += 1; send(res, 200, { ok: true }); return; }
+    if (req.method === "POST" && path === "/api/__restore") { windows = null; lockFields = {}; models = agentsModels(); bareListed = false; idle = false; answered = null; ruled.clear(); phoneInfo = { ...DEFAULT_PHONE }; queue.repos = freshRepos(); calls.parallel.length = 0; devices = freshDevices(); stops.length = 0; stopCalls.length = 0; liveId = "n-live"; queue.night = "n-live"; nights = freshNights(); oldRun = oldItems(); queue.items = JSON.parse(first) as Raw<QueueItem>[]; syncMaps(); queue.version += 1; send(res, 200, { ok: true }); return; }
     if (req.method === "GET" && path === "/api/__actions") { send(res, 200, actions); return; }
     if (req.method === "POST" && path?.startsWith("/api/ticket/") === true) {
       const b = TicketActionBody.parse(await body(req));

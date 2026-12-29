@@ -287,6 +287,20 @@ class ContractFixturesTest(unittest.TestCase):
             git(self.repo, "worktree", "remove", "--force", tree)
             git(self.repo, "branch", "-D", branch)
 
+    def record_next_turn(self):
+        """The state answer while a holder went past the time it asked for and another asks for the next turn (417)."""
+        clock, at = self.hub.now, self.hub.now()
+        try:
+            self.hub.lock("unity:game", "tools/play:7@sess-1", next_turn=1)
+            self.hub.now = lambda: at + 61
+            self.hub.lock("unity:game", "tools/play:8@sess-3", next_turn=4)
+            body = self.record("state-next-turn", "/api/state")
+            self.assertEqual((body["locks"]["unity:game"]["over"], body["lock_next"]["unity:game"][0]["minutes"]), (True, 4))
+        finally:
+            self.hub.now = clock
+            self.hub.unlock("unity:game", "tools/play:8@sess-3")
+            self.hub.unlock("unity:game", "tools/play:7@sess-1")
+
     # ---- the run ----
 
     def test_every_route_answers_in_its_contract_shape(self):
@@ -333,6 +347,12 @@ class ContractFixturesTest(unittest.TestCase):
         # a lock, and the answer to someone else's try
         r("lock", {"key": "port:5173", "by": "sess-1"})
         self.record("lock-held", "/api/lock", {"key": "port:5173", "by": "sess-3"}, 409)
+        # the next turn on it (ticket 417): asked for, too long, and kept for the asker once it is let go
+        self.hub.lock("unity:game", "sess-1")
+        self.record("lock-next-asked", "/api/lock", {"key": "unity:game", "by": "tools/play@sess-3", "next": 4}, 409)
+        self.record("lock-next-too-long", "/api/lock", {"key": "unity:game", "by": "sess-3", "next": 6}, 400)
+        self.hub.unlock("unity:game", "sess-1")
+        self.record("lock-kept-for-next", "/api/lock", {"key": "unity:game", "by": "sess-1"}, 409)
 
         # a question waiting, and one answered
         waiting = r("ask", {"agent": "sess-3", "q": "Which port?", "options": ["5173", "5174"], "default": "5173",
@@ -480,6 +500,7 @@ class ContractFixturesTest(unittest.TestCase):
         self.record("state", "/api/state")
         self.record_unity_stage()
         self.record_kept_folders()
+        self.record_next_turn()
         self.record("runs", "/api/runs")
         self.record("runs-page", "/api/runs?limit=1&offset=1&since={}".format(int(START - 2 * 86400)))
         self.record("run", "/api/run?key=" + quote("repo/one#1"))

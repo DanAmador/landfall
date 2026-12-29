@@ -62,7 +62,9 @@ Wi-Fi phone page (below) and the Vertical setting keep one list grouped by map.
 
 **Agents** (key 4) holds the accounts: who can work, both limits of each as a bar with one box for every ticket that still fits, sign-in, how many at once, on or off, the model for each size of work, how busy the last days were, and how many agents each project runs at once. Smart, Fast and Small are a menu each: Newest first, then the names of `GET /api/agents/models`; a pick posts `/api/agents/model`, and Newest posts `null`. An account whose list is empty shows the three names and why there is no menu. A dot on the tab says an account is signed out or low. A dotted underline or an (i) explains itself on hover or a tap. The phone page shows it all and changes nothing.
 
-A queue loop that keeps failing is a red line above the head.
+A queue loop that keeps failing is a red line above the head. While somebody asks for the next turn on Unity (or
+another lock), a line there says who has it, who is next and for how long; it is red when the holder went past the time
+it asked for.
 
 **Phone page.** `python3 scripts/sbhub_lan.py serve` (port 8766, every interface; the `sb-hub-lan` entry in
 `.claude/launch.json`) serves the same page read-only to a phone on the WiFi: `sbhub_lan.py url` prints its

@@ -408,7 +408,7 @@ def make_handler(hub: hub_state.Hub, on_restart: Callable[[], None] | None = Non
                     else:
                         out = hub.quick.ask(d)
                 elif path == "/api/lock":
-                    out = hub.lock(d["key"], d["by"])
+                    out = hub.lock(d["key"], d["by"], next_turn=d.get("next"))
                     code = 200 if out["ok"] else 409
                 elif path == "/api/unlock":
                     out = hub.unlock(d["key"], d["by"])

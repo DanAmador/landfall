@@ -49,3 +49,8 @@ unlocked.
   works, and one whose ticket ended without letting go is backed out and freed after 10 minutes. Leave it
   alone and never ask the owner to clear it sooner. Tickets are never locked here: `sbmap claim` holds its own lock and exits 3 when it
   cannot get it in 5 s.
+  **A short job can ask for the next turn**: `sbhub hold <name> --by <agent> --next <minutes> -- <command>`
+  (`next` in `/api/lock`), 5 minutes at most. Whoever asks first gets the lock when it is let go, before the
+  tickets; everyone else is told `kept for <who>, who is next`. An asker that stops trying for 15 seconds loses its
+  place, and a waiting ticket goes between two next turns. Going past the time you asked for cuts nothing off, but the
+  board and the event log say so and you get no other next turn that day.

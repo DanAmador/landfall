@@ -42,7 +42,7 @@ const OTHER_ROUTES = {
 
   "POST /api/answer/defaults": post(s.AnswerDefaultsBody, { 200: s.AnswerDefaultsOut }),
   "POST /api/report": post(s.ReportBody, { 200: s.ReportAnswer }),
-  "POST /api/lock": post(s.LockBody, { 200: s.Ok, 409: s.LockHeld }),
+  "POST /api/lock": post(s.LockAskBody, { 200: s.Ok, 400: s.ApiError, 409: s.LockHeld }),
   "POST /api/unlock": post(s.LockBody, { 200: s.Ok }),
   "POST /api/ask": post(s.AskBody, { 200: s.IdAnswer }),
   "POST /api/quick": post(s.QuickBody, { 200: s.QuickAsked }),

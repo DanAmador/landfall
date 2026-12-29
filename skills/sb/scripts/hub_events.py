@@ -5,7 +5,7 @@ record only: nothing in the hub reads it to decide anything (the events the hub 
 
 A line: {"time", "step", and when known "ticket", "try", "outcome", "reason"}. Steps: queued, started,
 worker ended, integrator ended, fixer ended, check, check run, review, landing, closed; waiting, error; hub start, hub stop; unity down, unity up, dialog
-seen; lock wait begun, lock wait ended; and the hand actions (queue add, queue rm, ..., board clear).
+seen; lock wait begun, lock wait ended, next turn lost, next turn over time; and the hand actions (queue add, queue rm, ..., board clear).
 
 The line that ends a session (worker ended, integrator ended, fixer ended, review) carries what that one session used:
 "cost_usd", "tokens_in", "tokens_out", "cache_read", "cache_write", "model", and whose and when it was: "account",

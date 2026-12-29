@@ -135,7 +135,7 @@ def cmd_lock(a: argparse.Namespace, verb: str) -> int:
     if out.get("ok") or (verb == "lock" and mine and out.get("held_by") == mine):
         print("ok")
         return 0
-    print("held by {}".format(out.get("held_by", "someone")), file=sys.stderr)
+    print(hub_run.refused_words(out), file=sys.stderr)
     return 1
 
 
@@ -183,14 +183,21 @@ def cmd_editor_fetch(a: argparse.Namespace) -> int:
 
 
 def cmd_hold(a: argparse.Namespace, cmd: Sequence[str]) -> int:
-    """`sbhub.py hold <key> --by A [--wait S] -- <command>`: the command run while A holds the lock (hub_run.hold),
-    freed when it ends; a SIGTERM (the review's process group stopped) frees it too."""
+    """`sbhub.py hold <key> --by A [--wait S] [--next M] -- <command>`: the command run while A holds the lock
+    (hub_run.hold), freed when it ends; a SIGTERM (the review's process group stopped) frees it too. `--next`: a short
+    job asks for the next turn, for M minutes."""
+    if a.next is not None:
+        try:
+            hub_state.next_minutes(a.next)
+        except ValueError as e:
+            print("sbhub hold: {}".format(e), file=sys.stderr)
+            return 2
     if not cmd:
         print("sbhub hold: name the command after --", file=sys.stderr)
         return 2
 
     def lock(key: str, by: str) -> Mapping[str, Any] | None:
-        code, out = call(a.port, "/api/lock", {"key": key, "by": by})
+        code, out = call(a.port, "/api/lock", {"key": key, "by": by, **({} if a.next is None else {"next": a.next})})
         return None if code == 0 else out
 
     def stop(*_: object) -> None:
@@ -1531,7 +1538,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     add("editor-fetch", ("device", {}), ("paths", {"nargs": "+"}), ("--repo", {}), ("--to", {}), ("--by", {}),
         ("--timeout", {"type": float, "default": 120.0}))
     add("hold", ("key", {}), ("--by", {"required": True}), ("--wait", {"type": float, "default": hub_run.REVIEW_LOCK_WAIT}),
-        ("--review", {}), ("--picture", {"action": "append"}), ("--check", {}), ("--prints", {}), ("--mac", {"action": "store_true"}))
+        ("--review", {}), ("--picture", {"action": "append"}), ("--check", {}), ("--prints", {}), ("--mac", {"action": "store_true"}),
+        ("--next", {"type": float, "metavar": "MINUTES", "help": "a short job: ask for the lock's next turn, for this many "
+                    "minutes ({} at most)".format(hub_state.NEXT_TURN_MAX)}))
     add("ask", ("--agent", {"required": True}), ("--q", {"required": True}),
         ("--options", {"required": True}), ("--default", {"required": True}),
         ("--wait", {"type": float, "default": 600}))

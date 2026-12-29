@@ -14,6 +14,8 @@ sys.path.insert(0, str(ROOT / "hooks"))
 sys.path.insert(0, str(ROOT / "scripts"))
 import guard_git  # noqa: E402
 import sbhub  # noqa: E402
+import test_hub_unity_stage as unity_stage  # noqa: E402
+from sbhub import hub_events, hub_state  # noqa: E402
 
 
 class QueueLockTest(HubCase):
@@ -258,6 +260,172 @@ class HoldUnitTest(unittest.TestCase):
                                 run=lambda c: ran.append(c) or 0, sleep=lambda s: None, clock=lambda: 0.0, say=said.append)
         self.assertEqual((rc, ran), (0, [["c"]]))
         self.assertEqual(said, ["sbhub hold: waits for unity:x, held by a", "sbhub hold: waits for unity:x, held by b"])
+
+    def test_a_kept_lock_says_who_is_next_and_a_refused_next_turn_says_why_once(self):
+        kept = {"ok": False, "held_by": "a", "next": {"by": "a", "minutes": 4}, "no_next": "it ran long"}
+        answers, said = iter([kept, kept, {"ok": True}]), []
+        sbhub.hub_run.hold(lambda k, b: next(answers), lambda k, b: None, "unity:x", "me", ["c"], wait=100,
+                           run=lambda c: 0, sleep=lambda s: None, clock=lambda: 0.0, say=said.append)
+        self.assertEqual(said, ["sbhub hold: no next turn on unity:x: it ran long; it waits like everyone else",
+                                "sbhub hold: waits for unity:x, kept for a, who is next for up to 4 min"])
+
+
+class NextTurnTest(unity_stage.SupCase):
+    """A short job asks for a lock's next turn (ticket 417): a real Hub and Supervisor on the test clock, the ticket an
+    item of the real queue that waits for another ticket's Unity stage."""
+    HOLDER, TICKET = "sb-hub landing game/m#1", "sb-hub landing game/m#2"
+
+    def setUp(self):
+        super().setUp()
+        self.hub._fresh_tickets = lambda *a: []  # a whole pass reads the tickets too
+        self.hub.lock(self.lock, self.HOLDER)
+
+    def ticket_waits(self, key="game/m#2"):
+        self.add(key, state="recheck", note="could not land yet: " + self.kind.stage_wait("game/m#1"))
+        with self.hub._lock:
+            self.hub.timer_recheck(next(i for i in self.hub._data["queue"]["items"] if i["key"] == key), self.clock() + 1000)
+
+    def woken(self, key="game/m#2"):
+        return self.due(key) <= self.clock()
+
+    def ask(self, by, minutes=3.0):
+        return self.hub.lock(self.lock, by, next_turn=minutes)
+
+    def free(self, by):
+        self.hub.unlock(self.lock, by)
+
+    def steps(self):
+        return [(e["step"], e["ticket"]) for e in hub_events.read(self.hub.home) if e["step"].startswith("next turn")]
+
+    def test_the_asker_takes_the_freed_lock_first_and_then_the_ticket(self):
+        self.ticket_waits()
+        self.assertEqual(self.ask("tools/play:7@a"), {"ok": False, "held_by": self.HOLDER})
+        self.hub.queue_kick.clear()
+        self.free(self.HOLDER)
+        self.assertFalse(self.woken())  # no ticket is woken until that turn is over
+        self.assertFalse(self.hub.queue_kick.is_set())
+        kept = {"ok": False, "held_by": "tools/play:7@a", "next": {"by": "tools/play:7@a", "minutes": 3.0}}
+        self.assertEqual(self.hub.lock(self.lock, self.TICKET), kept)  # everyone else is told who is next
+        self.assertEqual(self.hub.lock(self.lock, "chat"), kept)
+        self.assertEqual(self.hub.state()["lock_next"], {self.lock: [{"by": "tools/play:7@a", "minutes": 3.0}]})
+        self.assertTrue(self.ask("tools/play:7@a")["ok"])
+        self.assertEqual(self.locks()[self.lock]["next"], 3.0)
+        self.assertFalse(self.woken())
+        self.free("tools/play:7@a")
+        self.assertTrue(self.woken())
+        self.assertTrue(self.hub.queue_kick.is_set())
+        self.assertTrue(self.hub.lock(self.lock, self.TICKET)["ok"])
+
+    def test_an_asker_that_stops_trying_loses_its_place_after_15_seconds_and_the_ticket_gets_the_lock(self):
+        self.ticket_waits()
+        self.ask("dead")
+        self.free(self.HOLDER)
+        self.clock.t += 14
+        self.sup.tick()
+        self.assertFalse(self.hub.lock(self.lock, self.TICKET)["ok"])
+        self.assertFalse(self.woken())
+        self.clock.t += 1
+        self.hub.next_turns()  # what every pass of the supervisor runs
+        self.assertTrue(self.woken())
+        self.assertTrue(self.hub.lock(self.lock, self.TICKET)["ok"])
+        self.assertEqual(self.steps(), [("next turn lost", "dead")])
+
+    def test_the_supervisors_pass_drops_a_dead_asker(self):
+        self.ask("dead")
+        self.clock.t += 15
+        self.sup.tick()
+        self.assertEqual(self.hub.lock_next[self.lock], [])
+
+    def test_two_askers_and_a_waiting_ticket_go_asker_ticket_asker(self):
+        self.ticket_waits()
+        self.ask("one")
+        self.ask("two")
+        self.free(self.HOLDER)
+        self.assertEqual(self.ask("two")["held_by"], "one")  # in the order they came
+        self.assertTrue(self.ask("one")["ok"])
+        self.assertEqual([t["by"] for t in self.hub.state()["lock_next"][self.lock]], ["game/m#2", "two"])
+        self.free("one")
+        self.assertTrue(self.woken())
+        self.assertEqual(self.ask("two"), {"ok": False, "held_by": "game/m#2", "next": {"by": "game/m#2"}})
+        self.assertFalse(self.hub.lock(self.lock, "chat")["ok"])
+        self.assertTrue(self.hub.lock(self.lock, self.TICKET)["ok"])
+        self.ask("two")
+        self.free(self.TICKET)
+        self.assertFalse(self.hub.lock(self.lock, "sb-hub landing game/m#3")["ok"])
+        self.assertTrue(self.ask("two")["ok"])
+
+    def test_with_no_ticket_waiting_next_turns_follow_each_other(self):
+        self.ask("one")
+        self.ask("two")
+        self.free(self.HOLDER)
+        self.assertTrue(self.ask("one")["ok"])
+        self.free("one")
+        self.assertTrue(self.ask("two")["ok"])
+
+    def test_a_woken_ticket_that_never_comes_keeps_the_lock_from_the_asker_for_two_minutes_at_most(self):
+        self.ticket_waits()
+        self.ask("one")
+        self.free(self.HOLDER)
+        self.ask("one")
+        self.free("one")
+        for _ in range(12):
+            self.assertFalse(self.ask("two")["ok"])
+            self.clock.t += 10
+        self.assertTrue(self.ask("two")["ok"])
+
+    def test_a_holder_past_its_time_keeps_the_lock_is_named_and_gets_no_other_next_turn_that_day(self):
+        self.free(self.HOLDER)
+        self.assertTrue(self.ask("tools/play:7@a", 1)["ok"])
+        self.clock.t += 60
+        self.hub.next_turns()
+        self.assertNotIn("over", self.locks()[self.lock])
+        self.clock.t += 1
+        self.assertTrue(self.ask("tools/play:7@a", 5)["ok"])  # asking again under the lock starts no new time
+        self.hub.next_turns()
+        self.assertEqual({k: self.locks()[self.lock][k] for k in ("by", "next", "over")},
+                         {"by": "tools/play:7@a", "next": 1, "over": True})
+        self.assertEqual(self.steps(), [("next turn over time", "tools/play:7@a")])
+        self.free("tools/play:7@a")
+        self.hub.lock(self.lock, self.HOLDER)
+        again = self.ask("tools/play:8@a")  # its next process is the same asker
+        self.assertIn("no other today", again["no_next"])
+        self.assertNotIn("lock_next", self.hub.state())
+        self.assertNotIn("lock_late", self.hub.state())
+        self.clock.t += 86400
+        self.assertNotIn("no_next", self.ask("tools/play:8@a"))
+
+    def test_more_than_five_minutes_or_none_is_refused_with_the_limit(self):
+        for minutes in (5.1, 0, -1, True, "3", float("nan")):
+            with self.assertRaisesRegex(ValueError, "at most 5 minutes"):
+                hub_state.next_minutes(minutes)
+        self.assertEqual(hub_state.next_minutes(5), 5)
+
+
+class HoldNextTest(HubCase):
+    """`sbhub.py hold --next` through a served hub."""
+    ts = False
+
+    def hold(self, *args):
+        return [sys.executable, SCRIPT, "hold", "unity:game", "--port", str(self.port), *args]
+
+    def test_more_than_five_minutes_runs_nothing_and_says_the_limit(self):
+        r = subprocess.run(self.hold("--by", "a", "--next", "6", "--", "echo", "ran"), capture_output=True, text=True,
+                           env=self.env, timeout=30)
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        self.assertIn("at most 5 minutes, not 6", r.stderr)
+
+    def test_the_asker_runs_before_one_that_waited_longer_without_asking(self):
+        self.assertEqual(self.hub("lock", "unity:game", "--by", "chat").returncode, 0)
+        p = subprocess.Popen(self.hold("--by", "quick", "--next", "2", "--", "echo", "played"), stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=self.env)
+        self.procs.append(p)
+        self.assertIn("held by chat", p.stderr.readline())
+        self.assertEqual(self.get("/api/state")["lock_next"], {"unity:game": [{"by": "quick", "minutes": 2.0}]})
+        self.assertEqual(self.hub("unlock", "unity:game", "--by", "chat").returncode, 0)
+        r = self.hub("lock", "unity:game", "--by", "other")
+        self.assertEqual(r.returncode, 1)
+        out, _ = p.communicate(timeout=30)
+        self.assertEqual((p.returncode, out), (0, "played\n"))
 
 
 if __name__ == "__main__":

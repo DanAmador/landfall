@@ -6,7 +6,7 @@
 import { IconAlertTriangle, IconHourglass } from "@tabler/icons-react";
 import type * as React from "react";
 import { READONLY } from "@/lib/api.ts";
-import { brokenBuilds, hubLines, type HubFields, type Waits } from "@/lib/board.ts";
+import { brokenBuilds, hubLines, lockLines, type HubFields, type Waits } from "@/lib/board.ts";
 import { tabOf, useLink } from "@/lib/link.ts";
 import { cn } from "@/lib/utils";
 import { AskBox } from "./AskBox.tsx";
@@ -28,7 +28,7 @@ export function HomeView({ w, projects }: { w: Waits; projects: readonly [string
           {line}
         </p>
       ))}
-      {hubLines(state.queue as HubFields, state.agents).map((l) => (
+      {[...hubLines(state.queue as HubFields, state.agents), ...lockLines(state)].map((l) => (
         <p key={l.text} role="status" data-testid="hub-update" className={cn("flex items-center gap-2", l.bad ? "rounded-xl bg-destructive-soft px-3 py-2 text-sm text-destructive" : "text-xs text-muted-foreground")}>
           {l.bad ? <IconAlertTriangle className="size-4 shrink-0" aria-hidden /> : <IconHourglass className="size-4 shrink-0" aria-hidden />}
           {l.text}

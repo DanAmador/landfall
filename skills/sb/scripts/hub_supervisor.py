@@ -455,6 +455,7 @@ class Supervisor:
         step(self._watch)
         step(self._reap)
         step(self._timers)  # every TIMERS_EVERY seconds: a due timer adds one event; nothing starts here
+        step(self.hub.next_turns, name="next turns")  # a dead asker's place in line, a next turn past its time
         step(self._stop_rechecks)  # before _rechecks, so a stopped ticket never lands again
         step(self._resume_checks)  # a check or landing an earlier hub left goes on, with no worker
         step(self._left_landings)  # a lock a failed landing kept is let go

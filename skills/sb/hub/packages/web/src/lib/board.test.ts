@@ -6,7 +6,9 @@ import { State, addLinks, type AgentRow, type Question, type QueueItem, type Tic
 import {
   SILENT,
   brokenBuilds,
+  hm,
   hubLines,
+  lockLines,
   tickErrorLine,
   WEEK,
   addable,
@@ -448,6 +450,27 @@ describe("a hub a field ahead of the page", () => {
     expect(s.queue).not.toHaveProperty("mystery");
     expect(splitAgents(s).sessions).toBeDefined();
     expect(() => parse("GET /api/state", 200, { ...ahead, now: undefined })).toThrow(/does not match the contract/);
+  });
+});
+
+describe("lockLines", () => {
+  const at = new Date(2026, 11, 30, 14, 32).getTime() / 1000;
+  it("says nothing of a lock nobody asked a next turn on", () => {
+    expect(lockLines(state({ locks: { "unity:game": { by: "chat", at } } }))).toEqual([]);
+  });
+  it("names the holder, who is next and for how long", () => {
+    const s = state({
+      locks: { "unity:game": { by: "sb-hub landing game/m#1", at } },
+      lock_next: { "unity:game": [{ by: "tools/play:7@a", minutes: 4 }, { by: "b", minutes: 2.5 }] },
+    });
+    expect(lockLines(s)).toEqual([{ text: `Unity in game is with landing game/m#1 since ${hm(at)}. Next: tools/play@a for up to 4 min, then b for up to 2.5 min`, bad: false }]);
+  });
+  it("is red when the holder went past the time it asked for", () => {
+    const s = state({ locks: { "unity:game": { by: "a", at, next: 4, over: true } }, lock_next: { "unity:game": [{ by: "game/m#2" }] } });
+    expect(lockLines(s)).toEqual([{ text: `Unity in game is with a since ${hm(at)}, longer than the 4 min it asked for. Next: game/m#2`, bad: true }]);
+  });
+  it("says who a free lock is kept for", () => {
+    expect(lockLines(state({ lock_next: { "port:5173": [{ by: "a", minutes: 1 }] } }))[0]?.text).toBe("port:5173 is free. Next: a for up to 1 min");
   });
 });
 

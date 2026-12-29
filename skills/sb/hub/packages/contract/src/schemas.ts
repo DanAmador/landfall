@@ -77,8 +77,19 @@ export const Landing = z.strictObject({
   /** The back-out's retry after a git lock (hub_supervisor): the landing's own commits it reverts and puts back. */
   own: z.array(z.string()).optional(),
 });
-export const Lock =z.strictObject({ by: z.string(), at: Seconds, landing: Landing.optional() });
+export const Lock = z.strictObject({
+  by: z.string(),
+  at: Seconds,
+  landing: Landing.optional(),
+  /** Its holder asked for a next turn of this many minutes. */
+  next: z.number().optional(),
+  /** It went past them. It is not cut off, and gets no other next turn that day. */
+  over: z.boolean().optional(),
+});
 export type Lock = z.infer<typeof Lock>;
+/** Who has a lock's next turn, and the minutes it asked for; none for a ticket that goes between two such turns. */
+export const NextTurn = z.strictObject({ by: z.string(), minutes: z.number().optional() });
+export type NextTurn = z.infer<typeof NextTurn>;
 
 export const Question = z.strictObject({
   agent: z.string(),
@@ -1047,6 +1058,8 @@ export const State = z.strictObject({
   /** The chats' stretches of work of the last 7 days, oldest first; absent until a chat has reported a matched ticket. */
   chat_runs: z.array(ChatRun).optional(),
   locks: z.record(z.string(), Lock),
+  /** Lock -> who goes next on it, first one first; only locks somebody asked a next turn on. */
+  lock_next: z.record(z.string(), z.array(NextTurn)).optional(),
   questions: z.record(z.string(), Question),
   /** Session id -> the agent id it reports as. */
   aliases: z.record(z.string(), z.string()),
@@ -1356,6 +1369,8 @@ export const ReportBody = z.strictObject({
   transcript: z.string().optional(),
 });
 export const LockBody = z.strictObject({ key: z.string(), by: z.string() });
+/** `next`: ask for the next turn, for this many minutes. Over 5 the hub answers 400 with the limit in words. */
+export const LockAskBody = LockBody.extend({ next: z.number().positive().max(5).optional() });
 export const AskBody = z.strictObject({
   agent: z.string(),
   q: z.string().min(1),
@@ -1457,7 +1472,8 @@ export type ApiError = z.infer<typeof ApiError>;
 
 /** `ref`: sent when the report named a ticket and the hub had read the tickets; null when it matched none. */
 export const ReportAnswer = z.strictObject({ ok: z.literal(true), needs_you: z.boolean(), agent: z.string(), ref: z.string().nullable().optional() });
-export const LockHeld = z.strictObject({ ok: z.literal(false), held_by: z.string() });
+/** `next`: nobody holds it, but the next turn is this one's. `no_next`: why the asked next turn was not given. */
+export const LockHeld = z.strictObject({ ok: z.literal(false), held_by: z.string(), next: NextTurn.optional(), no_next: z.string().optional() });
 export const IdAnswer = z.strictObject({ ok: z.literal(true), id: z.string() });
 /** POST /api/quick: its id, working at once, or waiting behind the quick question that runs. */
 export const QuickAsked = z.strictObject({ ok: z.literal(true), id: z.string(), state: z.enum(["waiting", "working"]) });

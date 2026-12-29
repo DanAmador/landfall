@@ -1,0 +1,14 @@
+{
+  "body": {
+    "error": "a next turn is for a short job: ask for more than 0 and at most 5 minutes, not 6",
+    "ok": false
+  },
+  "contentType": "application/json",
+  "request": {
+    "by": "sess-3",
+    "key": "unity:game",
+    "next": 6
+  },
+  "route": "POST /api/lock",
+  "status": 400
+}

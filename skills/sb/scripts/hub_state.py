@@ -352,9 +352,23 @@ class TakeReply(TypedDict):
     brief: str | None
 
 
+class NextTurn(TypedDict):
+    """Who has a lock's next turn. `minutes`: what an asker asked for; absent for a ticket that goes between two."""
+    by: str
+    minutes: NotRequired[float]
+
+
+class NextAsker(TypedDict):
+    by: str
+    minutes: float
+    tried: float
+
+
 class LockReply(TypedDict):
     ok: bool
     held_by: NotRequired[str]
+    next: NotRequired[NextTurn]  # nobody holds the lock, but its next turn is this one's (also named in held_by)
+    no_next: NotRequired[str]  # why the asked next turn was not given: the caller waits like everyone else
 
 
 class AskReply(TypedDict):
@@ -505,6 +519,11 @@ CHAT_IDLE = 1800
 # long review still reports; 30 min also lets the hub recover before the 60-min stall alarm (STALL_AFTER) fires.
 ORPHAN_AFTER = 30 * 60
 LOCK_TRY_GAP = 15  # two refused tries this close are one wait: `sbhub.py hold` tries every hub_run.HOLD_POLL (2 s)
+NEXT_TURN_MAX = 5  # minutes a next turn on a lock may ask for
+# a ticket woken for its turn between two next turns keeps it this long while it is on its way to the lock (a paused
+# queue or a long check never keeps Unity idle for more); once it tries, its tries keep its place
+TICKET_TURN_WAIT = 2 * 60
+HUB_BY = "sb-hub "  # how every holder name of the hub's own ticket work starts: a landing, a review's play, a check
 STALL_AFTER = 60 * 60  # the queue runs, tickets are queued, and nothing started or ended for this long: the owner is asked
 STALL_ASK_WAIT = 8 * 3600  # the owner may be asleep: with no answer the default (carry on) holds by morning
 OWNER = "owner"  # `sbhub integrate KEY land --agent owner`: the owner lands a ticket whose chat is gone
@@ -550,6 +569,20 @@ SENT_KEPT = 30  # finished messages kept for the page's log
 MESSAGE_MAX = 4000
 # a queue worker's question (ticket 134) has no time limit: its deadline is this far off, so no default ever applies
 ASK_NO_LIMIT = 10 * 365 * 86400
+
+
+def next_minutes(value: object) -> float:
+    """The minutes a next turn asks for. ValueError, in a sentence, when they are not above 0 and at most NEXT_TURN_MAX."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= NEXT_TURN_MAX:
+        raise ValueError("a next turn is for a short job: ask for more than 0 and at most {} minutes, not {}".format(
+            NEXT_TURN_MAX, "{:g}".format(value) if isinstance(value, float) else value))
+    return value
+
+
+def asker_name(by: str) -> str:
+    """A holder's name without its process id ("tools/play:4242@chat" is "tools/play@chat"): the same asker tomorrow
+    and in its next process."""
+    return re.sub(r":\d+(?=@)", "", by)
 
 
 _KEEP = object()  # an argument the caller left out, as against None, which clears it
@@ -701,6 +734,12 @@ class Hub:
         # review's play waiting in `sbhub.py hold` (the Supervisor's note names who holds the Editor). Memory only
         self._editor_recovery: threading.Thread | None = None
         self.lock_refused: dict[str, tuple[str, str, float]] = {}
+        # lock -> who asked for its next turn, in the order they came (Hub.lock's `next_turn`). Memory only: after a
+        # restart they ask again
+        self.lock_next: dict[str, list[NextAsker]] = {}
+        # lock -> (the ticket woken for it, when) once a next turn on it ended: a ticket that waits goes before another
+        # next turn. Gone when anyone takes the lock without one
+        self.lock_after: dict[str, tuple[str | None, float]] = {}
         # holder -> seconds its refused tries add up to: what a review waited for the Editor (Supervisor._review_over)
         self.lock_waited: dict[str, float] = {}
         self.event_reported: set[tuple[Any, ...]] = set()  # sessions a line of the record already carries (hub_events)
@@ -1122,6 +1161,7 @@ class Hub:
             if t["ended"] is not None and now - t["ended"] > TRAIL_LIMIT:
                 del self._trails[k]
         self._start_editor_recovery()
+        self._next_turns()
         for k, held in list(self._data["locks"].items()):
             if str(held.get("by") or "").startswith(hub_editors.REMOTE_HOLDER):
                 continue  # only a successful remote idle probe may recover an abandoned editor
@@ -1133,7 +1173,10 @@ class Hub:
             gone = holder is None and now - held["at"] > ORPHAN_LOCK_LIMIT
             silent = holder is not None and now - max(holder.get("at", now), held["at"]) > SILENT_LOCK_LIMIT
             if gone or silent:
-                del self._data["locks"][k]
+                if held.get("next"):
+                    self._let_go(k)
+                else:
+                    del self._data["locks"][k]
                 changed = True
         messages = self._data["messages"]
         for m in messages.values():
@@ -1744,24 +1787,50 @@ class Hub:
         if last:
             self.event("lock wait ended", key=by, outcome="skipped", reason="{}: {}".format(last[0], why))
 
-    def lock(self, key: str, by: str, landing: Mapping[str, Any] | None = None) -> LockReply:  # landing: hub_git's
+    def lock(self, key: str, by: str, landing: Mapping[str, Any] | None = None,  # landing: hub_git's
+             next_turn: object = None) -> LockReply:
         """`landing`: the hub's own landing that takes it (see TicketRun._land), kept with the lock so a restarted hub
-        can undo a landing it left half done."""
+        can undo a landing it left half done. `next_turn`: the minutes (next_minutes) of a short job that asks for the
+        next turn. While it keeps trying it has a place in line, and the freed lock goes to the first in line alone
+        (_goes_first)."""
+        minutes = None if next_turn is None else next_minutes(next_turn)
         with self._lock:
+            self._next_turns()
             held = self._data["locks"].get(key)
+            mine = held is not None and held["by"] == by
+            late = minutes is not None and (self._data.get("lock_late") or {}).get(asker_name(by)) == self._today()
+            if minutes is not None and not mine and not late:
+                self._ask_next(key, by, minutes)
+            elif late:
+                self._leave_line(key, lambda a: a["by"] == by)
+            asker = next((a for a in self.lock_next.get(key) or [] if a["by"] == by), None)
+            if asker:
+                asker["tried"] = self.now()
+            first = None if held else self._goes_first(key, by)
             last = self.lock_refused.get(by)
             waiting = bool(last and last[0] == key and self.now() - last[2] <= LOCK_TRY_GAP)  # it kept trying since
             if last and waiting:
                 self.lock_waited[by] = self.lock_waited.get(by, 0.0) + max(0.0, self.now() - last[2])
-            if held and held["by"] != by:
-                self.lock_refused[by] = (key, held["by"], self.now())
+            if first or (held and not mine):
+                who = first["by"] if first else held["by"]
+                self.lock_refused[by] = (key, who, self.now())
                 if not waiting:
-                    self.event("lock wait begun", key=by, reason="{} held by {}".format(key, held["by"]))
-                return {"ok": False, "held_by": held["by"]}
+                    self.event("lock wait begun", key=by, reason="{} {} {}{}".format(
+                        key, "is kept for" if first else "held by", who,
+                        "; asks for the next turn, {:g} min".format(asker["minutes"]) if asker else ""))
+                return {"ok": False, "held_by": who, **({"next": first} if first else {}),
+                        **({"no_next": "its last next turn ran past the time it asked for, so it gets no other today"}
+                           if late else {})}
             self.lock_refused.pop(by, None)
             if waiting:
                 self.event("lock wait ended", key=by, outcome="done", reason=key)
-            self._data["locks"][key] = {"by": by, "at": self.now(), **({"landing": landing} if landing else {})}
+            if not (mine and held.get("next")):  # taking it again never starts a next turn's time anew
+                self._data["locks"][key] = {"by": by, "at": self.now(), **({"landing": landing} if landing else {}),
+                                            **({"next": asker["minutes"]} if asker else {})}
+            if asker:
+                self.lock_next[key].remove(asker)
+            elif not mine:
+                self.lock_after.pop(key, None)
             self._save()
             if by.startswith(hub_editors.REMOTE_HOLDER):
                 self._start_editor_recovery()
@@ -1770,24 +1839,128 @@ class Hub:
     def unlock(self, key: str, by: str) -> Ok:
         self.lock_given_up(by, "it let go without taking it")
         with self._lock:
+            self._next_turns()
+            self._leave_line(key, lambda a: a["by"] == by)
             held = self._data["locks"].get(key)
             if held and held["by"] == by:
-                del self._data["locks"][key]
-                self._wake_waiting(key)
+                self._let_go(key)
                 self._save()
         return {"ok": not by.startswith(hub_editors.REMOTE_HOLDER) or self.flush()}
 
-    def _wake_waiting(self, key: str) -> None:
+    def _let_go(self, key: str) -> None:
+        """The holder of `key` is done: a waiting ticket is woken, unless an asker has the next turn. After a next turn
+        the ticket goes first (_goes_first). Call it with the hub's lock held."""
+        if self._data["locks"].pop(key).get("next"):
+            self.lock_after[key] = (self._wake_waiting(key), self.now())
+        elif not self.lock_next.get(key):
+            self._wake_waiting(key)
+
+    def _wake_waiting(self, key: str) -> str | None:
         """The lock `key` is free: the first ticket in queue order that waits for another ticket's stage on it is rechecked
-        now, not at its next poll. Only one, since only one can take it; the others keep their polls. Call it with
-        the hub's lock held."""
-        for item in self._data["queue"]["items"]:
-            if (item.get("kind") == "ticket" and item.get("state") == "recheck" and item.get("repo")
-                    and hub_unity.STAGE_WAIT in (item.get("note") or "")
-                    and hub_kinds.of(item["repo"]).lock(item["repo"]) == key):
-                self.timer_recheck(item, self.now())
-                self.queue_kick.set()
-                return
+        now, not at its next poll. Only one, since only one can take it; the others keep their polls. Its key, or None
+        when none waits. Call it with the hub's lock held."""
+        item = self._first_waiting(key)
+        if item is None:
+            return None
+        self.timer_recheck(item, self.now())
+        self.queue_kick.set()
+        return item["key"]
+
+    def _first_waiting(self, key: str) -> dict[str, Any] | None:
+        """The first ticket in queue order that waits for another ticket's stage on the lock `key`."""
+        return next((item for item in self._data["queue"]["items"]
+                     if item.get("kind") == "ticket" and item.get("state") == "recheck" and item.get("repo")
+                     and hub_unity.STAGE_WAIT in (item.get("note") or "")
+                     and hub_kinds.of(item["repo"]).lock(item["repo"]) == key), None)
+
+    # ---- the next turn on a lock (ticket 417): a short job says how long it needs and goes before the tickets
+
+    def _today(self) -> str:
+        return datetime.fromtimestamp(self.now()).strftime("%Y-%m-%d")
+
+    def _ask_next(self, key: str, by: str, minutes: float) -> None:
+        """Put `by` in line for the next turn on `key`; one already there keeps its place."""
+        line = self.lock_next.setdefault(key, [])
+        asker = next((a for a in line if a["by"] == by), None)
+        if asker:
+            asker["minutes"] = minutes
+        else:
+            line.append({"by": by, "minutes": minutes, "tried": self.now()})
+
+    def _leave_line(self, key: str, gone: Callable[[NextAsker], bool]) -> list[NextAsker]:
+        """Take the askers `gone` names out of the line for `key`. When that empties the line of a free lock, the ticket
+        its letting go did not wake is woken now."""
+        line = self.lock_next.get(key) or []
+        left = [a for a in line if gone(a)]
+        if left:
+            self.lock_next[key] = [a for a in line if a not in left]
+            if not self.lock_next[key] and key not in self._data["locks"] and key not in self.lock_after:
+                self._wake_waiting(key)
+        return left
+
+    def _next_turns(self) -> None:
+        """Keep the lines honest: an asker that has not tried for LOCK_TRY_GAP loses its place, so a dead session never
+        blocks Unity; a holder past the time it asked for is marked and logged, never cut off (that could leave Unity
+        in Play), and gets no other next turn that day. Call it with the hub's lock held."""
+        now, changed = self.now(), False
+        for key in list(self.lock_next):
+            for a in self._leave_line(key, lambda a: now - a["tried"] >= LOCK_TRY_GAP):
+                self.event("next turn lost", key=a["by"], outcome="skipped",
+                           reason="{}: it has not tried for {} s".format(key, LOCK_TRY_GAP))
+        for key, held in self._data["locks"].items():
+            if held.get("next") and not held.get("over") and now - held["at"] > held["next"] * 60:
+                held["over"] = True
+                late = {who: day for who, day in (self._data.get("lock_late") or {}).items() if day == self._today()}
+                self._data["lock_late"] = {**late, asker_name(held["by"]): self._today()}
+                self.event("next turn over time", key=held["by"], reason="{}: it asked for {:g} min and still has it; "
+                           "no other next turn for it today".format(key, held["next"]))
+                changed = True
+        if changed:
+            self._save()
+
+    def next_turns(self) -> None:
+        """_next_turns for the supervisor's every pass, so it needs no try and no open page."""
+        with self._lock:
+            self._next_turns()
+
+    def _ticket_waits(self, key: str) -> str:
+        """The ticket work that goes before the next asker when two next turns would run in a row, else "": one of the
+        hub's own holders that keeps trying for `key`, the ticket woken for it, or one that will be woken for it."""
+        now, asked = self.now(), {a["by"] for a in self.lock_next.get(key) or []}
+        for by, (wanted, _, at) in self.lock_refused.items():
+            if wanted == key and by.startswith(HUB_BY) and by not in asked and now - at < LOCK_TRY_GAP:
+                return by
+        if key not in self.lock_after:
+            item = self._first_waiting(key)
+            return item["key"] if item else ""
+        woken, at = self.lock_after[key]
+        on_its_way = now - at < TICKET_TURN_WAIT and any(
+            i["key"] == woken and i["state"] in ("recheck", *hub_base.CHECKING) for i in self._data["queue"]["items"])
+        return woken if woken and on_its_way else ""
+
+    def _goes_first(self, key: str, by: str) -> NextTurn | None:
+        """Who has the turn on the free lock `key` when it is not `by`: None when `by` may take it."""
+        line = self.lock_next.get(key) or []
+        if not line:
+            return None
+        if key in self.lock_after:  # a next turn just ended: a ticket goes between two
+            if by.startswith(HUB_BY) and all(a["by"] != by for a in line):
+                return None
+            ticket = self._ticket_waits(key)
+            if ticket:
+                return {"by": ticket}
+        return None if line[0]["by"] == by else {"by": line[0]["by"], "minutes": line[0]["minutes"]}
+
+    def _lines(self) -> dict[str, list[NextTurn]]:
+        """api/state's `lock_next`: who goes next on each lock with an asker, in the order they will."""
+        out: dict[str, list[NextTurn]] = {}
+        for key, line in self.lock_next.items():
+            if line:
+                between = key in self.lock_after or (self._data["locks"].get(key) or {}).get("next")
+                ticket = self._ticket_waits(key) if between else ""
+                out[key] = [*([NextTurn(by=ticket)] if ticket else []),
+                            *(NextTurn(by=a["by"], minutes=a["minutes"]) for a in line)]
+        return out
 
     def ask(self, agent: str, q: str, options: list[str], default: str, wait: float, worker: bool = False) -> AskReply:
         """A question card. With `worker` (a queue worker's sb_ask: `agent` is its ticket key) the asking worker's run
@@ -1955,7 +2128,10 @@ class Hub:
                 t = time.monotonic()
                 # finished history is not live work: nights and cleared items have routes of their own (ticket 243)
                 out = json.loads(json.dumps({k: v if k != "queue" else {f: x for f, x in v.items() if f != "cleared"}
-                                             for k, v in self._data.items() if k not in ("nights", "inbox_applied", "usage_sampled", "picks_only", "transcripts")}))
+                                             for k, v in self._data.items() if k not in ("nights", "inbox_applied", "usage_sampled", "picks_only", "transcripts", "lock_late")}))
+                lines = self._lines()
+                if lines:
+                    out["lock_next"] = lines
                 out["installed"] = hub_usage.shown_installed(out.get("installed") or {})
                 charge = out.setdefault("charge", {})
                 for k, v in out["agents"].items():

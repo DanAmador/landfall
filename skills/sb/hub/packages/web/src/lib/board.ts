@@ -465,6 +465,23 @@ export function hubLines(queue: HubFields, agents: State["agents"] = {}): { text
   }
   return out;
 }
+/** Who has a lock and who is next on it, for every lock somebody asked a next turn on; nothing for the others. */
+export function lockLines(state: Pick<State, "locks" | "lock_next">): { text: string; bad: boolean }[] {
+  const who = (by: string): string => by.replace(/^sb-hub /, "").replace(/:\d+(?=@)/, "");
+  const min = (m: number): string => `${String(Math.round(m * 10) / 10)} min`;
+  const turn = (t: { by: string; minutes?: number | undefined }): string => who(t.by) + (t.minutes === undefined ? "" : ` for up to ${min(t.minutes)}`);
+  const line = state.lock_next ?? {};
+  return [...new Set([...Object.keys(state.locks), ...Object.keys(line)])].flatMap((key) => {
+    const held = state.locks[key];
+    const next = line[key] ?? [];
+    if (held?.next === undefined && next.length === 0) return [];
+    const name = key.startsWith("unity:") ? `Unity in ${key.slice("unity:".length)}` : key;
+    const asked = held?.next === undefined ? "" : held.over === true ? `, longer than the ${min(held.next)} it asked for` : `, for up to ${min(held.next)}`;
+    const now = held === undefined ? "is free" : `is with ${who(held.by)} since ${hm(held.at)}${asked}`;
+    const after = next.length === 0 ? "" : `. Next: ${next.map(turn).join(", then ")}`;
+    return [{ text: `${name} ${now}${after}`, bad: held?.over === true }];
+  });
+}
 
 export function itemTitle(i: QueueItem, t: TicketRow | null | undefined): string {
   const b = bundleOf(i); // a bundle's row is named for the bundle, not its first ticket (ticket 118)

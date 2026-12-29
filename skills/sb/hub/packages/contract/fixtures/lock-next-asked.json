@@ -1,0 +1,14 @@
+{
+  "body": {
+    "held_by": "sess-1",
+    "ok": false
+  },
+  "contentType": "application/json",
+  "request": {
+    "by": "tools/play@sess-3",
+    "key": "unity:game",
+    "next": 4
+  },
+  "route": "POST /api/lock",
+  "status": 409
+}

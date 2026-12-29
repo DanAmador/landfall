@@ -439,12 +439,12 @@ def build_server():
         return "left the run" if code == 200 else "not left: {}".format(out.get("error") if isinstance(out, dict) else out)
 
     @mcp.tool(description="Take a lock on a shared resource only one agent may use at a time. Returns 'ok' or "
-                          "'held by <agent>': do work that needs no lock, then try again.")
+                          "'held by <agent>' or 'kept for <agent>, who is next': do work that needs no lock, then try again.")
     def sb_lock(key: str, by: str) -> str:
         code, out = hub("/api/lock", {"key": key, "by": by})
         if code == 0:
             return "hub not reachable; go on unlocked"
-        return "ok" if out.get("ok") else "held by {}".format(out.get("held_by", "someone"))
+        return "ok" if out.get("ok") else sbhub.hub_run.refused_words(out)
 
     @mcp.tool(description="Release a lock taken with sb_lock (same key and by).")
     def sb_unlock(key: str, by: str) -> str:

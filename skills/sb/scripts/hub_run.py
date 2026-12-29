@@ -222,6 +222,14 @@ HOLD_POLL = 2.0  # seconds between two tries of a waiting hold
 HOLD_GAVE_UP = 75  # hold's exit code when the lock stayed busy and the command never ran (EX_TEMPFAIL)
 
 
+def refused_words(got: Mapping[str, Any]) -> str:
+    """Why a lock was refused, in words, from the hub's answer (Hub.lock): who holds it, or whose turn is next."""
+    turn, who = got.get("next"), str(got.get("held_by") or "someone else")
+    if not turn:
+        return "held by " + who
+    return "kept for {}, who is next{}".format(who, " for up to {:g} min".format(turn["minutes"]) if turn.get("minutes") else "")
+
+
 def hold(lock: Callable[[str, str], Mapping[str, Any] | None], unlock: Callable[[str, str], object], key: str, by: str,
          cmd: Sequence[str], wait: float = REVIEW_LOCK_WAIT, run: Callable[[Sequence[str]], int] = subprocess.call,
          sleep: Callable[[float], object] = time.sleep, clock: Callable[[], float] = time.time,
@@ -232,7 +240,7 @@ def hold(lock: Callable[[str, str], Mapping[str, Any] | None], unlock: Callable[
     seconds, saying who holds it each time the holder changes, up to `wait` seconds; then the command never ran
     and HOLD_GAVE_UP is returned. `lock` answering None (the hub is down): the command runs with no lock, as the
     tools do. The lock is freed when the command ends, however it ends. Returns the command's exit code."""
-    end, said = clock() + wait, None
+    end, said, told = clock() + wait, None, False
     attempted_here = False
     while True:
         result, waiting_there = elsewhere() if elsewhere else (None, None)
@@ -249,14 +257,17 @@ def hold(lock: Callable[[str, str], Mapping[str, Any] | None], unlock: Callable[
             return run(cmd)
         if got.get("ok"):
             break
-        who = str(got.get("held_by") or "someone else")
+        who = refused_words(got)
+        if got.get("no_next") and not told:
+            say("sbhub hold: no next turn on {}: {}; it waits like everyone else".format(key, got["no_next"]))
+            told = True
         if clock() >= end:
             if attempted_here:
                 unlock(key, by)  # holds nothing: tells the hub this wait is over
-            say("sbhub hold: {} is still held by {} after {} s; nothing ran".format(key, who, int(wait)))
+            say("sbhub hold: {} is still {} after {} s; nothing ran".format(key, who, int(wait)))
             return HOLD_GAVE_UP
         if who != said:
-            say("sbhub hold: waits for {}, held by {}".format(key, who))
+            say("sbhub hold: waits for {}, {}".format(key, who))
             said = who
         sleep(HOLD_POLL)
     try:
