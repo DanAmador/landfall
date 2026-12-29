@@ -416,14 +416,18 @@ class HoldNextTest(HubCase):
 
     def test_the_asker_runs_before_one_that_waited_longer_without_asking(self):
         self.assertEqual(self.hub("lock", "unity:game", "--by", "chat").returncode, 0)
-        p = subprocess.Popen(self.hold("--by", "quick", "--next", "2", "--", "echo", "played"), stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, env=self.env)
+        go = Path(tempfile.mkdtemp()) / "go"  # it plays until the other has tried: on a loaded machine it could be done
+        p = subprocess.Popen(self.hold("--by", "quick", "--next", "2", "--", "sh", "-c",
+                                       'while [ ! -e "$0" ]; do sleep 0.1; done; echo played', str(go)),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env)
         self.procs.append(p)
         self.assertIn("held by chat", p.stderr.readline())
         self.assertEqual(self.get("/api/state")["lock_next"], {"unity:game": [{"by": "quick", "minutes": 2.0}]})
         self.assertEqual(self.hub("unlock", "unity:game", "--by", "chat").returncode, 0)
         r = self.hub("lock", "unity:game", "--by", "other")
+        go.touch()
         self.assertEqual(r.returncode, 1)
+        self.assertIn("quick", r.stderr)
         out, _ = p.communicate(timeout=30)
         self.assertEqual((p.returncode, out), (0, "played\n"))
 
