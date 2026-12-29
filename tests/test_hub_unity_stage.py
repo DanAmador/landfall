@@ -1228,12 +1228,13 @@ class ElsewhereStageTest(unittest.TestCase):
         (self.folder / "1-integrate.md").write_text("## In plain words\n\nPlayed and works.\n\nVERDICT: works\n")
         return subprocess.Popen([sys.executable, "-c", "pass"])
 
-    def _start_and_finish(self, done_when="1. In Play: Feature works"):
+    def _start_and_finish(self, done_when="1. In Play: Feature works", *, mac_only=False):
         stage = {"key": "game/m#1", "repo": str(self.repo), "before": self.base_sha, "sha": self.landed_sha,
-                 "tree": None, "branch": "", "dirty": []}
+                 "tree": None, "branch": "", "dirty": [], **({"only": True} if mac_only else {})}
         self.assertTrue(self.hub.lock(self.lock, hub_git._landing_by(stage), landing=stage)["ok"])
         item = {"key": "game/m#1", "kind": "ticket", "repo": str(self.repo), "state": "checking",
-                "map": "game/m", "model": "sonnet", "runner": "claude"}
+                "map": "game/m", "model": "sonnet", "runner": "claude",
+                **({"integrate_only": True, "mac_only": True} if mac_only else {})}
         with self.hub._lock:
             self.hub._data["queue"]["items"].append(item)
         t = {"num": 1, "map": "game/m", "title": "Feature", "repo": str(self.repo), "done_when": done_when,
@@ -1328,6 +1329,53 @@ class ElsewhereStageTest(unittest.TestCase):
         self.assertIn("no Editor is free anywhere", cur["note"])
         self.assertTrue(cur.get("integrate"))
         self.assertEqual(self._git("rev-parse", "HEAD"), self.landed_sha)  # nothing taken back
+
+    def test_switched_off_laptop_and_closed_mac_keep_the_landing(self):
+        import hub_devices
+        hub_devices.switch(self.home, "laptop", False)
+        self._mac_status(["EDITOR_NOT_RUNNING"])
+        cur, res = self._start_and_finish()
+        self.assertIsNone(res)
+        self.assertEqual(cur["state"], "recheck")
+        self.assertIn("no Editor is free anywhere", cur["note"])
+        self.assertEqual(self.briefs, [])
+        self.assertEqual(self._git("rev-parse", "HEAD"), self.landed_sha)
+
+    def test_mac_lost_after_stage_started_and_laptop_off_keeps_the_landing(self):
+        import hub_devices
+        hub_devices.switch(self.home, "laptop", False)
+        self._mac_status([{"status": "ready"}])
+        launch = self.hub.launcher
+
+        def lost(*args):
+            process = launch(*args)
+            (self.folder / "1-integrate.md").write_text("VERDICT: no unity\n")
+            return process
+
+        self.hub.launcher = lost
+        cur, res = self._start_and_finish()
+        self.assertEqual(cur["state"], "recheck")
+        self.assertTrue(cur.get("integrate"))
+        self.assertIn("stays landed", cur["note"])
+        self.assertEqual(self._git("rev-parse", "HEAD"), self.landed_sha)
+
+    def test_mac_only_pass_lost_editor_keeps_its_landing_and_mac_restriction(self):
+        self._mac_status([{"status": "ready"}])
+        with mock.patch.object(hub_undo, "stage_verdict", return_value="no unity"):
+            cur, res = self._start_and_finish(mac_only=True)
+        self.assertEqual(cur["state"], "recheck")
+        self.assertTrue(cur["integrate"]["mac_only"])
+        self.assertEqual(self._git("rev-parse", "HEAD"), self.landed_sha)
+        self.assertNotIn("editor-run", self.briefs[0])
+        self._mac_status(["EDITOR_NOT_RUNNING"])
+        t = {"num": 1, "map": "game/m", "title": "Feature", "repo": str(self.repo)}
+        self.kind.start_stage(self.sup, cur, {**res, "t": t, "integrate": cur["integrate"]})
+        with self.hub._lock:
+            queued = dict(next(i for i in self.hub._data["queue"]["items"] if i["key"] == "game/m#1"))
+        self.assertEqual(queued["state"], "queued")
+        self.assertTrue(queued["integrate_only"])
+        self.assertTrue(queued["mac_only"])
+        self.assertEqual(len(self.briefs), 1)
 
     def test_exit_75_after_works_keeps_landing_and_retries(self):
         # Sync laptop first, then make after-landing exit 75 during stage_result.
