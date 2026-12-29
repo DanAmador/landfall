@@ -951,8 +951,8 @@ def recover_elsewhere(home: str | os.PathLike[str], unlock: Callable[[str, str],
 
 # ---- a Unity stage held on another computer for its whole run (ticket 416) ----
 
-def stage_devices(home: str | os.PathLike[str], repo: str | os.PathLike[str]) -> list[str]:
-    """Switched-on computers with an editor folder for `repo`, when `repo` is trusted and configured for elsewhere."""
+def stage_devices(home: str | os.PathLike[str], repo: str | os.PathLike[str], *, include_off: bool = False) -> list[str]:
+    """Computers with a trusted, configured editor folder for `repo`; normally only those switched on."""
     repo_path = os.path.realpath(os.path.expanduser(repo))
     try:
         project = hub_project.load_project(repo_path) or {}
@@ -963,7 +963,7 @@ def stage_devices(home: str | os.PathLike[str], repo: str | os.PathLike[str]) ->
     if not settings.get("ready") or not tool_lock or repo_path not in hub_providers.read_trusted(home):
         return []
     return [n for n, m in hub_relay.machines(home).items()
-            if not m.get("off") and repo_path in (m.get("editors") or {})]
+            if (include_off or not m.get("off")) and repo_path in (m.get("editors") or {})]
 
 
 def _holds_stage(home: str | os.PathLike[str], hub: Any, port: int | None, key: str, by: str) -> bool:
