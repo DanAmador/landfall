@@ -1122,7 +1122,8 @@ class UnityKind(hub_kinds.PlainKind):
         `works` (or no verdict): the after-landing checks run on the main folder with the integrator's fixes in
         (after_landing, which lets go of the lock), and it is `landed` when they pass;
         `broken`, or a run past its limit: the whole stage is backed out, and the ticket is tried again, told the
-        integrator's report; `no unity`: backed out, not a try, it lands again at its recheck."""
+        integrator's report; `no unity`: a multi-editor project stays landed and retries, while a Mac-only
+        project backs out and lands again at its recheck (no try spent)."""
         t, stage = run["t"], dict(cast("Mapping[str, Any]", item.get("integrate") or run.get("integrate")))  # cast: integrated runs only once one of them holds the stage
         repo, num = stage["repo"], int(t["num"])
         device = stage.get("device")
@@ -1136,15 +1137,15 @@ class UnityKind(hub_kinds.PlainKind):
         tell = "\nThe integrator's report: {}".format(report) if report.is_file() else ""
         checks: list[CheckRecord] = []
         try:
-            if verdict == "no unity" and not over and not stage.get("only"):
-                if device:
-                    # Remote editor became unreachable: keep landed and try again on the next recheck.
+            if verdict == "no unity" and not over:
+                if device or hub_editors.stage_devices(runner.hub.home, repo, include_off=True):
+                    # An editor became unreachable on a multi-editor project: stay landed and retry.
                     return {**runner.result(item, "recheck",
-                                            "{} on {}; stays landed on {} and tries again".format(NO_UNITY, device, head[:9]),
+                                            "{} on {}; stays landed on {} and tries again".format(NO_UNITY, device or "this Mac", head[:9]),
                                             run, head, checks),
-                            "integrate": {k: v for k, v in stage.items() if k != "device"},
+                            "integrate": {k: v for k, v in stage.items() if k not in ("device", "mac_checks")},
                             "recheck_at": runner.hub.now() + UNITY_POLL}
-                flood = flood_reload(repo, runner.hub.now())
+                flood = None if stage.get("only") else flood_reload(repo, runner.hub.now())
                 if flood:  # ticket 294: a flooded Editor is alive: its landing stays, its Unity stage runs again
                     return {**runner.result(item, "integrate", "{}; its Unity stage runs again".format(flood), run,
                                           stage["sha"], checks), "integrate": stage, "t": t}
@@ -1264,7 +1265,7 @@ class UnityKind(hub_kinds.PlainKind):
         repo, nnn = stage["repo"], "{:03d}".format(num)
         report = res.get("report") or folder / "{}.md".format(num)
         # Choose Mac vs another computer when remote editors are configured (unless this is a Mac-only pass)
-        devices = hub_editors.stage_devices(sup.hub.home, repo)
+        devices = hub_editors.stage_devices(sup.hub.home, repo, include_off=True)
         mac_only = bool(stage.get("mac_only") or item.get("mac_only"))
         if stage.get("after_only"):
             # Integrator already said works; an after-landing check exited 75 earlier. Retry after-landing on a free Editor.
@@ -1294,10 +1295,11 @@ class UnityKind(hub_kinds.PlainKind):
             sup._apply(item, got)
             return
         if mac_only:
+            stage["mac_only"] = True
             if not self.mac_editor_ready(repo, sup):
                 if stage.get("only"):
                     sup.hub.unlock(unity_lock(repo), hub_git._landing_by(stage))
-                    sup._update(key, drop=("integrate",), state="queued", started=None,
+                    sup._update(key, drop=("integrate",), state="queued", started=None, integrate_only=True, mac_only=True,
                                 note="{}: waits for this Mac's Unity to play its Mac-only checks".format(UNITY_WAIT))
                     return
                 sup._update(key, state="recheck", integrate=stage, commit=res["commit"], pid=None, pid_start=None,
@@ -1657,7 +1659,7 @@ class UnityKind(hub_kinds.PlainKind):
         key, repo = item["key"], stage["repo"]
         head, tip = stage["before"], stage["sha"]
         folder = Path(stage["folder"])
-        devices = hub_editors.stage_devices(sup.hub.home, repo)
+        devices = hub_editors.stage_devices(sup.hub.home, repo, include_off=True)
         device: str | None = None
         if devices and not self.mac_editor_ready(repo, sup):
             for dev in devices:
@@ -1860,9 +1862,9 @@ class UnityKind(hub_kinds.PlainKind):
             else:
                 whole_v, verdicts = bundle_stage_verdicts(report, member_keys)
             if whole_v == "no unity":
-                if device or hub_editors.stage_devices(sup.hub.home, repo):
+                if device or hub_editors.stage_devices(sup.hub.home, repo, include_off=True):
                     sup._update(key, state="recheck", bundle=b,
-                                integrate={k: v for k, v in stage.items() if k != "device"},
+                                integrate={k: v for k, v in stage.items() if k not in ("device", "mac_checks")},
                                 recheck_at=sup.hub.now() + UNITY_POLL, pid=None, pid_start=None, started=None,
                                 note="{} on {}; stays landed on {} and tries again".format(
                                     NO_UNITY, device or "this Mac", head[:9]))
