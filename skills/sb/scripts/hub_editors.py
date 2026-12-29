@@ -766,12 +766,16 @@ def _take(lease: IO[bytes], line: IO[bytes], marker: Path, record: dict[str, Any
     return why
 
 
-def _stage_config(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str]) -> tuple[dict[str, Any], str, dict[str, Any], str]:
-    """(machine, real repo path, elsewhere settings, lock key) for a turn or stage on `name`, or RuntimeError."""
+def _turn(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], commit: str, request: dict[str, Any], *, by: str,
+          seen: dict[str, Any], hub: Any = None, port: int | None = None, wait: float = 0, timeout: float, idle_timeout: float,
+          sync_timeout: float) -> dict[str, Any]:
+    """One turn in the editor on `name`, a play or (`request["copy"]`) a copy: the lock, the idle check, the device's
+    answer. RuntimeError or ValueError with the reason when it did not happen; Taken when it was not this one's turn.
+    `hub`: the hub this runs in; without it the lock goes over HTTP."""
     machine = hub_relay.machines(home).get(name)
     if not machine or machine.get("off"):
         raise RuntimeError(f"{name} is unavailable")
-    repo_path = os.path.realpath(os.path.expanduser(repo))
+    repo_path, sha = resolve_commit(repo, commit)
     project = hub_project.load_project(repo_path)
     if project is None:
         raise RuntimeError("project has no elsewhere configuration")
@@ -781,47 +785,26 @@ def _stage_config(home: str | os.PathLike[str], name: str, repo: str | os.PathLi
         raise RuntimeError("project has no complete elsewhere configuration")
     if repo_path not in hub_providers.read_trusted(home):
         raise RuntimeError("project is not trusted")
-    return machine, repo_path, settings, f"{tool_lock}@{name}"
-
-
-def _resolve_port(home: str | os.PathLike[str], hub: Any, port: int | None) -> int | None:
-    if hub is not None or port is not None:
-        return port
-    from hub_http import hub_port_file
-    try:
-        return int(hub_port_file(home).read_text().strip())
-    except (OSError, ValueError):
-        raise RuntimeError("hub is unavailable") from None
-
-
-def _hub_ask(home: str | os.PathLike[str], hub: Any, port: int | None, what: str, payload: Mapping[str, Any]) -> Mapping[str, Any]:
-    if hub is not None:
-        return getattr(hub, what)(payload["key"], payload["by"])
-    port = _resolve_port(home, hub, port)
-    from hub_cli import call
-    code, answer = call(port, "/api/" + what, payload, timeout=10)
-    return answer if code in (200, 409) else {"ok": False}
-
-
-def _turn(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], commit: str, request: dict[str, Any], *, by: str,
-          seen: dict[str, Any], hub: Any = None, port: int | None = None, wait: float = 0, timeout: float, idle_timeout: float,
-          sync_timeout: float, keep_lock: bool = False, raw_by: bool = False) -> dict[str, Any]:
-    """One turn in the editor on `name`, a play, a copy (`request["copy"]`), or a whole stage (`keep_lock=True`):
-    the lock, the idle check, the device's answer. RuntimeError or ValueError with the reason when it did not happen;
-    Taken when it was not this one's turn. `hub`: the hub this runs in; without it the lock goes over HTTP."""
-    machine, repo_path, settings, key = _stage_config(home, name, repo)
-    _, sha = resolve_commit(repo_path, commit)
-    holder = by if raw_by else REMOTE_HOLDER + by + " " + secrets.token_hex(16)
-    payload = {"key": key, "by": holder}
-    port = _resolve_port(home, hub, port)
+    key = f"{tool_lock}@{name}"
+    payload = {"key": key, "by": REMOTE_HOLDER + by + " " + secrets.token_hex(16)}
 
     def ask(what: str) -> Mapping[str, Any]:
-        return _hub_ask(home, hub, port, what, payload)
+        if hub is not None:
+            return getattr(hub, what)(key, payload["by"])
+        from hub_cli import call
+        code, answer = call(port, "/api/" + what, payload, timeout=10)
+        return answer if code in (200, 409) else {"ok": False}
 
+    if hub is None and port is None:
+        from hub_http import hub_port_file
+        try:
+            port = int(hub_port_file(home).read_text().strip())
+        except (OSError, ValueError):
+            raise RuntimeError("hub is unavailable") from None
     marker = _reservation(home, key)
     record = {**payload, "name": name, "repo": repo_path, "commit": sha, "folder": (machine.get("editors") or {}).get(repo_path),
               "settings": settings, "armed": False}
-    copy, until = bool(request.get("copy")) and not keep_lock, time.monotonic() + wait
+    copy, until = bool(request.get("copy")), time.monotonic() + wait
     with open(marker.with_suffix(".lock"), "a+b") as lease, open(marker.with_suffix(".wait"), "a+b") as line:
         if request.get("review"):
             try:
@@ -843,7 +826,6 @@ def _turn(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str],
         temp.write_text(json.dumps(record), encoding="utf-8")
         os.replace(temp, marker)
         over = False
-        held = False
         kept = []
         try:
             if copy:
@@ -860,15 +842,8 @@ def _turn(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str],
             hub_devices.set_editor(home, name, repo_path, result["folder"])
             kept = kept_lines(result.get("kept"))
             _learned(home, name, repo_path, seen, result["commit"], None)
-            if keep_lock:
-                held = True
-                marker.unlink(missing_ok=True)
         except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
             _learned(home, name, repo_path, seen, sha, str(exc))
-            if keep_lock and (seen.get("said") or {}).get("errors"):
-                held = True
-                marker.unlink(missing_ok=True)
-                return {"folder": record["folder"], "commit": sha, "errors": seen["said"]["errors"]}
             if copy and not seen.get("met") and not (seen.get("said") or {}).get("unusable"):
                 hub_devices.set_copy(home, name, repo_path, {"why": str(exc)})
             raise
@@ -876,9 +851,9 @@ def _turn(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str],
             hub_devices.set_copy(home, name, repo_path, {"copying": None, **({"kept": kept} if kept else {})})
             # Nothing began there, or its command ended with a clear no: the turn is over. Any other end may have left
             # something running, so the turn stays taken until recover_elsewhere finds the editor idle.
-            if not held and (over or not seen.get("met") or (seen.get("said") or {}).get("errors")):
+            if over or not seen.get("met") or (seen.get("said") or {}).get("errors"):
                 if ask("unlock").get("ok"):
-                    marker.unlink(missing_ok=True)
+                    marker.unlink()
                 elif over:
                     raise RuntimeError("hub could not release editor lock")
         return result
@@ -951,6 +926,24 @@ def recover_elsewhere(home: str | os.PathLike[str], unlock: Callable[[str, str],
 
 # ---- a Unity stage held on another computer for its whole run (ticket 416) ----
 
+def _stage_config(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str]) -> tuple[dict[str, Any], str, dict[str, Any], str]:
+    """(machine, real repo path, elsewhere settings, lock key) for a stage on `name`, or RuntimeError."""
+    machine = hub_relay.machines(home).get(name)
+    if not machine or machine.get("off"):
+        raise RuntimeError(f"{name} is unavailable")
+    repo_path = os.path.realpath(os.path.expanduser(repo))
+    project = hub_project.load_project(repo_path)
+    if project is None:
+        raise RuntimeError("project has no elsewhere configuration")
+    settings = project.get("elsewhere")
+    tool_lock = project.get("tool", {}).get("lock")
+    if not settings or not settings.get("ready") or not tool_lock:
+        raise RuntimeError("project has no complete elsewhere configuration")
+    if repo_path not in hub_providers.read_trusted(home):
+        raise RuntimeError("project is not trusted")
+    return machine, repo_path, settings, f"{tool_lock}@{name}"
+
+
 def stage_devices(home: str | os.PathLike[str], repo: str | os.PathLike[str]) -> list[str]:
     """Switched-on computers with an editor folder for `repo`, when `repo` is trusted and configured for elsewhere."""
     repo_path = os.path.realpath(os.path.expanduser(repo))
@@ -966,11 +959,30 @@ def stage_devices(home: str | os.PathLike[str], repo: str | os.PathLike[str]) ->
             if not m.get("off") and repo_path in (m.get("editors") or {})]
 
 
+def _hub_ask(home: str | os.PathLike[str], hub: Any, port: int | None, what: str, payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    if hub is not None:
+        return getattr(hub, what)(payload["key"], payload["by"])
+    if port is None:
+        from hub_http import hub_port_file
+        try:
+            port = int(hub_port_file(home).read_text().strip())
+        except (OSError, ValueError):
+            raise RuntimeError("hub is unavailable") from None
+    from hub_cli import call
+    code, answer = call(port, "/api/" + what, payload, timeout=10)
+    return answer if code in (200, 409) else {"ok": False}
+
+
 def _holds_stage(home: str | os.PathLike[str], hub: Any, port: int | None, key: str, by: str) -> bool:
     if hub is not None:
         with hub._lock:
             return (hub._data["locks"].get(key) or {}).get("by") == by
-    port = _resolve_port(home, hub, port)
+    if port is None:
+        from hub_http import hub_port_file
+        try:
+            port = int(hub_port_file(home).read_text().strip())
+        except (OSError, ValueError):
+            raise RuntimeError("hub is unavailable") from None
     from hub_cli import call
     code, state = call(port, "/api/state", timeout=10)
     if code != 200 or not isinstance(state, dict):
@@ -984,14 +996,50 @@ def take_stage(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[
     """Take `name`'s editor turn for a whole Unity stage and move its copy to `commit` first.
     Keeps `<tool.lock>@<name>` held on success (including when `after_update` exits 1 with compile errors, since the
     integrator fixes those); releases it and raises Taken/RuntimeError on any infrastructure or busy failure."""
+    machine, repo_path, settings, key = _stage_config(home, name, repo)
+    _, sha = resolve_commit(repo_path, commit)
+    payload = {"key": key, "by": by}
+    marker = _reservation(home, key)
+    record = {**payload, "name": name, "repo": repo_path, "commit": sha,
+              "folder": (machine.get("editors") or {}).get(repo_path), "settings": settings, "armed": False}
     seen: dict[str, Any] = {}
-    result = _turn(home, name, repo, commit, {"copy": True}, by=by, seen=seen, hub=hub, port=port,
-                   timeout=timeout, idle_timeout=idle_timeout, sync_timeout=sync_timeout,
-                   keep_lock=True, raw_by=True)
-    if result.get("errors"):
-        return {"device": name, "folder": result["folder"], "commit": result["commit"], "errors": result["errors"]}
-    return {"device": name, "folder": result["folder"], "commit": result["commit"],
-            "kept": kept_lines(result.get("kept"))}
+    with open(marker.with_suffix(".lock"), "a+b") as lease, open(marker.with_suffix(".wait"), "a+b") as line:
+        why = _take(lease, line, marker, record, False, lambda: _hub_ask(home, hub, port, "lock", payload))
+        if why:
+            raise Taken(why)
+        record["armed"] = True
+        temp = marker.with_suffix(".tmp")
+        temp.write_text(json.dumps(record), encoding="utf-8")
+        os.replace(temp, marker)
+        keep_lock = False
+        over = False
+        kept: list[str] = []
+        try:
+            hub_devices.set_copy(home, name, repo_path, {"copying": sha})
+            result = _transport(machine, repo_path, sha, record["folder"], {
+                "settings": settings, "timeout": timeout, "idle_timeout": idle_timeout, "copy": True},
+                timeout=sync_timeout + 4 * timeout + idle_timeout, seen=seen)
+            over = True
+            keep_lock = True
+            hub_devices.set_editor(home, name, repo_path, result["folder"])
+            kept = kept_lines(result.get("kept"))
+            _learned(home, name, repo_path, seen, result["commit"], None)
+            marker.unlink(missing_ok=True)
+            return {"device": name, "folder": result["folder"], "commit": result["commit"], "kept": kept}
+        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            _learned(home, name, repo_path, seen, sha, str(exc))
+            said = seen.get("said") or {}
+            if said.get("errors"):
+                # The copy moved to `sha` and Unity answered; the landed commit just has compile errors to fix.
+                keep_lock = True
+                marker.unlink(missing_ok=True)
+                return {"device": name, "folder": record["folder"], "commit": sha, "errors": said["errors"]}
+            raise
+        finally:
+            hub_devices.set_copy(home, name, repo_path, {"copying": None, **({"kept": kept} if kept else {})})
+            if not keep_lock and (over or not seen.get("met") or (seen.get("said") or {}).get("errors")):
+                if _hub_ask(home, hub, port, "unlock", payload).get("ok"):
+                    marker.unlink(missing_ok=True)
 
 
 def release_stage(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], *, by: str,
