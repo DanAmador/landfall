@@ -61,6 +61,7 @@ class ProjectKind(Protocol):
     def land_bundle(self, sup: Supervisor, item: dict[str, Any], run: dict[str, Any], b: dict[str, Any],
                     tickets: Sequence[Mapping[str, Any] | None], commits: Mapping[str, str | None], over: bool,
                     cut: str | None, broke: bool) -> None: ...
+    def retry_bundle_stage(self, sup: Supervisor, item: dict[str, Any], run: dict[str, Any]) -> None: ...
     def bundle_stage_ended(self, sup: Supervisor, item: dict[str, Any], run: dict[str, Any], over: bool) -> None: ...
     def review_pass(self, repo: str | Path, review: str) -> bool: ...  # the review asks for a pass on main, no worker
 
@@ -135,6 +136,9 @@ class PlainKind:
                     tickets: Sequence[Mapping[str, Any] | None], commits: Mapping[str, str | None], over: bool,
                     cut: str | None, broke: bool) -> None:
         raise ValueError("a {} repo has no stage after landing".format(self.name))
+
+    def retry_bundle_stage(self, sup: Supervisor, item: dict[str, Any], run: dict[str, Any]) -> None:
+        return None
 
     def bundle_stage_ended(self, sup: Supervisor, item: dict[str, Any], run: dict[str, Any], over: bool) -> None:
         return None
