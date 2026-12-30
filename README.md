@@ -142,9 +142,11 @@ follows the bad one. Both are read from `mods/` in place: edit them, then `/relo
 
 `sbhub` is an optional local page showing every sb session, its workers, the run's progress, and
 the questions waiting on you. Install its hooks with `./install.sh --hub` (the `hub-report` mod:
-each Claude Code session reports with no command; and the `hub-board` mod: `/board [n]` puts the night
-in a few chat lines, phone included, with what runs, the next n tickets (5) with their start time and
-model, the questions and the failed runs, and opens a live pane with answer buttons; no model turn),
+each Claude Code session reports with no command; and the `hub-board` mod: a live pane that opens by
+itself in every session with a screen, showing what runs, what waits to land, the next tickets, the
+questions with answer buttons and the failed runs; closed by hand, it stays closed in that session.
+`/sboard [n]` opens it again and puts the same in a few chat lines, phone included, with the next n
+tickets (5) and their start time and model; no model turn),
 then start it:
 
 ```bash

@@ -1,9 +1,10 @@
 /**
- * hub-board: `/board` opens the sb hub's night in a pane: what runs, what is queued, the questions waiting (answer
+ * hub-board: `/sboard` opens the sb hub's night in a pane: what runs, what is queued, the questions waiting (answer
  * with one press) and the failed runs not looked at (Seen with one press). A pane is drawn by the app, the phone's
- * Mods sheet included, and never goes to the model. It reads the hub on 127.0.0.1:8765 every 30 seconds once
- * opened. `/board 10` lists the next 10 tickets (5 by default) with when each should start and its model;
- * `/board -10` lists the last 10 that landed instead. Each `/board` also sends the pictures and clips of up to 3
+ * Mods sheet included, and never goes to the model. It is always on: it opens by itself in every session a person
+ * has on a screen and reads the hub on 127.0.0.1:8765 once a minute; closed by hand, it stays closed in that session
+ * until `/sboard`. A headless run (a hub worker) opens nothing and reads nothing. `/sboard 10` lists the next 10 tickets (5 by default) with when each should start and its model;
+ * `/sboard -10` lists the last 10 that landed instead. Each `/sboard` also sends the pictures and clips of up to 3
  * landed runs not sent yet, newest first, as file cards (they reach the phone too).
  */
 import { atom, read, update } from 'claude-code'
@@ -13,14 +14,18 @@ import type { Ask, Board, Row } from '../types'
 
 const HUB = 'http://127.0.0.1:8765'
 const PANE = 'hub-board'
-const EVERY_MS = 30_000
+const EVERY_MS = 60_000
+/** Ticket titles change slowly and their list is large: read again every this many reads of the board. */
+const LEARN_EVERY = 10
 
-const EMPTY: Board = { at: 0, error: '', paused: false, running: [], upcoming: [], history: [], recent: [], landed: 0, next: 0, done: 0, failed: [], questions: [] }
+const EMPTY: Board = { at: 0, error: '', paused: false, running: [], waiting: [], upcoming: [], history: [], recent: [], landed: 0, next: 0, done: 0, today: 0, short: 0, failed: [], questions: [] }
 // Change the tag when Board's fields change: it declines what an earlier version stored.
-const board = atom({ plugin: 'hub-board', key: 'board' } as const, EMPTY, { shape: 'board-4' })
+const board = atom({ plugin: 'hub-board', key: 'board' } as const, EMPTY, { shape: 'board-6' })
+// The person closed the pane by hand: it stays closed until /sboard.
+const closed = atom({ plugin: 'hub-board', key: 'closed' } as const, false)
 // The landed runs whose pictures were sent this session (`<key>@<landed time>`), so each is sent once.
 const sent = atom({ plugin: 'hub-board', key: 'sent' } as const, [] as string[], { shape: 'sent-2' })
-/** Runs whose pictures one `/board` sends, and pictures per run. */
+/** Runs whose pictures one `/sboard` sends, and pictures per run. */
 const SEND_RUNS = 3
 const SEND_FILES = 6
 
@@ -38,6 +43,7 @@ type Item = {
   verdict?: string | null
   run?: string | null
   spend?: { run_minutes?: number | null } | null
+  waits?: { text?: string | null } | null
 }
 /** What the queue does not carry for a ticket not started yet: its title, tier and repo, from /api/tickets. */
 type Info = { title: string; tier: string; repo: string }
@@ -59,6 +65,9 @@ export const hm = (secs: number): string => {
 }
 /** The hub page's estimate of one ticket's run when tonight has none to learn from: 1.5 h. */
 const ESTIMATE = 5400
+
+/** The states that hold a worker, a check or the landing now; `recheck` is built and only waits for its turn. */
+const AT_WORK: ReadonlySet<string> = new Set(['running', 'review', 'checking', 'landing'])
 
 /** How long a ticket runs tonight: the median of tonight's finished runs, else the hub's 1.5 h. */
 export function typical(items: readonly Item[]): number {
@@ -83,13 +92,13 @@ export function forecast(s: HubState, info: ReadonlyMap<string, Info>, n: number
     repoFree.set(repo, Math.max(repoFree.get(repo) ?? 0, until))
   }
   const ends = new Map<string, number>()
-  for (const i of s.queue.items.filter(x => x.state === 'running' || x.state === 'review' || x.state === 'recheck')) {
+  for (const i of s.queue.items.filter(x => x.state === 'running' || x.state === 'review')) {
     const end = Math.max(s.now, (i.started ?? s.now) + d)
     ends.set(i.key, end)
     take(end, repoOf(i))
   }
   const starts: [Item, number][] = []
-  for (const i of s.queue.items.filter(x => x.state === 'queued' && x.kind !== 'job').slice(0, n)) {
+  for (const i of s.queue.items.filter(x => x.state === 'queued' && x.kind !== 'job' && !x.waits?.text).slice(0, n)) {
     const at = Math.max(Math.min(...free), repoFree.get(repoOf(i)) ?? s.now)
     take(at + d, repoOf(i))
     starts.push([i, at])
@@ -118,24 +127,47 @@ export function landedRuns(s: HubState, info: ReadonlyMap<string, Info>, n: numb
         title: titleOf(i, info.get(i.key)),
         detail: [i.state === 'done' ? '✓' : '◐', hm(at(i)), i.model ?? '', took].filter(Boolean).join(' ') + judged,
         seen: `${i.key}@${String(Math.round(at(i)))}`,
+        at: at(i),
         ...(i.run && num ? { media: `${i.run}/${num}-media` } : {}),
       }
     })
 }
 
+const closedTicket = (i: Item): boolean => i.state === 'skipped' && (i.note ?? '').startsWith('no longer open')
+
 export function summarize(s: HubState, info: ReadonlyMap<string, Info> = new Map(), n = 5, back = 0): Board {
   const items = s.queue.items
   const { ends, starts } = forecast(s, info, n)
   const seen = new Set(s.seen ?? [])
+  const titles = new Map(items.map(i => [i.key, titleOf(i, info.get(i.key))]))
+  /** The hub's sentence with ticket titles in place of their keys, short enough for one or two lines. */
+  const named = (text: string): string => {
+    const out = text.replace(/[\w./-]+#\d+/g, key => { const t = titles.get(key) ?? info.get(key)?.title; return t ? `“${t}”` : key })
+    return out.length > 140 ? `${out.slice(0, 139)}…` : out
+  }
+  const from = dayStart(s.now)
+  // from the state itself: the hub's run list is too slow to ask on a timer
+  const today = [...items, ...(s.queue.cleared ?? [])].filter(i => i.kind !== 'job' && (i.ended ?? 0) >= from)
   const seenKey = (i: Item): string => `${i.key}@${String(i.ended ?? 0)}`
   const running: Row[] = items
-    .filter(i => i.state === 'running' || i.state === 'review' || i.state === 'recheck')
-    .map(i => ({ key: i.key, title: titleOf(i, info.get(i.key)), detail: [i.state === 'running' ? '' : i.state, i.model ?? '', i.started ? mins(s.now - i.started) : '', `ends ~${hm(ends.get(i.key) ?? s.now)}`].filter(Boolean).join(' · ') }))
-  const upcoming: Row[] = starts.map(([i, at]) => ({ key: i.key, title: titleOf(i, info.get(i.key)), detail: `~${hm(at)} ${i.model ?? info.get(i.key)?.tier ?? '?'}` }))
+    .filter(i => AT_WORK.has(i.state))
+    .map(i => ({ key: i.key, title: titleOf(i, info.get(i.key)), detail: [i.state === 'running' ? '' : i.state, i.model ?? '', i.started ? mins(s.now - i.started) : '', ends.has(i.key) ? `ends ~${hm(ends.get(i.key) ?? s.now)}` : ''].filter(Boolean).join(' · ') }))
+  // built, but not landed: the note says what it waits for (its Unity turn, the landing)
+  const waiting: Row[] = items
+    .filter(i => i.state === 'recheck')
+    .map(i => ({ key: i.key, title: titleOf(i, info.get(i.key)), detail: named(firstLine(i.note).replace(/^could not land yet: /, '')) }))
+  // those that can start come first, with a forecast; the rest of the n say what holds them
+  const held = items.filter(i => i.state === 'queued' && i.kind !== 'job' && i.waits?.text).slice(0, Math.max(0, n - starts.length))
+  const upcoming: Row[] = [
+    ...starts.map(([i, at]) => ({ key: i.key, title: titleOf(i, info.get(i.key)), detail: `~${hm(at)} ${i.model ?? info.get(i.key)?.tier ?? '?'}` })),
+    ...held.map(i => ({ key: i.key, title: titleOf(i, info.get(i.key)), detail: named(i.waits?.text ?? '') })),
+    // a job (close-off, a hub job) waits on its own clock: say what it waits for, not a forecast
+    ...items.filter(i => i.state === 'queued' && i.kind === 'job').map(i => ({ key: i.key, title: titleOf(i, info.get(i.key)), detail: `job · ${i.waits?.text || firstLine(i.note) || 'queued'}` })),
+  ]
   const failed: Row[] = items
     .filter(i => (i.state === 'failed' || i.state === 'skipped') && !seen.has(seenKey(i)))
     // a run skipped because its ticket closed asks nothing of you (the page leaves it out too)
-    .filter(i => !(i.state === 'skipped' && (i.note ?? '').startsWith('no longer open')))
+    .filter(i => !closedTicket(i))
     .sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
     .map(i => ({ key: i.key, title: titleOf(i, info.get(i.key)), detail: firstLine(i.note).slice(0, 140) || i.state, seen: seenKey(i) }))
   const questions: Ask[] = Object.entries(s.questions ?? {})
@@ -147,22 +179,46 @@ export function summarize(s: HubState, info: ReadonlyMap<string, Info> = new Map
     error: '',
     paused: s.queue.paused === true,
     running,
+    waiting,
     upcoming,
     history: landedRuns(s, info, back),
     recent: landedRuns(s, info, 20),
     landed: items.filter(i => i.state === 'landed').length,
-    next: items.filter(i => i.state === 'queued' && i.kind !== 'job').length,
+    next: items.filter(i => i.state === 'queued').length,
     done: items.filter(i => i.state === 'done' && (s.queue.night == null || i.night === s.queue.night)).length,
+    today: today.filter(i => i.state === 'done').length,
+    short: today.filter(i => (i.state === 'failed' || i.state === 'skipped') && !closedTicket(i)).length,
     failed,
     questions,
   }
 }
 
+/** Midnight of the day `secs` falls in, in this machine's zone (seconds). */
+export const dayStart = (secs: number): number => {
+  const d = new Date(secs * 1000)
+  d.setHours(0, 0, 0, 0)
+  return d.getTime() / 1000
+}
+
+/** The board's first line, the same on the pane and in the transcript: what runs, what waits, how today went. */
+export function headline(b: Board): string {
+  const parts = [
+    b.running.length === 0 ? 'nothing running' : `${String(b.running.length)} running`,
+    ...(b.waiting.length > 0 ? [`${String(b.waiting.length)} built, waiting to land`] : []),
+    `${String(b.next)} queued`,
+    `today ${String(b.today)} done${b.short > 0 ? `, ${String(b.short)} fell short` : ''}`,
+  ]
+  if (b.landed > 0) parts.push(`${String(b.landed)} wait for review`)
+  return (b.paused ? 'Paused · ' : '') + parts.join(' · ')
+}
+
 let polling = false
-/** How many queued tickets to list (`/board <n>`), and how many landed ones (`/board -<n>`): one of them is 0. */
+/** The pane was opened unasked since this module loaded. */
+let shown = false
+/** How many queued tickets to list (`/sboard <n>`), and how many landed ones (`/sboard -<n>`): one of them is 0. */
 let count = 5
 let back = 0
-/** Titles, tiers and repos of open tickets, read on `/board` and Refresh (the queue lacks them before a start). */
+/** Titles, tiers and repos of open tickets, read on `/sboard` and Refresh (the queue lacks them before a start). */
 let info = new Map<string, Info>()
 
 /** Reads the open tickets for what the queue does not say about them; a failed read keeps the last. */
@@ -182,7 +238,7 @@ export function digest(b: Board): string {
   if (b.error !== '' && b.at === 0) return b.error
   const cut = (s: string): string => (s.length > 70 ? `${s.slice(0, 69)}…` : s)
   const lines = [
-    `${b.paused ? 'Paused' : 'Running'} · ${String(b.running.length)} at work · ${String(b.next)} next · ${String(b.done)} done${b.landed > 0 ? ` · ${String(b.landed)} wait for review` : ''}`,
+    headline(b),
     ...b.running.map(r => `▶ ${cut(r.title)} (${r.detail})`),
     ...b.upcoming.map(r => `→ ${r.detail} · ${cut(r.title)}`),
     ...b.history.map(r => `${r.detail} · ${cut(r.title)}`),
@@ -217,8 +273,11 @@ async function sendPictures($: EngineInterface): Promise<{ runs: number; problem
   const done = new Set(await read($, sent))
   let runs = 0
   let problem = ''
+  const from = dayStart(b.at)
   for (const r of b.recent) {
     if (runs >= SEND_RUNS) break
+    // only runs that landed today: older pictures were seen on the page long ago
+    if ((r.at ?? 0) < from) continue
     if (r.media === undefined || r.seen === undefined || done.has(r.seen)) continue
     const answer = await $.http.fetch(`${HUB}/api/run?key=${encodeURIComponent(r.key)}`).catch(() => null)
     const names = answer?.ok === true ? ((JSON.parse(answer.text) as { run?: { pictures?: string[] | null } }).run?.pictures ?? []) : []
@@ -235,8 +294,6 @@ async function sendPictures($: EngineInterface): Promise<{ runs: number; problem
       break
     }
     await update($, sent, list => [...list, r.seen ?? r.key].slice(-500))
-    // what the tool answered, quoted while delivery to the phone is unproven
-    problem ||= runs === 0 ? `the tool answered: ${String((out as { text?: unknown }).text ?? '').replace(/\s+/g, ' ').slice(0, 160)}` : ''
     runs += 1
   }
   return { runs, problem }
@@ -249,29 +306,63 @@ async function post($: EngineInterface, path: string, body: object): Promise<voi
   await pull($)
 }
 
+/** Reads the board now, then once a minute while a screen is attached and the pane is not closed. */
+async function watch($: EngineInterface): Promise<void> {
+  await learn($)
+  await pull($)
+  if (polling) return
+  polling = true
+  let reads = 0
+  $.clock.every(EVERY_MS, async () => {
+    if ((await read($, closed)) || (await $.session.surfaces()).length === 0) return
+    reads += 1
+    if (reads % LEARN_EVERY === 0) await learn($)
+    await pull($)
+  })
+}
+
+/** Opens the pane with nobody asking, once per load, unless the person closed it. */
+async function showUnasked($: EngineInterface): Promise<void> {
+  if (shown || (await $.session.surfaces()).length === 0 || (await read($, closed))) return
+  shown = true
+  await $.ui.open({ id: PANE, title: 'Hub board' })
+  await watch($)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'board', description: 'The sb hub board: what runs, the next n tickets (5) with start and model (-n: the last n landed), questions, failed runs' })
+    await $.command.register({ name: 'sboard', description: 'The sb hub board: what runs, the next n tickets (5) with start and model (-n: the last n landed), questions, failed runs' })
+    // not awaited: a hub that is slow or down must not hold the session's start
+    void showUnasked($).catch(() => undefined)
     return next(e)
   })
 
-  on('command.run', { command: 'board' }, async ($, e) => {
-    // `/board 10`: the next 10; `/board -10` (or `-` alone, 5): the last 10 that landed
+  // the desktop app and the phone join after the start
+  on('session.attach', ($, e, next) => {
+    void showUnasked($).catch(() => undefined)
+    return next(e)
+  })
+
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    const out = await next(e)
+    if (e.origin.kind === 'person') await update($, closed, () => true)
+    return out
+  })
+
+  on('command.run', { command: 'sboard' }, async ($, e) => {
+    // `/sboard 10`: the next 10; `/sboard -10` (or `-` alone, 5): the last 10 that landed
     const arg = e.args.trim()
     const n = Number.parseInt(arg.replace(/^-/, ''), 10)
     const many = Number.isNaN(n) ? 5 : Math.min(50, Math.max(0, n))
     ;[count, back] = arg.startsWith('-') ? [0, many] : [many, 0]
+    shown = true
+    await update($, closed, () => false)
     const opened = await $.ui.open({ id: PANE, title: 'Hub board' })
-    await learn($)
-    await pull($)
-    if (!polling) {
-      polling = true
-      $.clock.every(EVERY_MS, () => pull($))
-    }
+    await watch($)
     // The pane may open on another screen (the Mac's app while you read on the phone), so the night also goes in
     // the transcript as a few short lines: every surface shows those. About 100 tokens, read with the next prompt.
     const { runs: pics, problem } = await sendPictures($).catch((err: unknown) => ({ runs: 0, problem: err instanceof Error ? err.message : String(err) }))
-    const text = digest(await read($, board)) + (pics > 0 ? `\n📎 pictures of ${String(pics)} landed run${pics === 1 ? '' : 's'} below` : '') + (problem !== '' ? `\n📎 ${pics > 0 ? '' : 'pictures not sent: '}${problem}` : '')
+    const text = digest(await read($, board)) + (pics > 0 ? `\n📎 pictures of ${String(pics)} run${pics === 1 ? '' : 's'} landed today below` : '') + (problem !== '' ? `\n📎 ${pics > 0 ? '' : 'pictures not sent: '}${problem}` : '')
     return { text: text + (opened.isPlaced ? '' : `\n(pane not shown: ${opened.reason})`) }
   })
 
@@ -282,9 +373,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="column">
-          <Text bold>
-            {b.paused ? 'Paused' : 'Running'} · {b.running.length} at work · {b.next} next · {b.done} done{b.landed > 0 ? ` · ${b.landed} wait for review` : ''}
-          </Text>
+          <Text bold>{headline(b)}</Text>
           <Text dimColor>{ago}</Text>
           {b.error !== '' && <Text color="red">{b.error}</Text>}
         </Box>
@@ -316,9 +405,21 @@ export const register: Register = on => {
           ))}
         </Box>
 
+        {b.waiting.length > 0 && (
+          <Box flexDirection="column">
+            <Text bold>Built, waiting to land ({b.waiting.length})</Text>
+            {b.waiting.slice(0, 3).map(r => (
+              <Text key={r.key}>
+                {r.title} <Text dimColor>{r.detail}</Text>
+              </Text>
+            ))}
+            {b.waiting.length > 3 && <Text dimColor>and {b.waiting.length - 3} more</Text>}
+          </Box>
+        )}
+
         {b.upcoming.length > 0 && (
           <Box flexDirection="column">
-            <Text bold>Next {b.upcoming.length} of {b.next}</Text>
+            <Text bold>Queued ({b.next})</Text>
             {b.upcoming.map(r => (
               <Text key={r.key}>
                 <Text dimColor>{r.detail}</Text> {r.title}
