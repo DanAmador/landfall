@@ -48,6 +48,7 @@ describe("a finished worker's row among the agents", () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: true, media: q, addEventListener: () => undefined, removeEventListener: () => undefined }));
     const was = fetch;
     vi.stubGlobal("fetch", vi.fn((input: string) => (input.startsWith("/api/state") ? Promise.resolve(json(addLinks("GET /api/state", s, bare))) : was(input))));
+    setLink({ view: "home", rt: "flow" }); // the agents are beside the graph
     render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
     const row = (await screen.findByTestId("crew")).querySelector<HTMLElement>("[data-health]");
     expect(row?.dataset.health).toBe("finished");

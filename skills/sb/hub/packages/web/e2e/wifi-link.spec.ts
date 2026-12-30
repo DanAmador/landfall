@@ -29,7 +29,7 @@ test("Settings draws an inline SVG QR code that decodes to the phone link, with 
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
 
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   await page.getByRole("button", { name: "Settings" }).click();
 
   const block = page.getByTestId("phone-block");
@@ -50,7 +50,7 @@ test("Settings draws an inline SVG QR code that decodes to the phone link, with 
 });
 
 test("reopening Settings reads the new Wi-Fi address and shows the start command when the phone server is down", async ({ page, request }) => {
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   const settingsBtn = page.getByRole("button", { name: "Settings" });
 
   await settingsBtn.click();

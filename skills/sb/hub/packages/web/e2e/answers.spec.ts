@@ -56,7 +56,7 @@ test("a talk ticket lists its questions: the answered one shows its ruling, the 
     posts.push(route.request().postDataJSON());
     await route.fulfill({ json: { ok: true, answered: [] } });
   });
-  await page.goto("/next/?t=demo%2Fboard%235");
+  await page.goto("/next/?rt=flow&t=demo%2Fboard%235");
   const block = page.getByRole("dialog").locator("section").filter({ has: page.getByRole("heading", { name: "Questions on this ticket" }) });
   await expect(block).toBeVisible();
   await expect(block.getByText("yes, until the phone page moves")).toBeVisible();

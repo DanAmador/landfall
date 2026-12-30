@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("picks another model for one account and size, sees it, then goes back to the newest", async ({ page }) => {
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   await page.getByRole("tab", { name: /^Agents\b/ }).click();
   const menu = page.getByRole("combobox", { name: "Smart model of agy" });
   const agy = list.agy;
@@ -106,7 +106,7 @@ test("the line names the ticket that holds the queue, on Agents and in the run's
   await page.route("**/api/state*", (route) => route.fulfill({ json: recorded }));
   const total = recorded.queue.items.filter((i) => i.state === "queued").length;
   const line = `${String(rest.length)} of ${String(total)} tickets wait behind `;
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   await expect(page.getByTestId("holds")).toContainText(line);
   await page.getByRole("tab", { name: /^Agents\b/ }).click();
   await expect(page.getByTestId("holds")).toContainText(line);

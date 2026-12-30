@@ -66,7 +66,7 @@ test.describe("The run's graph, the Vertical setting", () => {
 test("the agents beside the graph hold one row per worker run, the silent one amber, never a chat session", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   await expect(page.getByRole("tab", { name: /^Flow\b/ })).toHaveAttribute("aria-selected", "true");
   await expect(working(page)).toHaveCount(3);
   // the silent one is amber, with its last action
@@ -100,7 +100,7 @@ test("the agents beside the graph hold one row per worker run, the silent one am
 test("a stuck worker's row among the agents shows the amber dot and the reason; a click opens its Live block", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   const row = working(page).filter({ hasText: "Write the shop's copy" });
   await expect(row.getByRole("img", { name: "looks stuck" })).toBeVisible();
   await expect(row.getByTestId("stuck")).toHaveText("Stuck: ran the same command 3 times in a row: pnpm build");
@@ -116,7 +116,7 @@ test("the panel's Stop asks why, confirms and calls the stop route; no message i
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.request.post("/api/__restore"); // a retry starts clean: the first try may have posted the stop
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   await working(page).filter({ hasText: "Write the shop's copy" }).locator("button[data-key]").click();
   const sheet = page.getByTestId("docked-ticket");
   await sheet.getByRole("button", { name: "Stop" }).click();
@@ -240,7 +240,7 @@ test.describe("The run's graph", () => {
   });
 
   test("picking a project leaves only its frames", async ({ page }) => {
-    await page.goto("/next/?project=other");
+    await page.goto("/next/?rt=flow&project=other");
     await expect(maps(page).getByText("The shop site", { exact: true })).toBeVisible();
     await expect(maps(page).getByText("The demo board", { exact: true })).toHaveCount(0);
     await expect(maps(page).getByText("Jobs", { exact: true })).toHaveCount(0);
@@ -248,7 +248,7 @@ test.describe("The run's graph", () => {
     await expect(page.getByTestId("head-counts")).toHaveText("3 running · 1 in checks · 1 next · 1 done · 2 fell short");
     await page.goto("/next/?project=other&rt=maps");
     await expect(page.getByTestId("night-line")).toContainText("1 running · 1 fell short");
-    await page.goto("/next/?project=demo");
+    await page.goto("/next/?rt=flow&project=demo");
     await expect(maps(page).getByText("The demo board", { exact: true })).toBeVisible();
     await expect(maps(page).getByText("Jobs", { exact: true })).toBeVisible();
     await expect(maps(page).getByText("The shop site", { exact: true })).toHaveCount(0);
@@ -399,7 +399,7 @@ test.describe("The queue, map by map", () => {
 
   test("the button beside the tabs lists the tickets in their checks and second pass, and still no unqueued one", async ({ page, request }) => {
     await request.post("/api/__between");
-    await page.goto("/next/");
+    await page.goto("/next/?rt=flow");
     await expect(working(page)).toHaveCount(3);
     await page.getByRole("button", { name: "1 to review" }).click();
     const checks = page.getByTestId("run-checks");
@@ -541,7 +541,7 @@ test("Cmd-K opens the command menu with New job and Message", async ({ page }) =
 });
 
 test("the sidebar picks a map and every view narrows; the pick lives in the page link and the x clears it", async ({ page }) => {
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   const side = page.getByRole("navigation", { name: "Projects and maps" });
   // Everything, then each project with its maps and two counts each
   await expect(side.getByRole("button", { name: "Everything" })).toHaveAttribute("aria-current", "page");
@@ -590,13 +590,13 @@ test("the sidebar picks a map and every view narrows; the pick lives in the page
   await expect(page).not.toHaveURL(/project=/);
   await expect(page.getByRole("region", { name: "Landed", exact: true })).toBeVisible();
 
-  // keys: 1 is Flow, 2 To do, 3 Queue, 4 Agents, 5 History; j then Enter opens a row's panel; Esc closes it; / focuses the search
+  // keys: 1 is Overview, 2 Flow, 3 To do, 4 Queue, 5 Agents, 6 History; j then Enter opens a row's panel; Esc closes it; / focuses the search
   // each key waits for the page to answer the one before: a loaded machine dropped the Enter on 2026-11-18
-  await page.keyboard.press("4");
-  await expect(page.getByRole("tab", { name: /^Agents\b/ })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("5");
+  await expect(page.getByRole("tab", { name: /^Agents\b/ })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("6");
   await expect(page.getByRole("tab", { name: /^History\b/ })).toHaveAttribute("aria-selected", "true");
-  await page.keyboard.press("1");
+  await page.keyboard.press("2");
   await expect(page.getByRole("tab", { name: /^Flow\b/ })).toHaveAttribute("aria-selected", "true");
   await runTab(page, "Maps");
   await expect(page.locator("main li:visible").first()).toBeVisible();
@@ -646,7 +646,7 @@ test("Cmd-K jumps to a map or a ticket", async ({ page }) => {
 
 test("on a phone the sidebar is a sheet behind the menu button", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   await expect(page.getByRole("navigation", { name: "Projects and maps" })).toHaveCount(0);
   await page.getByRole("button", { name: "Projects and maps" }).click();
   const sheet = page.getByRole("dialog", { name: "Projects" });
@@ -690,10 +690,10 @@ test.describe("The live run and its history", () => {
   });
 
   test("a project shows frames for its maps, never a bare list; a map shows its own graph", async ({ page }) => {
-    await page.goto("/next/?project=demo");
+    await page.goto("/next/?rt=flow&project=demo");
     await expect(page.getByRole("group", { name: "Maps" }).getByText("The demo board", { exact: true })).toBeVisible();
     await expect(page.getByRole("group", { name: "Maps" }).getByText("The shop site", { exact: true })).toHaveCount(0);
-    await page.goto("/next/?project=other");
+    await page.goto("/next/?rt=flow&project=other");
     await expect(page.getByRole("group", { name: "Maps" }).getByText("The shop site", { exact: true })).toBeVisible();
     await expect(page.getByRole("group", { name: "Maps" }).getByText("The old attic", { exact: true })).toHaveCount(0);
     await page.goto("/next/?project=demo&map=demo%2Fboard");
@@ -769,7 +769,7 @@ test.describe("The live run and its history", () => {
     await page.goto("/next/?view=run");
     // the number keys work once the app has drawn: a press right after load is lost on a loaded machine
     await expect(head(page)).toHaveAttribute("data-live", "true");
-    await page.keyboard.press("5");
+    await page.keyboard.press("6");
     const runs = page.getByRole("list", { name: "Runs" });
     await expect(runs.getByRole("listitem")).toHaveCount(2);
     await expect(runs.getByRole("listitem").first()).toContainText("Night of 2026-11-14, 22:45");
@@ -982,7 +982,7 @@ test.describe("Who is on each ticket", () => {
 
   test("at 375 px nothing scrolls sideways", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 800 });
-    await page.goto("/next/");
+    await page.goto("/next/?rt=flow");
     await page.getByTestId("crew-fold").locator(":scope > summary").click();
     await expect(page.getByTestId("other-chats")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -1656,7 +1656,7 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
 });
 
 test("Restart is in Settings, not in the top bar, asks once, and Settings fits a phone", async ({ page }) => {
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   await expect(page.getByTestId("run-head")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Restart/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Settings" }).click();

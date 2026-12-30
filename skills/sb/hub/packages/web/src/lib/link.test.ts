@@ -25,12 +25,12 @@ describe("the map opened in the run's graph (fm)", () => {
     it("opening a map and going back up are steps Back returns from; the page's own settling is not", async () => {
       const { setLink } = await import("./link.ts");
       setLink({ fm: "p/a" });
-      expect(push).toHaveBeenLastCalledWith(null, "", "/next/?fm=p%2Fa");
+      expect(push).toHaveBeenLastCalledWith(null, "", "/next/?rt=flow&fm=p%2Fa");
       setLink({ fm: "" });
       expect(push).toHaveBeenCalledTimes(2);
       setLink({ fm: "p/b" }, true);
       expect(push).toHaveBeenCalledTimes(2);
-      expect(replace).toHaveBeenLastCalledWith(null, "", "/next/?fm=p%2Fb");
+      expect(replace).toHaveBeenLastCalledWith(null, "", "/next/?rt=flow&fm=p%2Fb");
     });
 
     it("another view, run, project or map starts at the cards; a ticket keeps the open map", async () => {
@@ -53,14 +53,16 @@ describe("the map opened in the run's graph (fm)", () => {
 describe("the old Run view's links", () => {
   it("land on the Home tab that shows the same thing now", () => {
     const at = (q: string): string[] => { const l = readLink(q); return [l.view, l.rt]; };
-    for (const q of ["", "?view=run", "?view=runs", "?view=sessions", "?rt=running", "?project=sb"]) expect(at(q), q).toEqual(["home", "flow"]);
+    for (const q of ["", "?project=sb", "?t=sb%2Fa%231"]) expect(at(q), q).toEqual(["home", "overview"]);
+    // a picked map, an opened one and the old Run links show the graph
+    for (const q of ["?view=run", "?view=runs", "?view=sessions", "?rt=running", "?project=sb&map=sb%2Fa", "?fm=sb%2Fa"]) expect(at(q), q).toEqual(["home", "flow"]);
     expect(at("?view=waits")).toEqual(["home", "todo"]);
     expect(at("?view=queue")).toEqual(["home", "queue"]);
     expect(at("?rt=maps")).toEqual(["home", "maps"]);
-    expect(at("?view=history")).toEqual(["history", "flow"]);
+    expect(at("?view=history")).toEqual(["history", "overview"]);
   });
   it("keeps which maps the flow shows, and drops a word it does not know", () => {
-    expect(writeLink(readLink("?fs=all"))).toBe("?fs=all");
+    expect(writeLink(readLink("?fs=all"))).toBe("?rt=flow&fs=all");
     expect(readLink("?fs=other").fs).toBe("");
   });
 });

@@ -108,7 +108,7 @@ for (const width of [1440, 375]) {
   test(`each row in checks says model, program, state and time, at ${String(width)} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width < 500 ? 800 : 900 });
     await running(page);
-    await page.goto("/next/");
+    await page.goto("/next/?rt=flow");
     await page.getByRole("button", { name: /to review$|^In checks$/ }).click();
     const checks = page.getByTestId("run-checks").getByRole("list");
     await expect(checks.locator(":scope > li")).toHaveCount(2);

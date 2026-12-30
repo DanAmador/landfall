@@ -1,5 +1,5 @@
 /**
- * Home (tickets 334, 347; one page with Run since 2026-12-27): the bare link opens the run's flow, To do is the one list
+ * Home (tickets 334, 347; one page with Run since 2026-12-27): the bare link opens the run's overview, Flow its graph, To do is the one list
  * of what waits for you, old links open the tab that shows the same thing, and on a phone the list is on the first screen. HOME_SHOTS=<folder> saves a picture at 375 and 1440 px.
  */
 import { join } from "node:path";
@@ -17,11 +17,11 @@ const tab = (page: Page, name: RegExp) => views(page).getByRole("tab", { name })
 const TODO = "/next/?rt=todo";
 const shots = process.env.HOME_SHOTS ?? "";
 
-test("the bare link opens Home on the run's flow, with what waits a count on its tab; To do lists it, with what landed and what has not", async ({ page }) => {
+test("Home's Flow tab has the run's graph, with what waits a count on its tab; To do lists it, with what landed and what has not", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto("/next/");
-  await expect(views(page).getByRole("tab")).toHaveText([/^Flow/, /^To do/, /^Queue/, /^Agents/, /^History/]);
+  await page.goto("/next/?rt=flow");
+  await expect(views(page).getByRole("tab")).toHaveText([/^Overview/, /^Flow/, /^To do/, /^Queue/, /^Agents/, /^History/]);
   const home = page.getByTestId("home");
   await expect(tab(page, /^Flow/)).toHaveAttribute("aria-selected", "true");
   await expect(home.getByTestId("night-graph")).toBeVisible();
@@ -153,7 +153,7 @@ test("old links open the tab that shows the same thing; the Flow tab goes back t
   await page.goto("/next/?view=history");
   await expect(views(page).getByRole("tab", { name: /^History/ })).toHaveAttribute("aria-selected", "true");
   await views(page).getByRole("tab", { name: /^Flow/ }).click();
-  await expect(page).toHaveURL(/\/next\/$/);
+  await expect(page).toHaveURL(/\/next\/\?rt=flow$/);
   await expect(page.getByTestId("night-graph")).toBeVisible();
 });
 
@@ -174,7 +174,7 @@ test("with nothing running and nothing waiting Home says so and offers Start a r
   // stop the live run with nothing at work: the fixture ends it at once
   await expect(await request.post("/api/__idle")).toBeOK();
   const tickets = page.waitForResponse((response) => response.url().endsWith("/api/tickets") && response.ok());
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   const rows = (await (await tickets).json()) as { state: string }[];
   expect(rows.filter((t) => t.state === "waits for you")).toEqual([]);
   await expect(page.getByRole("button", { name: /demo \d+ can run now/ })).toBeVisible();
@@ -187,7 +187,7 @@ test("with nothing running and nothing waiting Home says so and offers Start a r
 });
 
 test("a question typed on Home is answered under the box, and the last ones stay after a reload", async ({ page }) => {
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   const box = page.getByTestId("ask");
   const input = box.getByRole("textbox", { name: "Ask, or add an idea" });
   await expect(box.getByRole("button", { name: "Send" })).toBeDisabled();
@@ -211,7 +211,7 @@ test("a question typed on Home is answered under the box, and the last ones stay
 });
 
 test("Plan this opens a Claude chat with /sb, the words and the picked project's folder", async ({ page }) => {
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   const box = page.getByTestId("ask");
   await expect(box.getByRole("button", { name: "Plan this" })).toBeDisabled();
   await box.getByRole("textbox").fill("a dark mode & a light one");
@@ -266,7 +266,7 @@ test("the search menu offers Ask under whatever matches, and alone when nothing 
 
 test("on a phone a question and its answer fit on Home", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   // the tickets load after the page and make the run's head taller: asked before that, the answer moved off the screen
   await expect(page.getByTestId("time-left")).toBeVisible();
   const box = page.getByTestId("ask");
@@ -291,7 +291,7 @@ test("an answer stays in view when the tickets and runs are read late, until the
     await route.continue();
   });
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   const answer = page.getByTestId("ask").getByTestId("answer");
   await page.getByTestId("ask").getByRole("textbox").fill("what landed today?");
   await page.getByTestId("ask").getByRole("button", { name: "Send" }).click();

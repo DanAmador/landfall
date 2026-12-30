@@ -1,5 +1,5 @@
 /** Cmd-K: jump to a project, map or ticket, or ask what was typed; New job, Message, the views, the projects' panels; and the two forms it opens. */
-import { IconHelpCircle, IconFolder, IconListCheck, IconListNumbers, IconMail, IconMap2, IconMessage, IconRoute, IconTerminal2, IconTicket, IconTopologyStar3 } from "@tabler/icons-react";
+import { IconHelpCircle, IconFolder, IconListCheck, IconListNumbers, IconMail, IconMap2, IconMessage, IconRoute, IconStack2, IconTerminal2, IconTicket, IconTopologyStar3 } from "@tabler/icons-react";
 import { defaultFilter } from "cmdk";
 import { useState } from "react";
 import type * as React from "react";
@@ -10,7 +10,7 @@ import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { tkey, agentLabel, agentOf, folder, poolOf, projOf, whenDelivered, shownAccounts } from "@/lib/board.ts";
 import { READONLY } from "@/lib/api.ts";
 import { ask } from "@/lib/hub.ts";
-import { setLink, useLink } from "@/lib/link.ts";
+import { setLink, toTab, useLink } from "@/lib/link.ts";
 import type { Sidebar } from "@/lib/sidebar.ts";
 import { say } from "@/lib/notice.ts";
 import { useBoard } from "./context.tsx";
@@ -123,6 +123,10 @@ export function CommandMenu({ open, onClose, go, tree }: { open: boolean; onClos
               </CommandGroup>
             )}
             <CommandGroup heading="Go to">
+              <CommandItem onSelect={() => { run(() => { setLink(toTab("overview")); }); }}>
+                <IconStack2 aria-hidden />
+                Overview
+              </CommandItem>
               <CommandItem onSelect={() => { run(() => { setLink({ view: "home", rt: "flow" }); }); }}>
                 <IconTopologyStar3 aria-hidden />
                 Flow

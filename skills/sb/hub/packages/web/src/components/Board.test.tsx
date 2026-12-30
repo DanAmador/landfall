@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { addLinks } from "@sb-hub/contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLink } from "@/lib/link.ts";
 import { Board } from "./Board.tsx";
 
 /** The state the hub itself wrote in its contract test (packages/contract/fixtures), with the TypeScript server's links added. */
@@ -150,6 +151,7 @@ describe("a state that has not changed (ticket 279)", () => {
       if (tag === '"v1"') return Promise.resolve(new Response(null, { status: 304, headers: { ETag: '"v1"' } }));
       return Promise.resolve(new Response(JSON.stringify(real("state.json")), { headers: { "Content-Type": "application/json", ETag: '"v1"' } }));
     }));
+    setLink({ view: "home", rt: "flow" }); // the tab whose head counts
     app();
     await waitFor(() => { expect(screen.queryByTestId("home")).not.toBeNull(); }, { timeout: 4000 });
     const shown = screen.getByTestId("head-counts").textContent;

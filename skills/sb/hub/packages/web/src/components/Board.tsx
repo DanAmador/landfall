@@ -59,7 +59,7 @@ function openRow(ev: KeyboardEvent, el: HTMLElement | null): void {
   go?.click();
 }
 
-const TAB_WORDS: Readonly<Record<Tab, string>> = { flow: "Flow", todo: "To do", queue: "Queue", agents: "Agents", history: "History" };
+const TAB_WORDS: Readonly<Record<Tab, string>> = { overview: "Overview", flow: "Flow", todo: "To do", queue: "Queue", agents: "Agents", history: "History" };
 
 export function Board(): React.JSX.Element {
   const stateQ = useHubState();
@@ -226,7 +226,7 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
             <TabsList aria-label="Views" className="order-3 w-full max-w-full justify-start overflow-x-auto lg:order-none lg:w-auto">
               {TABS.map((v) => (
                 // the tab already picked changes no value, so it leaves the route view by the click
-                <TabsTrigger key={v} value={v} className="px-1.5 sm:px-3" onClick={() => { if (link.goal !== "") setLink(toTab(v)); }}>
+                <TabsTrigger key={v} value={v} className="px-1.5 max-sm:gap-1 max-sm:px-1 max-sm:text-xs sm:px-3" onClick={() => { if (link.goal !== "") setLink(toTab(v)); }}>
                   {TAB_WORDS[v]}
                   {v === "todo" && alerts > 0 && (
                     <span className="min-w-5 rounded-full bg-destructive px-1.5 text-xs leading-5 font-medium text-white tabular-nums" aria-label={`${String(alerts)} waiting`}>
@@ -264,7 +264,7 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
             </div>
           )}
           <TicketsUnread read={state.tickets_read} unread={down ? null : unread} now={state.now} />
-          {/* one panel for Home's three tabs, so the run's head stays as it is from one to the next */}
+          {/* one panel for Home's four tabs, so the run's head stays as it is from one to the next */}
           {/* the route view stands in for whichever view is picked, inside its panel: every tab keeps the panel it names */}
           {link.view === "home" && (
             <TabsContent value={tabOf(link)} className="outline-none">
