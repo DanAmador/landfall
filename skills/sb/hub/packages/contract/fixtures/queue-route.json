@@ -75,6 +75,9 @@
           "verdict": null
         }
       ],
+      "limits": {
+        "/fixture/repo": 2
+      },
       "maps": [
         "repo/one"
       ],

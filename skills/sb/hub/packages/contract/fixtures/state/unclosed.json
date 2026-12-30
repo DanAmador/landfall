@@ -195,6 +195,9 @@
     "verdict": "finished"
    }
   ],
+  "limits": {
+   "/tmp/sb/repoA": 1
+  },
   "maps": [
    "repo/one"
   ],

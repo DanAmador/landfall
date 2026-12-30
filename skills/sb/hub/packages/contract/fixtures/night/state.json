@@ -457,6 +457,9 @@
     "verdict": "partly"
    }
   ],
+  "limits": {
+   "/tmp/sb/repoA": 1
+  },
   "maps": [
    "repo/one"
   ],
