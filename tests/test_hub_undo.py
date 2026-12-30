@@ -4,7 +4,7 @@ ticket out of sk4te's main folder and the revert's fast-forward failed:
   sk4te/level-popit#1418, 14:50: "git merge --ff-only of the revert failed: error: Your local changes to the following
   files would be overwritten by merge:" (Unity had rewritten the Inconsolata SDF atlas in the main folder);
   sk4te/looks#1439, 19:48: "git merge --ff-only of the revert failed: error: Unable to create
-  '/Users/danamador/Documents/Coding/sk4te/.git/index.lock': File exists." (another git held it for a moment).
+  '/Users/sam/Documents/Coding/sk4te/.git/index.lock': File exists." (another git held it for a moment).
 
 Both times the hub kept the repo's Unity lock and every sk4te ticket waited for the owner. Now the undo drops Unity's
 copy of a file the revert changes (kept in a patch) and waits UNDO_LOCK_WAIT for a live index.lock; when it still

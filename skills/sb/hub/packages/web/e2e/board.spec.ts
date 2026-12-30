@@ -1532,7 +1532,7 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
     await expect(most).toHaveValue("2");
   });
 
-  test("the time left sits beside Pause and opens over the page, per map and per task, with no time input and no status button; final review lives in the Agents view", async ({ page }) => {
+  test("the time left sits beside Pause and opens over the page, per map and per task, with no time input and no status button; final review lives in the Agents view", async ({ page }, testInfo) => {
     await page.goto("/next/?view=run");
     await expect(page.locator("input[type=time]")).toHaveCount(0);
     await expect(page.getByTestId("status-button")).toHaveCount(0);
@@ -1576,7 +1576,7 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
     await box.click();
     await expect(box).toBeChecked();
     expect((await calls(page)).options.at(-1)).toMatchObject({ final_review: true });
-    await page.screenshot({ path: "/Users/danamador/Documents/Second Brain/wayfinder/sb-workflow/runs/2026-11-19-hub-typed/183-media/run-settings.png" });
+    await page.screenshot({ path: testInfo.outputPath("run-settings.png") });
   });
 
   test("an account's two bars, and its switch calls the agents route", async ({ page }) => {

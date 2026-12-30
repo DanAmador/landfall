@@ -160,13 +160,13 @@ class AllowedTest(unittest.TestCase):
 
 
 INTEGRATOR = {"SB_HUB_UNITY": "integrator"}
-# Lines copied verbatim from real sk4te integrator logs (wayfinder/sk4te/runs/*/*-integrate.log).
+# Lines copied from real sk4te integrator logs (wayfinder/sk4te/runs/*/*-integrate.log), the home folder made up.
 REAL_POLLS = (
-    "cat /tmp/c1290b.txt; cd /Users/danamador/Documents/Coding/sk4te; unity command recompile_status --format json | head -30",
-    "cd /Users/danamador/Documents/Coding/sk4te; unity command recompile --format json | head -30; for i in $(seq 1 40); do s=$(unity command recompile_status --format json 2>/dev/null | python3 -c 'import sys,json;d=json.load(sys.stdin);print(json.dumps(d[\"data\"][\"result\"]))' 2>/dev/null); echo \"$s\"; echo \"$s\" | grep -q '\"completed\"' && break; sleep 10; done",
-    "cd /Users/danamador/Documents/Coding/sk4te; for i in $(seq 1 40); do s=$(unity command recompile_status --format json 2>/dev/null | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d[\"data\"][\"result\"].get(\"status\"))' 2>/dev/null); echo \"$s\"; [ \"$s\" = completed ] && break; sleep 5; done; unity command console --tail 20 --level error",
-    "cd /Users/danamador/Documents/Coding/sk4te; sleep 20; unity command editor_status --format json | grep -E 'status|compiling|domainReload'; unity command recompile_status --format json | grep -E '\"status\"|Failed'; unity command console --tail 20 --level error",
-    "cd /Users/danamador/Documents/Coding/sk4te; grep -n \"eval\" tools/compile | head; unity command recompile_status 2>&1 | tail -2",
+    "cat /tmp/c1290b.txt; cd /Users/sam/Documents/Coding/sk4te; unity command recompile_status --format json | head -30",
+    "cd /Users/sam/Documents/Coding/sk4te; unity command recompile --format json | head -30; for i in $(seq 1 40); do s=$(unity command recompile_status --format json 2>/dev/null | python3 -c 'import sys,json;d=json.load(sys.stdin);print(json.dumps(d[\"data\"][\"result\"]))' 2>/dev/null); echo \"$s\"; echo \"$s\" | grep -q '\"completed\"' && break; sleep 10; done",
+    "cd /Users/sam/Documents/Coding/sk4te; for i in $(seq 1 40); do s=$(unity command recompile_status --format json 2>/dev/null | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d[\"data\"][\"result\"].get(\"status\"))' 2>/dev/null); echo \"$s\"; [ \"$s\" = completed ] && break; sleep 5; done; unity command console --tail 20 --level error",
+    "cd /Users/sam/Documents/Coding/sk4te; sleep 20; unity command editor_status --format json | grep -E 'status|compiling|domainReload'; unity command recompile_status --format json | grep -E '\"status\"|Failed'; unity command console --tail 20 --level error",
+    "cd /Users/sam/Documents/Coding/sk4te; grep -n \"eval\" tools/compile | head; unity command recompile_status 2>&1 | tail -2",
 )
 
 
@@ -326,7 +326,7 @@ class UnityTestRunRefusalTest(RefusedTest):
     """A test run in the live Editor is refused to every hub session: Unity's Test Runner first asks to save modified
     scenes, and that box froze the 2026-11-23 night for 5.5 hours."""
     # copied from the 2026-11-22 night's integrator logs (wayfinder/sk4te/runs/2026-11-22-level-popit/*.log)
-    REAL = ("cd /Users/danamador/Documents/Coding/sk4te; unity command run_tests --mode editor --filter MousePickTests "
+    REAL = ("cd /Users/sam/Documents/Coding/sk4te; unity command run_tests --mode editor --filter MousePickTests "
             "--timeout 300 --format json 2>&1 | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d)'")
 
     def test_a_test_start_other_than_run_tests_is_refused_to_an_integrator_a_review_and_a_worker(self):

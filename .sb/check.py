@@ -43,16 +43,18 @@ PNPM_QUICK = [QUICK if c.endswith(" test") else c for c in PNPM]
 PYTHON = ["python3 tests/run_parallel.py"]
 PYTHON_INSTALLS = ["SB_TEST_INSTALLS=1 " + PYTHON[0]]
 LOCK_FILE = "skills/sb/hub/pnpm-lock.yaml"
-PYTHON_DIRS = ("skills/sb/scripts", "skills/sb/hooks", "skills/sb/templates", "mods", "tests", "bin", "install.sh", "skills/landfall")
+PYTHON_DIRS = ("skills/sb/scripts", "skills/sb/hooks", "skills/sb/templates", "mods", "tests", "bin", "install.sh", "skills/landfall", ".claude/launch.json")
 HUB_DIRS = ("skills/sb/hub",)
 E2E = "skills/sb/hub/packages/web/e2e/"
 BIG_SPECS = ("board.spec.ts",)  # over half the browser suite by itself: after landing only
 EVERYTHING_DIRS = (".sb",)
 EVERYTHING_FILES = ("package.json", "pyrightconfig.json")
-ALWAYS = "agents_page typed"  # the layout page's section names, and the types across every script
+# the layout page's section names, the types across every script, and no home folder of a person in any file
+ALWAYS = "agents_page typed no_personal_paths"
 # a script, or a folder of prompts: the tests/test_<name>.py files its behaviour shows in. Keep each to a minute or two
 # (python3 tests/run_parallel.py --times t.tsv <files>); a script left out runs the whole suite.
 REACHES = {
+    ".claude/launch.json": "no_personal_paths",
     "bin/landfall": "landfall",
     "install.sh": "install landfall chat_guard",
     "skills/landfall": "landfall",

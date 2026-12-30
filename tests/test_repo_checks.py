@@ -102,7 +102,7 @@ class ChangedPathsChooseChecksTest(VaultCase):
 
     def test_a_changed_test_runs_itself_and_a_changed_spec_too(self):
         self.assertEqual(self.check.choose("tests/test_uri.py"),
-                         ["python3 tests/run_parallel.py test_agents_page.py test_typed.py test_uri.py"])
+                         ["python3 tests/run_parallel.py test_agents_page.py test_no_personal_paths.py test_typed.py test_uri.py"])
         self.assertNotIn("gone", self.check.choose("tests/test_gone_since.py")[0])  # deleted: only ALWAYS runs
         e2e = "skills/sb/hub/packages/web/e2e/"
         self.assertTrue(self.check.choose(e2e + "home.spec.ts")[-1].endswith("playwright test home.spec.ts"))
