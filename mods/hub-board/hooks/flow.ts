@@ -1,6 +1,6 @@
 /**
  * The board as a picture: a strip of icons with counts (queued, working, checks, waiting, done), then a track per map
- * like a metro line, a stop per ticket. Hovering a stop names its ticket. Pure functions: the hub's state in, SVG out.
+ * like a metro line, a stop per ticket. Pure functions: the hub's state in, SVG out.
  */
 import type { Flow, Stop, Track } from '../types'
 
@@ -63,9 +63,7 @@ const cut = (s: string, px: number, perChar: number): string => {
 const icon = (name: IconName, cx: number, cy: number, size: number, cls: string): string =>
   `<g class="i ${cls}" transform="translate(${String(cx - size / 2)} ${String(cy - size / 2)}) scale(${String(size / 24)})">${ICON[name].map(d => `<path d="${d}"/>`).join('')}</g>`
 
-// the first rule: in the app's own frame the drawing shrinks to the frame instead of being cut off by it
 const STYLE = `
-svg{max-width:100%;height:auto}
 .bg{fill:#fff;stroke:#e2e2e0}.t{fill:#1c1c1a}.m{fill:#6d6d69}.rail{stroke:#d4d4d0}.card{fill:#fff}
 .i{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .c-queued{stroke:#6d6d69}.c-work{stroke:#4a5fd0}.c-check{stroke:#1f7f94}.c-wait{stroke:#a86a10}.c-done{stroke:#3d8350}.c-off{stroke:#b9b9b4}.on{stroke:#fff}

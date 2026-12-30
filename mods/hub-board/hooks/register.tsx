@@ -383,9 +383,11 @@ export const register: Register = on => {
     const picture = () => {
       if (e.surface === 'terminal') return null
       const { Svg } = $.ui.resolve(e)
-      // cells of the app's code font, about 7.5 px each
-      const width = (e.props.bodyColumns || 60) * 7.5
-      return <Svg source={flowSvg(b.flow, b.done, b.paused, width)} alt={flowAlt(b.flow, b.done, b.paused)} isInteractive />
+      // cells of the app's code font, about 8 px each; it sets the text size and columns, never the drawn width
+      const width = (e.props.bodyColumns || 60) * 8
+      // never `isInteractive`: the app frames that at 150 px high unless told a height, and the pane's pixels are not
+      // known here. A plain picture fills the pane's width and keeps its shape.
+      return <Svg source={flowSvg(b.flow, b.done, b.paused, width)} alt={flowAlt(b.flow, b.done, b.paused)} />
     }
     const lists = e.surface === 'terminal'
     const showStopped = await read($, stopped)

@@ -81,6 +81,8 @@ test('the board shows the night on the phone, and a press answers a question', a
   // the night is a picture on the phone; its words are for a reader that cannot see it
   const drawn = await ui.find({ type: 'Svg' })
   expect(String(drawn?.props.alt)).toBe('2 queued, 1 working, 0 in checks, 0 waiting to land, 1 done. A: Blast knife explodes once')
+  // the app frames an interactive picture at 150 px high: a plain one fills the pane
+  expect(drawn?.props.isInteractive).toBeUndefined()
   expect(String(drawn?.props.source)).toContain('<title>Next one: queued</title>')
   expect(await ui.find({ type: 'Text', text: /Where do the sounds come from/ })).toBeDefined()
   // an answered question, a run already seen and a run skipped for a closed ticket are left out
