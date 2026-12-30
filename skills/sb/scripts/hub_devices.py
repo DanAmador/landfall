@@ -412,6 +412,13 @@ def _copy_row(path: str, folder: str, s: Mapping[str, Any]) -> dict[str, Any]:
             "errors": s.get("errors") or [], "kept": s.get("kept") or []}
 
 
+def named_projects(home: str | os.PathLike[str]) -> set[str]:
+    """The project folders the devices themselves name, by a place given to them or an editor folder: `listing` shows
+    them beside the hub's own, so the queue reads their number too (Supervisor._set_waits)."""
+    return {str(p) for e in hub_relay.machines(home).values()
+             for p in (*hub_relay.given(e, "repos"), *hub_relay.given(e, "first"), *(e.get("editors") or {}))}
+
+
 def listing(home: str | os.PathLike[str], installed: Mapping[str, Mapping[str, Any]], items: Iterable[Mapping[str, Any]],
             repos: Iterable[str], again: bool = True, locks: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """The answer of GET /api/devices. `again`: a look older than LOOK_AGAIN is made anew, for the next answer."""
@@ -449,8 +456,7 @@ def listing(home: str | os.PathLike[str], installed: Mapping[str, Mapping[str, A
                     "claude": str((d.get("facts") or {}).get("claude") or "").split(" ")[0] or None,
                     **({"copies": [_copy_row(p, f, stand.get(name, {}).get(p) or {}) for p, f in sorted(e["editors"].items())]}
                        if e.get("editors") else {})})
-    known = {os.path.realpath(os.path.expanduser(r)) for r in repos if r} | set(home_of)
-    known.update(p for machine in all_.values() for p in (machine.get("editors") or {}))
+    known = {os.path.realpath(os.path.expanduser(r)) for r in repos if r} | named_projects(home)
     projects = [{"path": p, "name": Path(p).name, "device": home_of.get(p), "first": p in first, "why_not": hub_relay.why_not(p)}
                 for p in known if (Path(p) / ".git").exists()]
     from hub_project import load_project, ProjectError

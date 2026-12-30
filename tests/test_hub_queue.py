@@ -18,6 +18,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"))
 from helpers import SBMAP, HubCase, VaultCase, free_port  # noqa: E402
 import hub_base  # noqa: E402
+import hub_devices  # noqa: E402
 import hub_git  # noqa: E402
 import hub_history  # noqa: E402
 import hub_usage  # noqa: E402
@@ -1173,6 +1174,24 @@ class WaitsTest(unittest.TestCase):
         self.assertEqual(seen(), 3)
         self.assertIsNone(self.h.queue_parallel(str(self.repo), "auto", None)["queue"]["limits"][key])
         self.assertIsNone(seen())
+
+    def test_a_project_only_a_device_names_shows_the_number_git_already_has(self):
+        root = Path(os.path.realpath(self.repo.parent))
+        for name, said in (("placed", "3"), ("edited", "auto"), ("first", "4")):
+            subprocess.run(["git", "init", "-q", str(root / name)], check=True)
+            subprocess.run(["git", "-C", str(root / name), "config", "sb.parallel", said], check=True)
+        self.addCleanup(hub_devices._LOOKS.clear)
+        with mock.patch.object(hub_devices, "look_soon"):  # no ssh from a test
+            box = hub_devices.add(self.h.home, "dan@box")
+            hub_devices.give(self.h.home, str(root / "placed"), box)
+            hub_devices.give(self.h.home, str(root / "first"), box, "first")
+            hub_devices.set_editor(self.h.home, box, str(root / "edited"), "C:/edited")
+            self.sup._set_waits()  # nobody picked a number, and no ticket or queue item is of these projects
+            listed = {p["path"] for p in self.h.devices()["projects"]}
+        limits = self.h.state()["queue"]["limits"]
+        self.assertEqual({Path(p).name: limits[p] for p in listed if Path(p).name != "r1"},
+                         {"placed": 3, "edited": None, "first": 4})
+        self.assertLessEqual(listed, set(limits))  # every row of the Agents view has its number
 
     def test_an_accounts_own_limit_is_kept_and_null_gives_it_back(self):
         name = next(iter(self.h._data["installed"]))

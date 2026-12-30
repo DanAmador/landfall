@@ -21,6 +21,7 @@ import sbhub_snapshot
 import sbqueue
 import hub_base
 import hub_caches
+import hub_devices
 import hub_editors
 import hub_relay
 import hub_project
@@ -4344,11 +4345,12 @@ class Supervisor:
 
     def _set_waits(self) -> None:
         """Say on each queued item what it waits for (item["waits"] = {kind, with, text}, gone once it does not), keep
-        queue["limits"] (every known project's own number, None: automatic; an idle one too) and
-        keep queue["repos"]: per repo with anything queued or running, how many run at once, run now, and the most
+        queue["limits"] (every known project's own number, None: automatic; an idle one too, and one only
+        a device names) and keep queue["repos"]: per repo with anything queued or running, how many run at once, run now, and the most
         queued tickets that could run side by side. Read from the cached ticket list; never starts anything."""
         now = self.hub.now()
-        known = self._parallel_now([t.get("repo") for t in self.hub._tcache[1] or []])
+        named = [p for p in hub_devices.named_projects(self.hub.home) if (Path(p) / ".git").exists()]  # as the list shows them
+        known = self._parallel_now([*(t.get("repo") for t in self.hub._tcache[1] or []), *named])
         autos = {r for r, n in known.items() if n == hub_git.PARALLEL_MAX and hub_git.parallel_auto(r)}
         holds = self._holds()
         rebuild = self.runner.rebuild
