@@ -1,0 +1,12 @@
+{
+  "body": {
+    "error": "map must be a map's name",
+    "ok": false
+  },
+  "contentType": "application/json",
+  "request": {
+    "map": ""
+  },
+  "route": "POST /api/map/close",
+  "status": 400
+}

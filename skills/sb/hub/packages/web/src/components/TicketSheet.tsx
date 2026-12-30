@@ -2,7 +2,7 @@
  * The side panel, a shadcn Sheet: a ticket's place in the queue and what its worker left, then the same actions as
  * the old panel. What the vault already shows (comments, handoffs) opens in Obsidian instead of being copied here.
  */
-import { IconArrowBackUp, IconChevronDown, IconChevronUp, IconListNumbers, IconMail, IconNotebook, IconPlayerStop, IconRefresh } from "@tabler/icons-react";
+import { IconArrowBackUp, IconChevronDown, IconChevronUp, IconListNumbers, IconMail, IconNotebook, IconPlayerStop, IconRefresh, IconRoute } from "@tabler/icons-react";
 import { useState } from "react";
 import type * as React from "react";
 import type { TicketAction, TicketDetail } from "@sb-hub/contract";
@@ -213,6 +213,12 @@ export function TicketPanel({ itemKey }: { itemKey: string }): React.JSX.Element
         {t?.checks.length === 0 && t.state !== "not ready" && <p className="text-sm text-warn">It has no checks: the review of its Done when is its only check.</p>}
         {t?.state === "not ready" && <p className="text-sm text-warn">{`It cannot be queued: ${t.reason}.`}</p>}
         <WhatHappened itemKey={itemKey} item={i} run={null} paths={t?.paths ?? []} />
+        {t && !isJob && (
+          <Button size="sm" variant="outline" className="w-fit" onClick={() => { setLink({ goal: itemKey, t: "" }); }}>
+            <IconRoute aria-hidden />
+            Route to here
+          </Button>
+        )}
         {!failed && <QueueActions itemKey={itemKey} />}
         {d !== undefined && d.asks.length > 0 && !isJob && <AsksBlock itemKey={itemKey} asks={d.asks} open={d.open} />}
         {t && !isJob && <SteerBlock t={t} running={i?.state === "running" || i?.state === "review"} />}
