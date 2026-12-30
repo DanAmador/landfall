@@ -13,7 +13,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Ask, Board, Row } from '../types'
-import { drawFlow, flowAlt, flowOf } from './flow'
+import { cardAt, drawFlow, flowAlt, flowOf } from './flow'
 import type { Band } from './flow'
 
 const HUB = 'http://127.0.0.1:8765'
@@ -438,32 +438,57 @@ export const register: Register = on => {
       // a card on hover is the desktop's: elsewhere the picture stands alone
       if (e.surface !== 'desktop') return svg
       // an area grows from nothing by its size, beside others that do the same: exact shares, which whole percents are not
-      const row = (band: Band, id: string) => (
-        <Box key={id} flexDirection="row" alignItems="stretch" height={0} flexGrow={band.size}>
-          {band.spots.map((s, k) => (
-            <Box key={`${id}.${String(k)}`} width={0} flexGrow={s.size}>
-              {s.tip !== undefined && (
-                <Box position="absolute" flexDirection="column" display="none" hover={{ display: 'flex' }}>
-                  {s.tip.map((line, n) => <Text key={String(n)} bold={n === 0} dimColor={n === 1}>{line}</Text>)}
-                </Box>
-              )}
+      const cols = e.props.bodyColumns || 60
+      // the pane draws the card in place, so it brings its own ground, and hangs from a line with no height at its
+      // area's edge: under the area in the upper half, over it in the lower one, where the pane would cut it off
+      const card = (tip: readonly string[], x: number, above: boolean) => {
+        const { width, left } = cardAt(x, cols)
+        return (
+          <Box height={0} flexShrink={0}>
+            <Box position="absolute" {...(above ? { bottom: 0 } : { top: 0 })} left={left} width={width} flexDirection="column" borderStyle="round" backgroundColor="userMessageBackgroundHover" display="none" hover={{ display: 'flex' }}>
+              {tip.map((line, n) => <Text key={String(n)} bold={n === 0} dimColor={n === 1} wrap={n > 1 ? 'truncate-end' : 'wrap'}>{line}</Text>)}
             </Box>
-          ))}
-        </Box>
-      )
+          </Box>
+        )
+      }
+      const row = (band: Band, id: string, from: number, span: number, above: boolean) => {
+        const wide = band.spots.reduce((n, s) => n + s.size, 0)
+        let at = 0
+        return (
+          <Box key={id} flexDirection="row" alignItems="stretch" height={0} flexGrow={band.size}>
+            {band.spots.map((s, k) => {
+              const x = from + (span * at) / wide
+              at += s.size
+              return (
+                <Box key={`${id}.${String(k)}`} width={0} flexGrow={s.size} flexDirection="column" justifyContent={above ? 'flex-start' : 'flex-end'}>
+                  {s.tip !== undefined && card(s.tip, x, above)}
+                </Box>
+              )
+            })}
+          </Box>
+        )
+      }
       // hover areas laid over the picture in the same proportions, so they fit whatever width it is drawn at
       const { strip, body } = drawn
       return (
         <Box flexDirection="column" width="100%">
           {svg}
           <Box position="absolute" top={0} left={0} right={0} bottom={0} flexDirection="column">
-            {row(strip, 'stage')}
+            {row(strip, 'stage', 0, cols, false)}
             <Box flexDirection="row" alignItems="stretch" height={0} flexGrow={body.size}>
-              {body.columns.map((bands, c) => (
-                <Box key={`col${String(c)}`} flexDirection="column" width={0} flexGrow={1}>
-                  {bands.map((band, n) => row(band, `c${String(c)}.${String(n)}`))}
-                </Box>
-              ))}
+              {body.columns.map((bands, c) => {
+                const span = cols / body.columns.length
+                let y = strip.size
+                return (
+                  <Box key={`col${String(c)}`} flexDirection="column" width={0} flexGrow={1}>
+                    {bands.map((band, n) => {
+                      const above = y > (strip.size + body.size) / 2
+                      y += band.size
+                      return row(band, `c${String(c)}.${String(n)}`, c * span, span, above)
+                    })}
+                  </Box>
+                )
+              })}
             </Box>
           </Box>
         </Box>

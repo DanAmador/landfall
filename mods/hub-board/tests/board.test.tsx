@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { drawFlow, flowOf } from '../hooks/flow'
+import { cardAt, drawFlow, flowOf } from '../hooks/flow'
 const flowSvg = (...a: Parameters<typeof drawFlow>): string => drawFlow(...a).svg
 import { hm } from '../hooks/register'
 
@@ -298,6 +298,11 @@ test('the board is live: a change of the hub\'s state file shows a second later,
   expect(await ui.find({ type: 'Text', text: /^Built, its checks run now$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^Built, but not landed yet/ })).toBeDefined()
 
+  // the pane draws a tooltip in place: without a ground of its own the picture shows through it
+  const cards = (await ui.findAll({ type: 'Box' })).filter(b => b.props.display === 'none')
+  expect(cards.length).toBeGreaterThan(5)
+  expect(cards.every(b => b.props.backgroundColor !== undefined && b.props.borderStyle !== undefined && typeof b.props.width === 'number')).toBe(true)
+
   const [first, ...rest] = LIVE.queue.items
   file = { at: 2, state: { ...LIVE, queue: { ...LIVE.queue, items: [{ ...first, state: 'running' }, ...rest] } } }
   await clock.advance(1_000)
@@ -305,6 +310,14 @@ test('the board is live: a change of the hub\'s state file shows a second later,
   expect(reads).toBe(2)
   expect(requests).toBe(asked)
   await ui.unmount()
+})
+
+test('a tooltip stays inside the pane, wherever its icon is', () => {
+  // `font`: how much wider the app's text column is than the code column it counts the pane in
+  for (const font of [0.9, 1, 1.07, 1.17]) for (const cols of [30, 60, 120]) for (let x = 0; x < cols; x += 1) {
+    const { width, left } = cardAt(x, cols)
+    expect(x + left * font >= 0 && x + (left + width) * font <= cols).toBe(true)
+  }
 })
 
 test('the hover areas cover the picture: each row fills the width, each column the height', () => {

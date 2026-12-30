@@ -96,6 +96,14 @@ const stateWord: Readonly<Record<StopState, string>> = { work: 'working', check:
 export type Spot = { size: number; tip?: readonly string[] }
 /** One row of hover areas, `size` units high. */
 export type Band = { size: number; spots: Spot[] }
+/** How wide a tooltip is in a pane `cols` columns wide, and how far right of its area's left edge it starts, so that it
+ * stays inside. The app counts a pane's columns in its code font and draws a card's in its text font, up to a sixth wider. */
+export function cardAt(column: number, columns: number): { width: number; left: number } {
+  const [x, cols] = [column * 0.85, columns * 0.85]
+  const width = Math.max(16, Math.min(40, cols - 3))
+  return { width, left: Math.max(1, Math.min(x, cols - width - 2)) - x }
+}
+
 /** The picture with where its parts are, all in drawn units: the strip of stages, then a column of rows per column of tracks. */
 export type Picture = { svg: string; strip: Band; body: { size: number; columns: Band[][] } }
 
