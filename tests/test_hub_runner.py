@@ -4092,8 +4092,20 @@ class RunAsksTest(RunUnitCase):
     worker slot, its claim, worktree and session kept; the owner's answer resumes that session in that worktree."""
 
     def ask(self, key="repo/one#1"):
-        out = self.hub.ask(key, "Which name for the file?", ["done.txt", "work.txt"], "done.txt", 60, worker=True)
-        self.assertTrue(out["pause"])
+        """The worker's question as sb_ask sends it: named by the worker's own environment, over the hub's real route."""
+        agent, worker = sbhub.asker("chat", self.runs_of(key)[-1]["env"])
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        try:
+            code, out = sbhub.call(server.server_address[1], "/api/ask", {
+                "agent": agent, "q": "Which name for the file?", "options": ["done.txt", "work.txt"],
+                "default": "done.txt", "wait": 60, "worker": worker})
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+        self.assertEqual((code, out.get("pause")), (200, True), out)
         return out["id"]
 
     def test_a_worker_that_asks_ends_in_asks_and_frees_its_slot(self):

@@ -42,6 +42,27 @@ class DriverRegistryTest(unittest.TestCase):
         self.assertNotIn("--add-dir", cmd2)
         self.assertEqual(cmd2[cmd2.index("--resume") + 1], "conv-99")
 
+    def test_a_claude_worker_resumes_the_session_it_is_given_and_else_names_a_new_one(self):
+        """The arguments the started process really got: a stand-in `claude` prints them to the worker's log."""
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d) / "claude"
+            exe.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n", encoding="utf-8")
+            exe.chmod(0o755)
+
+            def started(name, **kw):
+                log = Path(d) / name
+                p = hub_agents.launch({"kind": "claude", "dir": d}, "brief", d, "sonnet",
+                                      {"PATH": d + ":/usr/bin:/bin", "HOME": d}, str(log), **kw)
+                self.assertEqual(p.wait(timeout=30), 0)
+                return p.session, log.read_text(encoding="utf-8").splitlines()
+
+            sid, args = started("resumed", resume="session-7")
+            self.assertEqual((sid, args[args.index("--resume") + 1]), ("session-7", "session-7"))
+            self.assertNotIn("--session-id", args)
+            sid, args = started("new")
+            self.assertEqual(args[args.index("--session-id") + 1], sid)
+            self.assertNotIn("--resume", args)
+
 
 class SemCacheTest(unittest.TestCase):
     def test_a_worktree_keeps_sems_index_in_its_git_folder_and_a_checkout_keeps_the_default(self):
