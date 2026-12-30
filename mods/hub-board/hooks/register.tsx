@@ -383,7 +383,8 @@ export const register: Register = on => {
     const picture = () => {
       if (e.surface === 'terminal') return null
       const { Svg } = $.ui.resolve(e)
-      const width = Math.min(520, Math.max(320, Math.round((e.props.bodyColumns || 50) * 7.5)))
+      // cells of the app's code font, about 7.5 px each
+      const width = (e.props.bodyColumns || 60) * 7.5
       return <Svg source={flowSvg(b.flow, b.done, b.paused, width)} alt={flowAlt(b.flow, b.done, b.paused)} isInteractive />
     }
     const lists = e.surface === 'terminal'

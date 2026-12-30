@@ -251,6 +251,10 @@ test('the picture draws a track per map, work first, names what holds a map, and
   expect(svg).toContain('Waits for One push')
   expect(svg).toContain('&lt;p/one-push#3&gt; &amp; &quot;co&quot;: working')
   expect(svg).not.toContain('<p/')
+  // it fills any panel: a stated width no panel reaches, the text size set by the drawn width
+  expect(svg).toContain('width="4000"')
+  expect(svg).toContain('viewBox="0 0 300 ')
+  expect(flowSvg(f, 4, false, 1000)).toContain('viewBox="0 0 769 ')
   // a long queue stays inside the picture and under the engine's limit
   const many = Array.from({ length: 400 }, (_, k) => ({ key: `p/m${String(k % 40)}#${String(k)}`, state: 'queued' }))
   const big = flowSvg(flowOf(many, new Map(), key => key.repeat(12), NOW), 0, false, 360)

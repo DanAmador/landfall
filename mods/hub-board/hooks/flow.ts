@@ -63,7 +63,9 @@ const cut = (s: string, px: number, perChar: number): string => {
 const icon = (name: IconName, cx: number, cy: number, size: number, cls: string): string =>
   `<g class="i ${cls}" transform="translate(${String(cx - size / 2)} ${String(cy - size / 2)}) scale(${String(size / 24)})">${ICON[name].map(d => `<path d="${d}"/>`).join('')}</g>`
 
+// the first rule: in the app's own frame the drawing shrinks to the frame instead of being cut off by it
 const STYLE = `
+svg{max-width:100%;height:auto}
 .bg{fill:#fff;stroke:#e2e2e0}.t{fill:#1c1c1a}.m{fill:#6d6d69}.rail{stroke:#d4d4d0}.card{fill:#fff}
 .i{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .c-queued{stroke:#6d6d69}.c-work{stroke:#4a5fd0}.c-check{stroke:#1f7f94}.c-wait{stroke:#a86a10}.c-done{stroke:#3d8350}.c-off{stroke:#b9b9b4}.on{stroke:#fff}
@@ -141,8 +143,52 @@ function track(t: Track, y: number, w: number): { svg: string; h: number } {
 export const flowAlt = (f: Flow, done: number, paused: boolean): string =>
   `${paused ? 'Paused. ' : ''}${String(f.counts.queued)} queued, ${String(f.counts.work)} working, ${String(f.counts.check)} in checks, ${String(f.counts.wait)} waiting to land, ${String(done)} done. ${f.tracks.filter(t => t.now !== '').map(t => `${mapName(t.map)}: ${t.now}`).join('. ')}`
 
-/** The whole board as one SVG document, `w` pixels wide. */
-export function flowSvg(f: Flow, done: number, paused: boolean, w: number): string {
+/** Drawn units to screen pixels: a 13-unit name reads at 17 px, whatever the panel's width. */
+const ZOOM = 1.3
+/** The least width a column of tracks needs, in drawn units. */
+const COLUMN_W = 300
+/** The app stretches a drawing up to its own stated width: one no panel reaches makes it fill any panel. */
+const FILL_W = 4000
+
+/**
+ * The whole board as one SVG document for a panel `px` pixels wide. It fills the panel whatever `px` says; `px` picks
+ * the text size and the columns: one in a side panel, two or three in a wide one.
+ */
+export function flowSvg(f: Flow, done: number, paused: boolean, px: number): string {
+  const w = Math.round(Math.max(COLUMN_W, px / ZOOM))
+  const cols = Math.max(1, Math.min(3, Math.floor(w / COLUMN_W), f.tracks.length))
+  const grow = Math.min(1.5, Math.max(1, w / 400))
+  const strip = stages(f, done, paused, w / grow)
+  const top = STRIP_H * grow
+  let out = `<g transform="scale(${grow.toFixed(3)})">${strip}</g><line class="rail" x1="0" y1="${top.toFixed(1)}" x2="${String(w)}" y2="${top.toFixed(1)}" stroke-width="1"/>`
+  const drawn = f.tracks.slice(0, TRACKS)
+  const each = Math.ceil(drawn.length / cols)
+  const colW = w / cols
+  let bottom = top + 14
+  for (let c = 0; c < cols; c++) {
+    let y = top + 14
+    for (const t of drawn.slice(c * each, (c + 1) * each)) {
+      const one = track(t, y, colW)
+      out += `<g transform="translate(${(c * colW).toFixed(1)} 0)">${one.svg}</g>`
+      y += one.h
+    }
+    bottom = Math.max(bottom, y)
+  }
+  const more = f.tracks.length - TRACKS
+  if (more > 0) {
+    out += `<text class="m" x="${String(PAD)}" y="${String(bottom + 10)}" font-size="12">${String(more)} more map${more === 1 ? '' : 's'}</text>`
+    bottom += 24
+  }
+  if (f.tracks.length === 0) {
+    out += `<text class="m" x="${String(w / 2)}" y="${String(bottom + 14)}" font-size="13" text-anchor="middle">The queue is empty</text>`
+    bottom += 34
+  }
+  const h = Math.round(bottom + 4)
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${String(FILL_W)}" height="${String(Math.round((FILL_W * h) / w))}" viewBox="0 0 ${String(w)} ${String(h)}"><style>${STYLE}</style><rect class="bg" x=".5" y=".5" width="${String(w - 1)}" height="${String(h - 1)}" rx="8"/>${out}</svg>`
+}
+
+/** The strip of stages, `w` units wide. */
+function stages(f: Flow, done: number, paused: boolean, w: number): string {
   const step = (w - 2 * PAD - 44) / (STAGES.length - 1)
   const mid = 38
   let out = ''
@@ -151,29 +197,12 @@ export function flowSvg(f: Flow, done: number, paused: boolean, w: number): stri
     const cx = PAD + 22 + k * step
     const live = s.id === 'work' && n > 0 && !paused
     const tone = n === 0 ? 'c-off' : `c-${s.id}`
-    if (k > 0) out += `<path class="rail" d="M${String(cx - step + 25)} ${String(mid)}H${String(cx - 26)}m-4 -4l4 4l-4 4" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>`
+    if (k > 0 && step > 58) out += `<path class="rail" d="M${String(cx - step + 25)} ${String(mid)}H${String(cx - 26)}m-4 -4l4 4l-4 4" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>`
     if (live) out += `<circle class="f-work pulse" cx="${String(cx)}" cy="${String(mid)}" r="20"/>`
     out += live
       ? `<circle class="f-work" cx="${String(cx)}" cy="${String(mid)}" r="20"/>${icon('robot', cx, mid, 22, 'on')}`
       : `<circle class="card ${tone}" cx="${String(cx)}" cy="${String(mid)}" r="19" stroke-width="1.75"/>${icon(paused && s.id === 'work' ? 'pause' : s.icon, cx, mid, 20, tone)}`
     out += `<text class="${n === 0 ? 'm' : 't'}" x="${String(cx)}" y="${String(mid + 39)}" font-size="16" font-weight="650" text-anchor="middle">${String(n)}</text><text class="m" x="${String(cx)}" y="${String(mid + 54)}" font-size="11" text-anchor="middle">${paused && s.id === 'work' ? 'Paused' : s.word}</text>`
   })
-  let y = STRIP_H + 14
-  out += `<line class="rail" x1="0" y1="${String(STRIP_H)}" x2="${String(w)}" y2="${String(STRIP_H)}" stroke-width="1"/>`
-  for (const t of f.tracks.slice(0, TRACKS)) {
-    const drawn = track(t, y, w)
-    out += drawn.svg
-    y += drawn.h
-  }
-  const more = f.tracks.length - TRACKS
-  if (more > 0) {
-    out += `<text class="m" x="${String(PAD)}" y="${String(y + 10)}" font-size="12">${String(more)} more map${more === 1 ? '' : 's'}</text>`
-    y += 24
-  }
-  if (f.tracks.length === 0) {
-    out += `<text class="m" x="${String(w / 2)}" y="${String(y + 14)}" font-size="13" text-anchor="middle">The queue is empty</text>`
-    y += 34
-  }
-  const h = y + 4
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${String(w)}" height="${String(h)}" viewBox="0 0 ${String(w)} ${String(h)}"><style>${STYLE}</style><rect class="bg" x=".5" y=".5" width="${String(w - 1)}" height="${String(h - 1)}" rx="10"/>${out}</svg>`
+  return out
 }
