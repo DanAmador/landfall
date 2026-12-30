@@ -8,6 +8,7 @@ import type * as React from "react";
 import type { QueueItem } from "@sb-hub/contract";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { forReview } from "@/lib/status.ts";
 import { say } from "@/lib/notice.ts";
 import { itemTitle, mapTitle, plural } from "@/lib/board.ts";
 import { waitWords } from "@/lib/night.ts";
@@ -182,7 +183,7 @@ export function ReviewNow(): React.JSX.Element {
   const { state, tickets, writes, down, busy } = useBoard();
   const [pending, setPending] = useState(false);
   const [said, setSaid] = useState("");
-  const waiting = state.queue.items.filter((i) => i.kind === "ticket" && i.state === "landed").length;
+  const waiting = state.queue.items.filter((i) => i.kind === "ticket" && i.state === "landed" && !forReview(i)).length;
   const off = down || busy || pending || waiting === 0;
   // busy is on for the read-only phone page and chat card
   const nameOf = (map: string): string => {
@@ -234,7 +235,7 @@ export function MapReview({ map }: { map: string }): React.JSX.Element | null {
   const [pending, setPending] = useState(false);
   const [said, setSaid] = useState("");
   // one the owner has to accept a changed Done when for is never taken by a review
-  const waiting = state.queue.items.filter((i) => i.kind === "ticket" && i.state === "landed" && i.done_when_changed === undefined && i.key.startsWith(`${map}#`));
+  const waiting = state.queue.items.filter((i) => i.kind === "ticket" && i.state === "landed" && !forReview(i) && i.done_when_changed === undefined && i.key.startsWith(`${map}#`));
   if (waiting.length === 0) return null;
   const held = waiting.map(holdWords).find((w) => w !== null);
   const press = async (): Promise<void> => {

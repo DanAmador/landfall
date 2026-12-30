@@ -42,12 +42,12 @@ class WorkerRowTest(RunnerCase):
         self.sup.tick()
         self.assertEqual([x["key"] for x in self.launched], [KEY, KEY])
         self.assertNotIn(KEY, self.hub.state()["agents"])
-        # the new try's turn ends too, then its item ends (the same failure each try): no row is left behind
+        # the new try's turn ends too, then its item ends (its retry fails too): no row is left behind
         self.hub.report({**sbhub.worker_report(hook("sess-2", "Stop"), {"hook_event_name": "Stop"}, KEY, "queue"),
                          "via": "hook"})
         self.sup.tick()
         self.assertEqual(self.hub.state()["agents"][KEY]["note"], "waits on a background job · 0 min")
-        for _ in range(sbhub.SAME_MAX):
+        for _ in range(sbhub.TRIES_MAX):
             if self.items()[KEY]["state"] != "running":
                 break
             self.clock.t += 2

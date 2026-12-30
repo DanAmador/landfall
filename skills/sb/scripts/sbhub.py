@@ -102,11 +102,12 @@ with SB_HUB_AGENT=<ticket key> and SB_HUB_PARENT=queue so `hook` reports it as t
 worker exits it checks the commit, paths and checks in code; when they pass, the work lands and the ticket is
 `landed` (not judged yet): it holds no files, and what comes after it may start. When a map has nothing queued,
 running or in checks left, ONE second pass on Opus (`claude -p` from templates/review-brief.md) judges every landed
-ticket of it against its Done when and writes <run>/<num>-review.md for each; only a `finished` verdict resolves a
-ticket (pausing the queue counts as the run's end). Partly or not met queue it once more at the front, its brief
-naming the first commit and the review's not-met lines; a second verdict short of finished leaves it open with
-both findings, failed, for the owner. A review never reverts a commit; only a failed after-landing check or Unity
-stage does, and only the ticket's own commits, each named on an `Undoes:` line.
+ticket of it against its Done when and writes <run>/<num>-review.md for each; a `finished` verdict resolves a
+ticket (pausing the queue counts as the run's end). The review fails nothing: partly or not met leaves the work
+where it landed and the ticket open, `landed` and `flagged`, for the owner's close. A failed try gets one retry on
+the same model. When a night ends the hub writes <vault>/wayfinder/runs/<night>-hand-review.md: every ticket of it,
+what to look out for, and the command to close, reopen or back it out. A review never reverts a commit; only a
+failed after-landing check or Unity stage does, and only the ticket's own commits, each named on an `Undoes:` line.
 
 It paces each Claude account: workers print their account's 5-hour and weekly use (stream-json), a one-line
 Haiku probe reads an idle one, and an item starts only where its learned cost fits under GATE_5H (weekly under

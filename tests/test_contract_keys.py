@@ -502,6 +502,7 @@ SAMPLES = {
     # hub_supervisor: true once its own review found its work clean, null until then; the null put a night's update back
     # on the previous build (2026-12-24)
     "wave_clean": None,
+    "wave_flag": "the review found it partly done: It works.: not met",  # hub_run: a held wave ticket marked down (ticket 165)
     "wave_look": {"look": "- It works.: look", "lines": ["- It works.: look"]},  # hub_supervisor: kept for its resolve
     "wave_after": "/tmp/hub/worktrees/repo-one-001",  # hub_supervisor: the worktree of the ticket before it
     "recheck_due": True,  # hub_state fire_timer: its recheck timer fired
@@ -538,6 +539,7 @@ SAMPLES = {
     "orphaned_from": ["chat-a"],
     "from_chat": True,
     "from_bundle": "pair",
+    "flagged": True,  # hub_supervisor._apply: landed, marked down by the review (ticket 165)
     "land_n": 1,  # hub_state.queue_land: queued only to land its finished branch (ticket 345)
     "finish": True,  # hub_state.queue_finish: the owner sent it on, one try (ticket 352)
     "chat_back": "check failed",

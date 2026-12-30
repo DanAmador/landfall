@@ -213,7 +213,7 @@ class ReviewLabelsRunTest(RunnerCase):
             self.sb("set", "repo/one", "001", "created=" + created, "--no-sync")
         self.verdicts = {"repo/one#1": "file:" + str(review)}
         self.only(1)
-        self.until(lambda: self.state_of("repo/one#1") in ("done", "failed") or len(self.launched) > 1)
+        self.until(lambda: self.state_of("repo/one#1") in ("done", "failed") or self.items()["repo/one#1"].get("flagged"))
         return self.items()["repo/one#1"]
 
     def assert_landed(self, item, words):
@@ -229,10 +229,11 @@ class ReviewLabelsRunTest(RunnerCase):
         self.assertIn("[[", text)
         return text
 
-    def assert_rerun(self, item, words):
-        self.until(lambda: len(self.launched) == 2)
-        item = self.items()["repo/one#1"]
-        self.assertIn(words, "\n".join(item["redo"]["findings"]))
+    def assert_flagged(self, item, words):
+        self.assertEqual((item["state"], item["flagged"]), ("landed", True), item.get("note"))
+        self.assertEqual(len(self.launched), 1)  # no one more try
+        self.assertIn(words, Path(item["review"]).read_text(encoding="utf-8"))
+        self.assertEqual(self.open_tickets()[1]["status"], "open")
         self.assertNotIn("look", item)
         self.assertFalse(list(Path(item["run"]).parent.glob("*-validate.md")))
 
@@ -244,8 +245,8 @@ class ReviewLabelsRunTest(RunnerCase):
         item = self.run_one(DONE_PICTURE, None, REVIEW_PICTURE)
         self.assert_landed(item, "A screenshot of the menu in the run folder (not shown)")
 
-    def test_a_review_that_names_wrong_code_still_asks_one_more_try(self):
-        self.assert_rerun(self.run_one(DONE_PICTURE, None, REVIEW_WRONG), "one/menu.py:3 still returns the old label")
+    def test_a_review_that_names_wrong_code_lands_flagged(self):
+        self.assert_flagged(self.run_one(DONE_PICTURE, None, REVIEW_WRONG), "one/menu.py:3 still returns the old label")
 
     def test_on_a_feature_map_the_owners_line_goes_on_the_note_and_never_into_the_fix_ticket(self):
         self.sb("mapset", "repo/one", "gate=feature")
@@ -266,11 +267,11 @@ class ReviewLabelsRunTest(RunnerCase):
         self.assert_landed(item, "Owner plays a round and says it feels right (yours)")
         self.assertFalse([r for r in self.open_tickets().values() if r.get("fixes")])
 
-    def test_a_not_met_with_no_colon_beside_a_not_shown_picture_asks_one_more_try(self):
-        self.assert_rerun(self.run_one(DONE_PICTURE, None, REVIEW_NO_COLON), "one/menu.py:3 still returns the old label")
+    def test_a_not_met_with_no_colon_beside_a_not_shown_picture_lands_flagged(self):
+        self.assert_flagged(self.run_one(DONE_PICTURE, None, REVIEW_NO_COLON), "one/menu.py:3 still returns the old label")
 
-    def test_a_picture_that_shows_a_fault_asks_one_more_try(self):
-        self.assert_rerun(self.run_one(DONE_PICTURE, None, REVIEW_BAD_PICTURE), "The label runs off the edge")
+    def test_a_picture_that_shows_a_fault_lands_flagged(self):
+        self.assert_flagged(self.run_one(DONE_PICTURE, None, REVIEW_BAD_PICTURE), "The label runs off the edge")
 
     def test_real_card_combos_1181_lands_with_the_owners_playtest_on_the_note(self):
         # the queue's ready rule leaves out a Done when that is not a numbered list: its five clauses, numbered
@@ -282,8 +283,8 @@ class ReviewLabelsRunTest(RunnerCase):
         item = self.run_one(DONE_1526, LOOKS, created=MADE_1526)
         self.assert_landed(item, "a filmed run from the gameplay camera before and after")
 
-    def test_real_front_doors_1579_first_review_asks_one_more_try(self):
-        self.assert_rerun(self.run_one(DONE_1579, FRONT_DOORS, created=MADE_1579), "BoardHud.Pad.cs:122-153")
+    def test_real_front_doors_1579_first_review_lands_flagged(self):
+        self.assert_flagged(self.run_one(DONE_1579, FRONT_DOORS, created=MADE_1579), "BoardHud.Pad.cs:122-153")
 
     def test_a_ticket_queued_again_after_landing_this_way_sends_no_worker_after_its_not_shown_lines(self):
         item = self.run_one(DONE_1526, LOOKS, created=MADE_1526)

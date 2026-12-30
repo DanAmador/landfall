@@ -7,16 +7,15 @@ import { z } from "zod";
 import { CheckRun, DoneWhenChange, Fail, Redo, Seconds, Verdict } from "./schemas.ts";
 
 /**
- * done: resolved; landed: judged, but the ticket's close only timed out (`unclosed`); failed: left open with a comment; skipped: never started (not ready, claimed, gone) or changed
- * while it ran; retry: run it again on `retry.model` from its kept work (up to five tries); stopped: its agent hit a usage limit or a logout, run it
+ * done: resolved; landed: judged, and either marked down (`flagged`) or the ticket's close only timed out (`unclosed`); failed: left open with a comment; skipped: never started (not ready, claimed, gone) or changed
+ * while it ran; retry: run it again on `retry.model` from its kept work (one retry); stopped: its agent hit a usage limit or a logout, run it
  * again on any agent that fits; recheck: a check exited 75, or the review could not run (crashed, ran too long or
  * wrote no verdict): the commit and the claim stay and only that runs again; unclean: its checks passed but the
  * checkout holds unsaved changes to its files (`blocking`), so its work waits on its branch. A ticket whose checks passed is
- * judged by the Opus review: finished resolves it (done); partly or not met on its first and second try answer redo
- * (run it once more, passing `redo` back in its item: the findings and the earlier commits go in its brief); on the
- * third try they leave it open (failed, `verdict` says which) for the owner.
+ * judged by the Opus review: finished resolves it (done); partly or not met answer landed with `flagged`: the work
+ * stays where it landed and the ticket stays open until the owner closes it.
  */
-export const RunTicketState = z.enum(["done", "landed", "failed", "skipped", "retry", "stopped", "recheck", "redo", "unclean"]);
+export const RunTicketState = z.enum(["done", "landed", "failed", "skipped", "retry", "stopped", "recheck", "unclean"]);
 export type RunTicketState = z.infer<typeof RunTicketState>;
 
 export const RunTicketStop = z.strictObject({
@@ -65,12 +64,14 @@ export const RunTicketResult = z.strictObject({
   verdict: Verdict.nullable(),
   /** Its review file in the run folder, when it wrote one. */
   review: z.string().nullable(),
-  /** The review-driven try: asked for (state redo), or the one this run was (null when there was none). */
+  /** The review-driven try this run was, queued by an older hub; null otherwise. */
   redo: Redo.nullable(),
   /** failed after its last try: every try's failure, oldest first. */
   fails: z.array(Fail).optional(),
   /** landed: judged, but every try to close the ticket timed out (the note says so); it stays claimed. */
   unclosed: z.boolean().optional(),
+  /** landed: the review marked it down; the ticket stays open for the owner. */
+  flagged: z.boolean().optional(),
   /** recheck: its Done when is not the one its run was handed (ticket 268): nothing landed, it waits for the owner. */
   done_when_changed: DoneWhenChange.optional(),
   /** unclean: the checkout's files with unsaved changes that its work waits for. */

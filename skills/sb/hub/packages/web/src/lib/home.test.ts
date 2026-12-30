@@ -68,13 +68,13 @@ describe("Home from the hub's recorded state", () => {
     expect(keys(after.landed)).toEqual(["repo/one#2"]);
   });
 
-  it("puts a landed ticket the review judged partly met under that outcome, not under Landed", () => {
+  it("keeps a ticket the review marked down under Landed, for your look, not under Fell short", () => {
     const night = (name: string): unknown => JSON.parse(readFileSync(join(FIX, "night", name), "utf8"));
     const s = State.parse(addLinks("GET /api/state", night("state.json"), ctx));
     const h = homeOf(s, waitsFor(s, [], ticketIndex([], s), new Set()));
-    // the review judged it partly met, so it waits under that outcome, not folded under Landed (ticket 056)
-    expect(byOutcome(h.fellShort).map((g) => [g.title, keys(g.rows)])).toEqual([["Partly met", ["repo/one#1"]]]);
-    expect([h.look, keys(h.landed).includes("repo/one#1")]).toEqual([0, false]);
+    // the review marked it down: it is landed work that waits for your look, not a run that fell short
+    expect(byOutcome(h.fellShort)).toEqual([]);
+    expect(keys(h.landed).slice(0, h.look)).toEqual(["repo/one#1"]);
   });
 
   it("lists each ticket with work on a branch once, from hub_git's own rows, newest first, not what a worker is on", () => {
@@ -107,8 +107,8 @@ describe("Home from the hub's recorded state", () => {
     const s = State.parse(addLinks("GET /api/state", JSON.parse(readFileSync(join(FIX, "state/unlanded.json"), "utf8")), ctx));
     const h = build(s);
     expect(h.notLanded.map((r) => [r.key, r.reason, r.commits, r.canLand, r.run?.item.key ?? null])).toEqual([
-      ["repo/one#2", "waiting", 3, false, null],
-      ["repo/one#1", "failed", 3, true, "repo/one#1"],
+      ["repo/one#2", "waiting", 2, false, null],
+      ["repo/one#1", "failed", 2, true, "repo/one#1"],
     ]);
     expect(h.fellShort).toEqual([]);
     const later: State = { ...s, queue: { ...s.queue, items: s.queue.items.map((i) => (i.key === "repo/one#1" ? { ...i, ended: (i.ended ?? 0) + 60 } : i)) } };

@@ -264,6 +264,11 @@ LIVE = ("queued", "asks") + HOLDING  # queued, asking, at work or not judged yet
 JUDGED_FIRST = ("research",)  # a landed ticket of these frees nothing until its review judged it
 
 
+def flagged(i):
+    """Queue item `i` landed and the review marked it down: judged, it waits only for the owner's close."""
+    return i.get("state") == "landed" and bool(i.get("flagged"))
+
+
 def frees_on_landing(t):
     """True when ticket row `t` landing frees what waits on it before its review: built work is on the branch. A
     research or gate ticket's finding counts only once it is judged. No row (no longer open): True."""
@@ -361,8 +366,8 @@ def frees_next(item, t):
     so while its review runs, and while a review that could not run waits to run again (a recheck with `checked` set:
     its checks passed, only the review is left)."""
     state = item.get("state")
-    return ((state in ("landed", "review") or state == "recheck" and item.get("checked") is not None)
-            and frees_on_landing(t) and not wave_waits(item))
+    return flagged(item) or ((state in ("landed", "review") or state == "recheck" and item.get("checked") is not None)
+                             and frees_on_landing(t) and not wave_waits(item))
 
 
 def waves(rows, keys, ok=lambda t: True):
@@ -1260,14 +1265,15 @@ PlayMode tests, or when `sb_tests` is absent, judge the test on its compiling, o
 or `eval` evidence, never `not met` only because the Test Runner did not run. An item that needs the live Editor and
 could not be played is `not played yet`, one that only the owner can do (an owner playtest, a manual click, a build
 target not installed) is `yours`, and a screenshot, `ui_shot` or film that is missing while the code is right is
-`not shown`: never `not met`.
+`not shown`: never `not met`."""
 
-When a Unity ticket is partly or not met ONLY because live Unity evidence is missing (a Play probe, an `sb_tests`
+# a whole-feature review only (`gate=feature`): there a short ticket gets a fix ticket, which this line keeps it out of
+UNITY_NEEDS = """When a Unity ticket is partly or not met ONLY because live Unity evidence is missing (a Play probe, an `sb_tests`
 run) and the landed code needs no edits, write this line right before its `Verdict:` line:
 
 Needs: unity-pass
 
-The hub then sends the ticket to its integrator, who plays it on main, instead of a worker who would code it again."""
+The hub then makes no fix ticket for it: it waits for the owner's close."""
 
 
 # ahead of the review's lines in the fit section when the review is of a feature (`gate=feature`, ticket 376)
@@ -1386,7 +1392,7 @@ def review_brief(sections, repo, unity=None, fit=None, programs=None, digest=Non
               if digest else "",
               "fit": FIT.format(count=len(sections), path=fit) + (FIT_FIX if feature else "") if fit else "",
               "seams": SEAMS.format(feature) if feature else "",
-              "unity_rules": "\n" + UNITY_RULES if is_unity_repo(repo) else "",
+              "unity_rules": "\n" + UNITY_RULES + ("\n\n" + UNITY_NEEDS if feature else "") if is_unity_repo(repo) else "",
               "programs": PROGRAMS.format(programs) if programs else ""}
     return _fill(REVIEW_TEMPLATE, values)
 
@@ -1509,8 +1515,8 @@ def review_verdict(text):
 
 
 def review_needs_unity(text):
-    """True when the review asks for a Unity pass (a `Needs: unity-pass` line, templates/review-brief.md): the ticket
-    fell short only for live Unity evidence, and its landed code needs no edits."""
+    """True when the review says the ticket fell short only for live Unity evidence (a `Needs: unity-pass` line,
+    templates/review-brief.md): its landed code needs no edits."""
     return bool(re.search(r"^\W*needs\W*:?\W*unity-pass\W*$", text or "", re.M | re.I))
 
 

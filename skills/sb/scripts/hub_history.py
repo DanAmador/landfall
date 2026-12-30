@@ -188,16 +188,17 @@ class History:
 
     def nights(self) -> list[Record]:
         """Every ended night without its items, oldest first, each with `counted`: what a count reads of its items
-        ({state, landed_at, unreviewed}), in their order."""
+        ({state, landed_at, unreviewed, flagged}), in their order."""
         with self._lock:
             kept = self._nights
         if kept is not None:
             return [dict(n) for n in kept]
         counted: dict[str, list[Record]] = {}
-        for nid, st, landed, unreviewed in self._read(
-                "SELECT night, state, json_extract(json, '$.landed_at'), json_extract(json, '$.unreviewed') "
-                "FROM items WHERE night IS NOT NULL ORDER BY night, pos"):
-            counted.setdefault(nid, []).append({"state": st, "landed_at": landed, "unreviewed": unreviewed})
+        for nid, st, landed, unreviewed, flagged in self._read(
+                "SELECT night, state, json_extract(json, '$.landed_at'), json_extract(json, '$.unreviewed'), "
+                "json_extract(json, '$.flagged') FROM items WHERE night IS NOT NULL ORDER BY night, pos"):
+            counted.setdefault(nid, []).append({"state": st, "landed_at": landed, "unreviewed": unreviewed,
+                                            "flagged": flagged})
         out = [{**json.loads(body), "counted": counted.get(nid, [])}
                for nid, body in self._read("SELECT id, json FROM nights ORDER BY started, rowid")]
         with self._lock:
