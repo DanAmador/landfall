@@ -436,8 +436,13 @@ def main(stdin, out):
     if busy:
         raise RuntimeError("{} is in use: {}; nothing there was moved".format(folder.as_posix(), busy))
     if was and was.get("phase") == "moving" and head_of(folder):
-        if not settings:
-            raise RuntimeError("the folder is unusable: the next copy of main repairs it after checking the editor is idle")
+        if not settings:  # moved by hand: `idle` holds the project's idle check, {} when it has none to ask
+            idle = req.get("idle")
+            if idle is None:
+                raise RuntimeError("the folder is unusable: an update did not finish there, and its repair runs the project's "
+                                   "idle check first; trust the project in the hub, then try again")
+            if idle:
+                ready(folder, idle, req["timeout"])
         mend(folder, was)
     exists = (folder / ".git").exists()
     have = []
@@ -659,7 +664,8 @@ def sync(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], 
     Records the folder in `$SB_HUB_HOME/machines.json` and returns `{folder, commit, patch, bytes, kept}`. `kept` is None
     or what was set aside: `folder` (dated, beside the copy), `patch` with its `edits`, `new` files, `again` ({path: the
     earlier folder that already holds it}), `ref` of a commit that was on no branch, and `back`, the commands that bring
-    it back. RuntimeError when the folder is in use (another branch, an unfinished merge): nothing moved."""
+    it back. RuntimeError when the folder is in use (another branch, an unfinished merge): nothing moved. A folder an
+    earlier update left half moved is repaired on the way, once the project's own idle check, if it has one, says yes."""
     if not name:
         raise ValueError("name the device")
     m = hub_relay.machines(home).get(name)
@@ -670,9 +676,11 @@ def sync(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], 
     repo_path, sha = resolve_commit(repo, commit)
     recorded = (m.get("editors") or {}).get(repo_path) if isinstance(m.get("editors"), dict) else None
     target_folder = folder or (str(recorded) if recorded else None)
-    project = hub_project.load_project(repo_path) or {}
+    elsewhere = (hub_project.load_project(repo_path) or {}).get("elsewhere") or {}
+    idle = {} if not elsewhere.get("ready") else elsewhere if repo_path in hub_providers.read_trusted(home) else None
     try:
-        result = _transport(m, repo_path, sha, target_folder, {"leave": project.get("elsewhere", {}).get("leave") or []})
+        result = _transport(m, repo_path, sha, target_folder, {"leave": elsewhere.get("leave") or [], "idle": idle,
+                                                               "timeout": Copies.COMMAND})
     except RuntimeError as exc:
         raise RuntimeError(f"editor sync to {name} failed: {exc}") from exc
     finally:
@@ -771,6 +779,7 @@ def _turn(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str],
           sync_timeout: float) -> dict[str, Any]:
     """One turn in the editor on `name`, a play or (`request["copy"]`) a copy: the lock, the idle check, the device's
     answer. RuntimeError or ValueError with the reason when it did not happen; Taken when it was not this one's turn.
+    `seen["began"]`: the turn was this one's, and what came of it is in hub_devices.copies.
     `hub`: the hub this runs in; without it the lock goes over HTTP."""
     machine = hub_relay.machines(home).get(name)
     if not machine or machine.get("off"):
@@ -827,6 +836,7 @@ def _turn(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str],
         os.replace(temp, marker)
         over = False
         kept = []
+        seen["began"] = True
         try:
             if copy:
                 was = hub_devices.copies(home).get(name, {}).get(repo_path, {})
@@ -1457,7 +1467,9 @@ class Copies:
             self.look.discard(at)
         except Taken:
             wait = self.TAKEN
-        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            if not seen.get("began"):  # the project's settings, its trust or the hub's lock: no turn kept the reason
+                hub_devices.set_copy(home, name, repo, {"why": str(exc)})
             if (seen.get("said") or {}).get("errors"):
                 self.look.discard(at)
             elif seen.get("met"):

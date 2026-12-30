@@ -256,6 +256,22 @@ class EditorsTest(EditorsCase):
         self.assertEqual((folder / "Assets" / "mesh.bin").read_bytes(), big_data)
         self.assertEqual(lib_file.read_bytes(), b"library-data")
 
+    def test_hand_update_cut_off_while_files_move_is_repaired_by_the_next_one_without_a_project_file(self):
+        folder = Path(hub_editors.sync(self.home, "laptop", self.repo, self.c1)["folder"])
+        for n in range(4):
+            self._commit("Assets/{}.txt".format(n), "new\n")
+        new = self._commit("Assets/4.txt", "new\n")
+        mark = cut_while_files_move(self, folder, "Assets/2.txt",
+                                    lambda: self.assertEqual(self._cli("editor", "laptop", str(self.repo))[0], 1))
+        self.assertTrue((folder / "Assets" / "0.txt").exists())
+        self.assertFalse((folder / "Assets" / "4.txt").exists())
+        (folder / "Assets" / "scene.unity").unlink()
+        code, _, err = self._cli("editor", "laptop", str(self.repo))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(sh("git", "rev-parse", "HEAD", cwd=folder), new)
+        self.assertEqual(sh("git", "status", "--porcelain", cwd=folder), "")
+        self.assertFalse(mark.exists())
+
     def test_cutoff_on_first_sync_leaves_no_partial_folder(self):
         wrapper = self.root / "cutoff_first.py"
         wrapper.write_text(CUTOFF_WRAPPER.format(boot=hub_relay.BOOT.split('"')[1]), encoding="utf-8")
@@ -862,6 +878,34 @@ def serve(case):
     return server.server_address[1]
 
 
+def cut_while_files_move(case, folder, path, run):
+    """`run` an update whose connection drops for good while Git over there writes `path`; its mark, a minute old."""
+    reached, attributes = case.root / "reached", folder / ".git" / "info" / "attributes"
+    attributes.parent.mkdir(exist_ok=True)
+    attributes.write_text(path + " filter=slow\n")
+    sh("git", "config", "filter.slow.smudge", "touch '{}'; sleep 60".format(reached), cwd=folder)
+    record = case.home / "editor-copies.json"
+    if not record.exists():
+        record.write_text("{}")
+    devices = hub_relay.machines(case.home)
+    devices["laptop"]["command"] = [sys.executable, "-c", DROPS_AT.format(command=THERE, file=str(reached), record=str(record))]
+    hub_devices.save(case.home, devices)
+    run()
+    case.assertTrue(reached.exists())
+    attributes.unlink()
+    reached.unlink()
+    devices = hub_relay.machines(case.home)
+    devices["laptop"]["command"] = THERE
+    hub_devices.save(case.home, devices)
+    # A minute goes by over there: Git's own lock, left by the cut, is no longer fresh.
+    mark, lock = Path(str(folder) + ".sb-editor-unusable"), folder / ".git" / "index.lock"
+    said = json.loads(mark.read_text())
+    case.assertEqual(said["phase"], "moving")
+    mark.write_text(json.dumps({**said, "at": said["at"] - 60}))
+    os.utime(lock, (lock.stat().st_mtime - 60,) * 2)
+    return mark
+
+
 class FollowTest(LandingCase):
     """The laptop's copy follows main by itself: real landings through the hub's tick (its clock is moved by hand), the
     real remote program on a folder here, the game's project file and its own keep-scene."""
@@ -1020,27 +1064,12 @@ class FollowTest(LandingCase):
             self.commit("one/{}.txt".format(n), "new\n")
         new = self.commit("one/3.txt", "newer\n")
         # Git over there stops at the fourth of five files, long enough for the connection to drop.
-        reached = self.root / "reached"
-        (self.folder / ".git" / "info").mkdir(exist_ok=True)
-        (self.folder / ".git" / "info" / "attributes").write_text("one/3.txt filter=slow\n")
-        sh("git", "config", "filter.slow.smudge", "touch '{}'; sleep 60".format(reached), cwd=self.folder)
-        self.reach([sys.executable, "-c", DROPS_AT.format(command=THERE, file=str(reached),
-                                                               record=str(self.home / "editor-copies.json"))])
-        self.ticks()
+        mark, lock = cut_while_files_move(self, self.folder, "one/3.txt", self.ticks), self.folder / ".git" / "index.lock"
         self.assertTrue((self.folder / "one" / "0.txt").exists())
         self.assertFalse((self.folder / "one" / "4.txt").exists())
         self.assertNotEqual(self.at(), new)
         self.assertEqual((self.row()["usable"], self.row()["copying"]), (False, None))
         self.assertIn("connection", self.row()["why"])
-        (self.folder / ".git" / "info" / "attributes").unlink()
-        reached.unlink()
-        self.reach(THERE)
-        # A minute goes by over there: Git's own lock, left by the cut, is no longer fresh.
-        mark = Path(str(self.folder) + ".sb-editor-unusable")
-        said, lock = json.loads(mark.read_text()), self.folder / ".git" / "index.lock"
-        self.assertTrue(lock.exists())
-        mark.write_text(json.dumps({**said, "at": said["at"] - 60}))
-        os.utime(lock, (lock.stat().st_mtime - 60,) * 2)
         missing = self.folder / "README.md"
         missing.unlink()  # a file in the index that mend would restore
         (self.folder / "busy").touch()
@@ -1072,6 +1101,48 @@ class FollowTest(LandingCase):
         self.assertFalse(mark.exists())
         self.assertEqual(self.row()["kept"], [])  # its own half-written files are not taken for the owner's
         self.assertEqual(self.play(new)["status"], "played")
+
+    def test_a_copy_cut_off_halfway_is_repaired_by_hand_only_once_the_editor_is_idle(self):
+        self.copied()
+        for n in range(4):
+            self.commit("one/{}.txt".format(n), "new\n")
+        new = self.commit("one/4.txt", "new\n")
+        mark = cut_while_files_move(self, self.folder, "one/2.txt", self.ticks)
+        missing, by_hand = self.folder / "README.md", ("editor", "laptop", str(self.repo))
+        missing.unlink()
+        home = mock.patch.dict(os.environ, SB_HUB_HOME=str(self.home))
+        home.start()
+        self.addCleanup(home.stop)
+
+        def refused(why):
+            code, out, err = EditorsCase._cli(self, *by_hand)
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn(why, err)
+            self.assertFalse(missing.exists())
+            self.assertEqual(json.loads(mark.read_text())["phase"], "moving")
+        (self.folder / "busy").touch()
+        refused("editor not ready")
+        (self.folder / "busy").unlink()
+        hub_providers.set_trusted(self.home, str(self.repo), False)
+        refused("trust the project")
+        hub_providers.set_trusted(self.home, str(self.repo), True)
+        self.assertEqual(EditorsCase._cli(self, *by_hand)[0], 0)
+        self.assertEqual((self.at(), missing.exists()), (new, True))
+        self.assertEqual(sh("git", "status", "--porcelain", cwd=self.folder), "")
+        self.assertTrue(mark.exists())  # not compiled yet: still no plays there
+        self.copied_after(self.sup.copies.AGAIN)
+        self.assertEqual(self.builds()[-1], new)
+        self.assertFalse(mark.exists())
+
+    def test_a_copy_that_may_not_begin_says_why_until_it_can(self):
+        self.copied()
+        old, new = self.at(), self.commit("one/a.txt", "new\n")
+        hub_providers.set_trusted(self.home, str(self.repo), False)
+        self.ticks()
+        self.assertEqual((self.at(), self.row()["usable"], self.row()["why"]), (old, True, "project is not trusted"))
+        hub_providers.set_trusted(self.home, str(self.repo), True)
+        self.copied_after(self.sup.copies.AGAIN)
+        self.assertEqual(self.at(), new)
 
     def test_a_copy_over_its_time_limit_is_unusable_and_tried_again(self):
         self.copied()
