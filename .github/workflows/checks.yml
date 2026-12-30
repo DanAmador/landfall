@@ -1,0 +1,56 @@
+# The full check, then a fresh install, on a clean Mac and a clean Linux machine. It reads the repo and nothing
+# else: no secrets, no write rights. Each action is pinned to a commit (its release is named beside it);
+# tests/test_ci.py holds all of that.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    strategy:
+      fail-fast: false # one system failing still shows what the other says
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1, the pnpm package.json names
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Give git a name, and main as its first branch
+        run: |
+          git config --global user.name checks
+          git config --global user.email checks@example.com
+          git config --global init.defaultBranch main
+      - name: Install the packages and the test browser
+        run: |
+          pnpm --dir skills/sb/hub install --frozen-lockfile
+          pnpm --dir skills/sb/hub/packages/web exec playwright install --with-deps chromium
+      - name: Full check
+        run: python3 .sb/check.py --all
+      - name: Fresh install in an empty home with a sample vault
+        shell: bash
+        run: |
+          export HOME="$RUNNER_TEMP/home"
+          map="$HOME/Documents/Second Brain/wayfinder/sample/first"
+          mkdir -p "$map/issues" "$HOME/Documents/Second Brain/.obsidian"
+          printf -- '---\nstatus: open\n---\n# A sample map\n' > "$map/map.md"
+          printf -- '---\nstatus: open\ntype: task\n---\n# A first step\n' > "$map/issues/001 A first step.md"
+          ./install.sh --yes
+          export PATH="$HOME/.local/bin:$PATH"
+          found="$(landfall map maps)"
+          echo "$found"
+          grep -q 'sample/first .*1 on frontier' <<< "$found"

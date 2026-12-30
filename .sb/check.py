@@ -43,7 +43,7 @@ PNPM_QUICK = [QUICK if c.endswith(" test") else c for c in PNPM]
 PYTHON = ["python3 tests/run_parallel.py"]
 PYTHON_INSTALLS = ["SB_TEST_INSTALLS=1 " + PYTHON[0]]
 LOCK_FILE = "skills/sb/hub/pnpm-lock.yaml"
-PYTHON_DIRS = ("skills/sb/scripts", "skills/sb/hooks", "skills/sb/templates", "mods", "tests", "bin", "install.sh", "skills/landfall", ".claude/launch.json")
+PYTHON_DIRS = ("skills/sb/scripts", "skills/sb/hooks", "skills/sb/templates", "mods", "tests", "bin", "install.sh", "skills/landfall", ".claude/launch.json", ".github")
 HUB_DIRS = ("skills/sb/hub",)
 E2E = "skills/sb/hub/packages/web/e2e/"
 BIG_SPECS = ("board.spec.ts",)  # over half the browser suite by itself: after landing only
@@ -55,8 +55,9 @@ ALWAYS = "agents_page typed no_personal_paths"
 # (python3 tests/run_parallel.py --times t.tsv <files>); a script left out runs the whole suite.
 REACHES = {
     ".claude/launch.json": "no_personal_paths",
+    ".github/workflows/checks.yml": "ci",
     "bin/landfall": "landfall",
-    "install.sh": "install landfall chat_guard",
+    "install.sh": "install landfall chat_guard ci",
     "skills/landfall": "landfall",
     "skills/sb/scripts/hub_agents.py": "hub_models hub_drivers harness_cost start_crash hub_relay",
     "skills/sb/scripts/hub_base.py": "contract_keys hub_log hub_pacing ticket_list_cache",
