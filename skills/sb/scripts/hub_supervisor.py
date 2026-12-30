@@ -1607,12 +1607,7 @@ class Supervisor:
                 del self.unread[key]
                 self._check(was, run, over)
             return
-        if item.get("integrate"):
-            if (item.get("check") or {}).get("from") == "recheck":
-                # Hub restarted while a landed stage waited/retried for a free Editor: stay landed and retry.
-                self._update(key, state="recheck", recheck_at=self.hub.now(), pid=None, pid_start=None,
-                             note="waits for a free Editor: retrying after hub restart")
-                return
+        if item.get("integrate"):  # its stage could not be backed out (_unland): the owner looks
             name = self.kinds.of(item["integrate"].get("repo")).name
             self._end(key, "failed", note="the hub stopped during its {} stage and could not back it out: "
                                           "the checkout keeps its work and the {} lock stays held".format(name, name))
@@ -2082,8 +2077,7 @@ class Supervisor:
             with self.hub._lock:
                 it = next((dict(i) for i in self.hub._data["queue"]["items"] if i["key"] == landing["key"]), None)
             if it and it.get("integrate"):
-                if stage_still_runs(it) or it.get("state") == "recheck" or (
-                        it.get("state") in hub_base.CHECKING and (it.get("check") or {}).get("from") == "recheck"):
+                if stage_still_runs(it) or it.get("state") == "recheck":
                     continue  # its integrator still runs (_recover adopts it) or waits for a free Editor (stays landed)
                 kind = self.kinds.of(landing["repo"])
                 kind.undo_stage(self, it, "the hub stopped during its {} stage".format(kind.name), landing.get("tree"))
@@ -2795,22 +2789,8 @@ class Supervisor:
         threading.Thread(target=hub_http.notify, daemon=True, args=("sb hub: the queue has stalled",
                          "nothing started for {} min: {}".format(int((now - last) // 60), s["key"]))).start()
 
-    def _pass_down(self, q: Mapping[str, Any], item: Mapping[str, Any], repo: str | None) -> str | None:
-        """Why a queued `integrate_only` pass cannot start while the Mac's tool is down, else None."""
-        if not item.get("integrate_only") or not repo:
-            return None
-        down = self.kinds.down(q, repo)
-        if not down:
-            return None
-        if not item.get("mac_only") and self.kinds.of(repo).stage(repo) and hub_editors.stage_devices(self.hub.home, repo):
-            return None
-        return down
-
     def _recheck(self, item: Item) -> None:
         key = item["key"]
-        if item.get("integrate") and item.get("bundle"):
-            self._check(item, self._bundle_run(item), False, recheck=True)
-            return
         found, row = self._row(key)
         if not found:  # the tickets could not be read: not a try
             self._update(key, recheck_at=self.hub.now() + hub_base.RECHECK_EVERY)
@@ -2818,16 +2798,13 @@ class Supervisor:
         if row is None:
             self._end(key, "skipped", note="no longer open: it was resolved or dropped while its checks waited")
             return
-        if item.get("integrate"):  # landed, its stage waits for a free Editor (ticket 416): runs on check thread
+        if item.get("integrate"):  # landed, its stage waits for a free Editor (ticket 416)
             stage = dict(item["integrate"])
-            run = {"t": row, "agent": item.get("runner"), "inst": {},
-                   "base": item.get("base_sha") or stage["before"],
-                   "first_base": item.get("first_base"),
-                   "log": stage.get("log") or item.get("log"),
-                   "folder": stage.get("folder") or item.get("run") or str(self.hub.home),
-                   "tree": stage.get("tree") or item.get("tree"),
-                   "branch": stage.get("branch") or item.get("branch")}
-            self._check(item, run, False, recheck=True)
+            self.kinds.of(stage["repo"]).start_stage(self, item, {
+                "t": row, "run": stage.get("folder") or item.get("run") or str(self.hub.home),
+                "integrate": stage, "base": item.get("base_sha") or stage["before"],
+                "commit": item.get("commit") or stage["sha"], "review": item.get("review"),
+                "report": stage.get("report")})
             return
         if item.get("checked") is not None:  # the checks passed and the review could not run: only it runs again
             self._update(key, state="review", recheck_at=None, note="the review runs again")  # in its map's next one
@@ -2847,17 +2824,6 @@ class Supervisor:
 
     def _recheck_run(self, item: Item, run: Run) -> None:
         """A recheck's checks and landing, on its check's thread (_check)."""
-        if item.get("integrate"):
-            stage = dict(item["integrate"])
-            if item.get("bundle"):
-                self.kinds.of(stage["repo"]).retry_bundle_stage(self, item, run)
-            else:
-                self.kinds.of(stage["repo"]).start_stage(self, item, {
-                    "t": run["t"], "run": stage.get("folder") or item.get("run") or str(self.hub.home),
-                    "integrate": stage, "base": item.get("base_sha") or stage["before"],
-                    "commit": item.get("commit") or stage["sha"], "review": item.get("review"),
-                    "report": stage.get("report")})
-            return
         if item.get("bundle"):
             self._finish_bundle(item, self._bundle_run(item, run), False)
             return
@@ -4138,7 +4104,7 @@ class Supervisor:
                     return None  # its repo's build is broken outside any ticket: nothing new starts on it
                 if hub_undo.undo_hold(q, repo or "", item["key"], t.get("paths") if t is not None else None):
                     return None  # its map's landing, or one its paths touch, could not be backed out: it waits for you
-                if self._pass_down(q, item, repo):
+                if item.get("integrate_only") and self.kinds.down(q, repo):
                     return None  # a pass on main is an integrator: none starts while the repo's tool does not answer
                 if self._after_retry(first.get(repo), goes(first.get(repo)), item, by):
                     return None  # a failed ticket its map waits on goes again before anything else of its repo
@@ -4420,7 +4386,7 @@ class Supervisor:
                     w = ("hub", None, hub_rebuild.RESTART_FIRST)
                 elif i["kind"] == "ticket" and hub_undo.undo_hold(q, repo, i["key"], t.get("paths") if t is not None else None):
                     w = ("build", None, hub_undo.undo_hold(q, repo, i["key"], t.get("paths") if t is not None else None)[1])  # pyright: ignore[reportOptionalSubscript]  # undo_hold is truthy on the test just above
-                elif (down := self._pass_down(q, i, repo)):
+                elif i.get("integrate_only") and (down := self.kinds.down(q, repo)):
                     w = ("unity", None, down)  # "unity": the board's name for this wait
                 elif t is not None and (o := paused_ahead(t, keys)) is not None:
                     w = ("after", sbqueue.key(o), "comes after {}, whose map {} is paused".format(sbqueue.key(o), o["map"]))
