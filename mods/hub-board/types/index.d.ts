@@ -5,11 +5,14 @@ export type Row = { key: string; title: string; detail: string; seen?: string; m
 export type Ask = { id: string; text: string; options: string[]; fallback: string; left: number }
 
 /** One ticket on a map's track. */
-export type Stop = { title: string; state: 'work' | 'check' | 'wait' | 'queued' }
+/** `when` says when it should start or land, "" when that is not known. */
+export type Stop = { title: string; state: 'work' | 'check' | 'wait' | 'queued'; when: string }
 /** One map's line on the picture: how many are done tonight, its open tickets, and the one worked on now. */
-export type Track = { map: string; done: number; stops: Stop[]; now: string; mins: number; heldBy: string }
+export type Track = { map: string; done: number; stops: Stop[]; now: string; mins: number; heldBy: string; left: string }
+/** The time the whole run has left, by the hub page's own plan: the line ("" for none) and what its tooltip adds. */
+export type Eta = { line: string; more: string[] }
 /** The picture's data: tickets per stage and a track per map. */
-export type Flow = { counts: { queued: number; work: number; check: number; wait: number }; tracks: Track[] }
+export type Flow = { counts: { queued: number; work: number; check: number; wait: number }; tracks: Track[]; eta: Eta }
 
 /** What the pane shows: the hub's state cut down to what a phone reads. */
 export type Board = {

@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { cardAt, drawFlow, flowOf } from '../hooks/flow'
 const flowSvg = (...a: Parameters<typeof drawFlow>): string => drawFlow(...a).svg
-import { hm } from '../hooks/register'
+import { hm, summarize } from '../hooks/register'
 
 const PANE = {
   plugin: 'hub-board',
@@ -52,8 +52,8 @@ test('the board shows the night on the phone, and a press answers a question', a
   const posts: { url: string; body: string }[] = []
   // the queue carries no title or model for a ticket not started: the ticket list does
   const TICKETS = [
-    { map: 'm/a', num: 2, title: 'Next one', tier: 'opus', repo: '/r' },
-    { map: 'm/a', num: 8, title: 'Then this', tier: 'sonnet', repo: '/r' },
+    { map: 'm/a', num: 2, title: 'Next one', tier: 'opus', repo: '/r', blocked_by: [], blocked_by_open: [] },
+    { map: 'm/a', num: 8, title: 'Then this', tier: 'sonnet', repo: '/r', blocked_by: [], blocked_by_open: [] },
   ]
   on('command.register', () => ({ value: { command: 'sboard' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -70,9 +70,10 @@ test('the board shows the night on the phone, and a press answers a question', a
   expect(said.text).toContain('1 running · 3 queued · today 1 done, 2 fell short · 1 wait for review')
   // a queued job says what it waits for
   expect(said.text).toContain('→ job · starts at 09:00 · close-off')
-  // tonight's runs take 20 min: the running one ends in 10, then one account runs the repo's next ticket
-  expect(said.text).toContain(`▶ Blast knife explodes once (sonnet · 10 min · ends ~${hm(NOW + 600)})`)
-  expect(said.text).toContain(`→ ~${hm(NOW + 600)} opus · Next one`)
+  // the hub page's plan: 90 min a ticket while too few have finished, one at a time in a repo, so three in a row
+  expect(said.text).toContain(`About 4 h 20 min left, until ${hm(NOW + 15600)}`)
+  expect(said.text).toContain(`▶ Blast knife explodes once (sonnet · 10 min · ends ~${hm(NOW + 4800)})`)
+  expect(said.text).toContain(`→ ~${hm(NOW + 4800)} opus · Next one`)
   // /sboard 1 lists one
   expect(said.text).not.toContain('Then this')
   expect(said.text).toContain('? Where do the sounds come from?')
@@ -81,7 +82,7 @@ test('the board shows the night on the phone, and a press answers a question', a
   const ui = await $.ui.mount({ ...PANE, surface: 'mobile' })
   // the night is a picture on the phone; its words are for a reader that cannot see it
   const drawn = await ui.find({ type: 'Svg' })
-  expect(String(drawn?.props.alt)).toBe('2 queued, 1 working, 0 in checks, 0 waiting to land, 1 done. A: Blast knife explodes once')
+  expect(String(drawn?.props.alt)).toBe(`About 4 h 20 min left, until ${hm(NOW + 15600)}. 2 queued, 1 working, 0 in checks, 0 waiting to land, 1 done. A: Blast knife explodes once`)
   // the app frames an interactive picture at 150 px high: a plain one fills the pane
   expect(drawn?.props.isInteractive).toBeUndefined()
   expect(String(drawn?.props.source)).toContain('<title>Next one: queued</title>')
@@ -102,7 +103,7 @@ test('the board shows the night on the phone, and a press answers a question', a
 
   // with no number it lists 5; the second ticket starts once the first is done (one repo, one at a time)
   const all = await $.command.run({ command: 'sboard', args: '' } as Parameters<typeof $.command.run>[0])
-  expect(all.text).toContain(`→ ~${hm(NOW + 1800)} sonnet · Then this`)
+  expect(all.text).toContain(`→ ~${hm(NOW + 10200)} sonnet · Then this`)
 
   // with a minus: the last ones that landed, newest first, cleared ones too, never a job; no next list
   const back = await $.command.run({ command: 'sboard', args: '-5' } as Parameters<typeof $.command.run>[0])
@@ -221,7 +222,7 @@ test('the board opens by itself on a screen, and refreshes on a timer; a headles
   expect((await ui.find({ type: 'Text', text: /^In its checks/ }))?.text).toBe('In its checks checking · 10 min')
   expect(await ui.find({ type: 'Text', text: /Built one waits for Unity: “In its checks” is in its Unity stage/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /comes after “Built one”, which has not landed Held back/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /~\d\d:\d\d \? Free to start/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^\? Free to start/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -312,6 +313,18 @@ test('the board is live: a change of the hub\'s state file shows a second later,
   await ui.unmount()
 })
 
+test('the time left: on the picture, per map and per ticket; none while the run stops or nothing is known', () => {
+  const rows = [{ map: 'm/a', num: 2, title: 'Next one', tier: 'opus', repo: '/r', blocked_by: [], blocked_by_open: [] }, { map: 'm/a', num: 8, title: 'Then this', tier: 'sonnet', repo: '/r', blocked_by: [], blocked_by_open: [] }]
+  const s = STATE as unknown as Parameters<typeof summarize>[0]
+  const { flow } = summarize(s, new Map(), 5, 0, rows)
+  expect(flow.eta).toEqual({ line: `About 4 h 20 min left, until ${hm(NOW + 15600)}`, more: ['A: 4 h 20 min', 'Jobs: 1 h 30 min'] })
+  expect(flow.tracks[0]?.left).toBe(flow.eta.line)
+  expect(flow.tracks[0]?.stops.map(x => x.when)).toEqual([`Lands about ${hm(NOW + 4800)}`, `Starts about ${hm(NOW + 4800)}, lands about ${hm(NOW + 10200)}`, `Starts about ${hm(NOW + 10200)}, lands about ${hm(NOW + 15600)}`])
+  expect(flowSvg(flow, 1, false, 400)).toContain('About 4 h 20 min left')
+  expect(summarize({ ...s, nights: [{ id: 'n1', state: 'stopping' }] }, new Map(), 5, 0, rows).flow.eta.line).toBe('')
+  expect(summarize(s).flow.eta.line).toBe('')
+})
+
 test('a tooltip stays inside the pane, wherever its icon is', () => {
   // `font`: how much wider the app's text column is than the code column it counts the pane in
   for (const font of [0.9, 1, 1.07, 1.17]) for (const cols of [30, 60, 120]) for (let x = 0; x < cols; x += 1) {
@@ -324,9 +337,9 @@ test('the hover areas cover the picture: each row fills the width, each column t
   const items = Array.from({ length: 60 }, (_, k) => ({ key: `p/m${String(k % 5)}#${String(k)}`, state: k % 7 === 0 ? 'running' : 'queued', started: NOW - 600 }))
   const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.001
   for (const px of [300, 560, 1000]) {
-    const { strip, body, svg } = drawFlow(flowOf(items, new Map([['p/m1', 12]]), key => key, NOW), 12, false, px)
+    const { top, body, svg } = drawFlow(flowOf(items, new Map([['p/m1', 12]]), key => key, NOW), 12, false, px)
     const [, w, h] = /viewBox="0 0 (\d+) (\d+)"/.exec(svg) ?? []
-    expect(near(strip.size + body.size, Number(h))).toBe(true)
+    expect(near(top.reduce((n, b) => n + b.size, 0) + body.size, Number(h))).toBe(true)
     for (const bands of body.columns) {
       expect(near(bands.reduce((n, b) => n + b.size, 0), body.size)).toBe(true)
       for (const b of bands.filter(x => x.spots.length > 0)) expect(near(b.spots.reduce((n, s) => n + s.size, 0), Number(w) / body.columns.length)).toBe(true)

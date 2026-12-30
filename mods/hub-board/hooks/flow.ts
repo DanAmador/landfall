@@ -2,7 +2,7 @@
  * The board as a picture: a strip of icons with counts (queued, working, checks, waiting, done), then a track per map
  * like a metro line, a stop per ticket. Pure functions: the hub's state in, SVG out.
  */
-import type { Flow, Stop, Track } from '../types'
+import type { Eta, Flow, Stop, Track } from '../types'
 
 type FlowItem = { key: string; kind?: string; state: string; title?: string | null; started?: number | null; note?: string | null; waits?: { with?: string | null; text?: string | null } | null }
 type StopState = Stop['state']
@@ -16,8 +16,12 @@ export const mapName = (map: string): string => {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+/** What the plan says of each ticket and map, and of the run. */
+export type Times = { eta: Eta; when: ReadonlyMap<string, string>; left: ReadonlyMap<string, string> }
+export const NO_TIMES: Times = { eta: { line: '', more: [] }, when: new Map(), left: new Map() }
+
 /** The tracks to draw: every map with a ticket not finished, those with work under way first. */
-export function flowOf(items: readonly FlowItem[], done: ReadonlyMap<string, number>, titleFor: (key: string) => string, now: number): Flow {
+export function flowOf(items: readonly FlowItem[], done: ReadonlyMap<string, number>, titleFor: (key: string) => string, now: number, times: Times = NO_TIMES): Flow {
   const live = items.filter(i => i.kind !== 'job' && STATE[i.state] !== undefined)
   const state = (i: FlowItem): StopState => STATE[i.state] ?? 'queued'
   const count = (s: StopState): number => live.filter(i => state(i) === s).length
@@ -31,15 +35,16 @@ export function flowOf(items: readonly FlowItem[], done: ReadonlyMap<string, num
     return {
       map,
       done: done.get(map) ?? 0,
-      stops: sorted.map(i => ({ title: titleFor(i.key), state: state(i) })),
+      stops: sorted.map(i => ({ title: titleFor(i.key), state: state(i), when: times.when.get(i.key) ?? '' })),
       now: head !== undefined && state(head) === 'work' ? titleFor(head.key) : '',
       mins: head?.started != null && state(head) === 'work' ? Math.round((now - head.started) / 60) : 0,
       heldBy: holder ?? '',
+      left: times.left.get(map) ?? '',
     }
   })
   const best = (t: Track): number => Math.min(...t.stops.map(s => RANK[s.state]))
   tracks.sort((a, b) => best(a) - best(b))
-  return { counts: { queued: count('queued'), work: count('work'), check: count('check'), wait: count('wait') }, tracks }
+  return { counts: { queued: count('queued'), work: count('work'), check: count('check'), wait: count('wait') }, tracks, eta: times.eta }
 }
 
 /** Tabler icons (MIT), 24 x 24 outlines, as path data. */
@@ -49,6 +54,7 @@ const ICON = {
   checks: ["M3.5 5.5l1.5 1.5l2.5 -2.5", "M3.5 11.5l1.5 1.5l2.5 -2.5", "M3.5 17.5l1.5 1.5l2.5 -2.5", "M11 6l9 0", "M11 12l9 0", "M11 18l9 0"],
   hourglass: ["M6.5 7h11", "M6.5 17h11", "M6 20v-2a6 6 0 1 1 12 0v2a1 1 0 0 1 -1 1h-10a1 1 0 0 1 -1 -1", "M6 4v2a6 6 0 1 0 12 0v-2a1 1 0 0 0 -1 -1h-10a1 1 0 0 0 -1 1"],
   flag: ["M5 5a5 5 0 0 1 7 0a5 5 0 0 0 7 0v9a5 5 0 0 1 -7 0a5 5 0 0 0 -7 0v-9", "M5 21v-7"],
+  clock: ["M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0", "M12 7v5l3 3"],
   lock: ["M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6", "M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0", "M8 11v-4a4 4 0 1 1 8 0v4"],
   pause: ["M6 6a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -12", "M14 6a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -12"],
   check: ["M5 12l5 5l10 -10"],
@@ -104,8 +110,8 @@ export function cardAt(column: number, columns: number): { width: number; left: 
   return { width, left: Math.max(1, Math.min(x, cols - width - 2)) - x }
 }
 
-/** The picture with where its parts are, all in drawn units: the strip of stages, then a column of rows per column of tracks. */
-export type Picture = { svg: string; strip: Band; body: { size: number; columns: Band[][] } }
+/** The picture with where its parts are, all in drawn units: the time left and the strip of stages, then a column of rows per column of tracks. */
+export type Picture = { svg: string; top: Band[]; body: { size: number; columns: Band[][] } }
 
 /** What a stage means, for somebody who sees the board for the first time. */
 const STAGE_HELP: Readonly<Record<(typeof STAGES)[number]['id'], string>> = {
@@ -146,7 +152,7 @@ function track(t: Track, y: number, w: number): { svg: string; h: number; bands:
   let out = `<g><title>${esc(name)}</title><text class="${active ? 't' : 'm'}" x="${String(PAD)}" y="${String(line + 4.5)}" font-size="13" font-weight="${active ? '650' : '500'}">${esc(cut(name, NAME_W - 8, 6.8))}</text></g>`
   let x = from
   let marks = ''
-  const spots: [number, number, string[]][] = [[0, from - 6, [name, `${String(t.done)} done in this run, ${String(t.stops.length)} to go`, ...(t.heldBy === '' ? [] : [`Nothing here can start until ${mapName(t.heldBy)} is further along`])]]]
+  const spots: [number, number, string[]][] = [[0, from - 6, [name, `${String(t.done)} done in this run, ${String(t.stops.length)} to go`, ...(t.left === '' ? [] : [t.left]), ...(t.heldBy === '' ? [] : [`Nothing here can start until ${mapName(t.heldBy)} is further along`])]]]
   if (t.done > 0) {
     const pill = 26 + String(t.done).length * 8
     marks += `<g><title>${String(t.done)} done</title><rect class="f-done" x="${String(x)}" y="${String(line - 10)}" width="${String(pill)}" height="20" rx="10"/>${icon('check', x + 12, line, 12, 'on')}<text x="${String(x + 20)}" y="${String(line + 4)}" font-size="12" font-weight="600" fill="#fff">${String(t.done)}</text></g>`
@@ -164,7 +170,7 @@ function track(t: Track, y: number, w: number): { svg: string; h: number; bands:
     if (s.state === 'queued') marks += `<g>${tip}<circle class="card c-queued" cx="${String(cx)}" cy="${String(line)}" r="4.5" stroke-width="1.5" stroke-dasharray="2.6 1.8"/></g>`
     else if (s.state === 'work') marks += `<g>${tip}<circle class="f-work pulse" cx="${String(cx)}" cy="${String(line)}" r="12"/><circle class="f-work" cx="${String(cx)}" cy="${String(line)}" r="12"/>${icon('robot', cx, line, 15, 'on')}</g>`
     else marks += `<g>${tip}<circle class="card c-${s.state}" cx="${String(cx)}" cy="${String(line)}" r="11" stroke-width="1.75"/>${icon(stopIcon[s.state], cx, line, 13, `c-${s.state}`)}</g>`
-    spots.push([x - 4, x + size + 4, [s.title, s.state === 'work' && s.title === t.now ? `${STATE_HELP.work}, for ${took(t.mins)}` : s.state === 'queued' && t.heldBy !== '' ? `Queued, waits for ${mapName(t.heldBy)}` : STATE_HELP[s.state]]])
+    spots.push([x - 4, x + size + 4, [s.title, s.state === 'work' && s.title === t.now ? `${STATE_HELP.work}, for ${took(t.mins)}` : s.state === 'queued' && t.heldBy !== '' ? `Queued, waits for ${mapName(t.heldBy)}` : STATE_HELP[s.state], ...(s.when === '' ? [] : [s.when])]])
     shown += 1
     end = cx
     x += size + 8
@@ -183,12 +189,12 @@ function track(t: Track, y: number, w: number): { svg: string; h: number; bands:
   if (!active) return { svg: out, h: 32, bands: [{ size: 32, spots: spread(spots, w) }] }
   out += `<text class="m" x="${String(PAD)}" y="${String(line + 28)}" font-size="12">${esc(cut(t.now, w - 2 * PAD - 52, 6.1))}</text><text class="m" x="${String(right)}" y="${String(line + 28)}" font-size="12" text-anchor="end">${took(t.mins)}</text>`
   // the ticket's name is cut to the row: its tooltip has all of it
-  return { svg: out, h: 58, bands: [{ size: 30, spots: spread(spots, w) }, { size: 28, spots: [{ size: w, tip: [t.now, `${STATE_HELP.work}, for ${took(t.mins)}`] }] }] }
+  return { svg: out, h: 58, bands: [{ size: 30, spots: spread(spots, w) }, { size: 28, spots: [{ size: w, tip: [t.now, `${STATE_HELP.work}, for ${took(t.mins)}`, ...(t.stops[0]?.when ? [t.stops[0].when] : [])] }] }] }
 }
 
 /** What the picture says, for a reader that cannot see it. */
 export const flowAlt = (f: Flow, done: number, paused: boolean): string =>
-  `${paused ? 'Paused. ' : ''}${String(f.counts.queued)} queued, ${String(f.counts.work)} working, ${String(f.counts.check)} in checks, ${String(f.counts.wait)} waiting to land, ${String(done)} done. ${f.tracks.filter(t => t.now !== '').map(t => `${mapName(t.map)}: ${t.now}`).join('. ')}`
+  `${paused ? 'Paused. ' : ''}${f.eta.line === '' ? '' : `${f.eta.line}. `}${String(f.counts.queued)} queued, ${String(f.counts.work)} working, ${String(f.counts.check)} in checks, ${String(f.counts.wait)} waiting to land, ${String(done)} done. ${f.tracks.filter(t => t.now !== '').map(t => `${mapName(t.map)}: ${t.now}`).join('. ')}`
 
 /** Drawn units to screen pixels: a 13-unit name reads at 17 px, whatever the panel's width. */
 const ZOOM = 1.3
@@ -206,8 +212,11 @@ export function drawFlow(f: Flow, done: number, paused: boolean, px: number): Pi
   const cols = Math.max(1, Math.min(3, Math.floor(w / COLUMN_W), f.tracks.length))
   const grow = Math.min(1.5, Math.max(1, w / 400))
   const strip = stages(f, done, paused, w / grow)
-  const top = STRIP_H * grow
-  let out = `<g transform="scale(${grow.toFixed(3)})">${strip}</g><line class="rail" x1="0" y1="${top.toFixed(1)}" x2="${String(w)}" y2="${top.toFixed(1)}" stroke-width="1"/>`
+  // the time left stands over the strip, in the middle, its clock just left of the words
+  const etaH = f.eta.line === '' ? 0 : 30 * grow
+  const top = etaH + STRIP_H * grow
+  const eta = f.eta.line === '' ? '' : `<g transform="scale(${grow.toFixed(3)})">${icon('clock', w / grow / 2 - f.eta.line.length * 3.15 - 5, 21, 15, 'c-queued')}<text class="t" x="${(w / grow / 2 + 6).toFixed(1)}" y="25.5" font-size="13" font-weight="600" text-anchor="middle">${esc(f.eta.line)}</text></g>`
+  let out = `${eta}<g transform="translate(0 ${etaH.toFixed(1)}) scale(${grow.toFixed(3)})">${strip}</g><line class="rail" x1="0" y1="${top.toFixed(1)}" x2="${String(w)}" y2="${top.toFixed(1)}" stroke-width="1"/>`
   const drawn = f.tracks.slice(0, TRACKS)
   const each = Math.ceil(drawn.length / cols)
   const colW = w / cols
@@ -240,7 +249,8 @@ export function drawFlow(f: Flow, done: number, paused: boolean, px: number): Pi
   const size = h - top
   for (const bands of columns) bands.push({ size: Math.max(0, size - bands.reduce((n, b) => n + b.size, 0)), spots: [] })
   const step = w / STAGES.length
-  return { svg, strip: { size: top, spots: STAGES.map(s => ({ size: step, tip: stageTip(s, f, done, paused) })) }, body: { size, columns } }
+  const time: Band[] = etaH === 0 ? [] : [{ size: etaH, spots: [{ size: w, tip: [f.eta.line, 'An estimate from how long tickets like these took. The hub page shows the same.', ...f.eta.more] }] }]
+  return { svg, top: [...time, { size: top - etaH, spots: STAGES.map(s => ({ size: step, tip: stageTip(s, f, done, paused) })) }], body: { size, columns } }
 }
 
 /** A stage's tooltip: its count, what the stage means and the tickets there now. */

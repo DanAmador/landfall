@@ -13,8 +13,10 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Ask, Board, Row } from '../types'
-import { cardAt, drawFlow, flowAlt, flowOf } from './flow'
-import type { Band } from './flow'
+import { cardAt, drawFlow, flowAlt, flowOf, mapName, NO_TIMES } from './flow'
+import type { Band, Times } from './flow'
+import { mapEnds, runPlan, ticketIndex, timeLeft } from './plan.js'
+import type { Plan } from './plan.js'
 
 const HUB = 'http://127.0.0.1:8765'
 const PANE = 'hub-board'
@@ -24,9 +26,9 @@ const LOOK_MS = 1000
 /** Ticket titles change slowly and their list is large: read again every this many reads of the board. */
 const LEARN_EVERY = 10
 
-const EMPTY: Board = { at: 0, error: '', paused: false, flow: { counts: { queued: 0, work: 0, check: 0, wait: 0 }, tracks: [] }, running: [], waiting: [], upcoming: [], history: [], recent: [], landed: 0, next: 0, done: 0, today: 0, short: 0, failed: [], questions: [] }
+const EMPTY: Board = { at: 0, error: '', paused: false, flow: { counts: { queued: 0, work: 0, check: 0, wait: 0 }, tracks: [], eta: { line: '', more: [] } }, running: [], waiting: [], upcoming: [], history: [], recent: [], landed: 0, next: 0, done: 0, today: 0, short: 0, failed: [], questions: [] }
 // Change the tag when Board's fields change: it declines what an earlier version stored.
-const board = atom({ plugin: 'hub-board', key: 'board' } as const, EMPTY, { shape: 'board-7' })
+const board = atom({ plugin: 'hub-board', key: 'board' } as const, EMPTY, { shape: 'board-8' })
 // The person closed the pane by hand: it stays closed until /sboard.
 const closed = atom({ plugin: 'hub-board', key: 'closed' } as const, false)
 // The stopped runs are listed under the picture: off until asked for.
@@ -39,6 +41,8 @@ const SEND_FILES = 6
 
 type Item = {
   key: string
+  /** In the state file: only a stub of it is there. */
+  aged?: boolean
   kind?: string
   state: string
   title?: string | null
@@ -60,6 +64,8 @@ type Question = { q: string; options: string[]; default: string; deadline: numbe
 type HubState = {
   now: number
   seen?: string[]
+  /** In the hub's state file only. */
+  nights?: { id: string; state?: string }[]
   questions?: Record<string, Question>
   queue: { paused?: boolean; night?: string | null; agents?: string[] | null; items: Item[]; cleared?: Item[] }
 }
@@ -71,47 +77,34 @@ export const hm = (secs: number): string => {
   const d = new Date(secs * 1000)
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
-/** The hub page's estimate of one ticket's run when tonight has none to learn from: 1.5 h. */
-const ESTIMATE = 5400
-
 /** The states that hold a worker, a check or the landing now; `recheck` is built and only waits for its turn. */
 const AT_WORK: ReadonlySet<string> = new Set(['running', 'review', 'checking', 'landing'])
 
-/** How long a ticket runs tonight: the median of tonight's finished runs, else the hub's 1.5 h. */
-export function typical(items: readonly Item[]): number {
-  const d = items
-    .filter(i => i.state === 'done' && i.started != null && i.ended != null && i.ended > i.started)
-    .map(i => (i.ended ?? 0) - (i.started ?? 0))
-    .sort((a, b) => a - b)
-  return d.length === 0 ? ESTIMATE : (d[Math.floor(d.length / 2)] ?? ESTIMATE)
+/** The hub page's plan of what is left, by its own code; null with no run, before the tickets are read or while it stops. */
+function planOf(s: HubState, rows: readonly TicketRow[]): Plan | null {
+  if (s.queue.night == null || rows.length === 0 || s.nights?.some(n => n.id === s.queue.night && n.state === 'stopping')) return null
+  try {
+    return runPlan({ installed: {}, ...s }, ticketIndex(rows, s))
+  } catch {
+    // a hub whose state has another shape: the board stands without times
+    return null
+  }
 }
 
-/**
- * When the running tickets end and the next `n` queued tickets start: the accounts run side by side, one ticket per
- * account, and a repo runs one ticket at a time; every ticket takes `typical` seconds. A guess, said with a ~.
- */
-export function forecast(s: HubState, info: ReadonlyMap<string, Info>, n: number): { ends: Map<string, number>; starts: [Item, number][] } {
-  const d = typical(s.queue.items)
-  const repoOf = (i: Item): string => i.repo ?? info.get(i.key)?.repo ?? i.key.split('/')[0] ?? i.key
-  const free: number[] = Array.from({ length: Math.max(1, s.queue.agents?.length ?? 1) }, () => s.now)
-  const repoFree = new Map<string, number>()
-  const take = (until: number, repo: string): void => {
-    free[free.indexOf(Math.min(...free))] = until
-    repoFree.set(repo, Math.max(repoFree.get(repo) ?? 0, until))
+/** The plan in words: the run's time left, each map's, and when each ticket should start and land. */
+export function timesOf(plan: Plan | null, now: number, nameFor: (map: string) => string): Times {
+  if (plan === null || plan.rows.length + plan.held.length === 0) return NO_TIMES
+  // no end when all that is left runs longer than any ticket before it
+  const known = plan.rows.some(r => !r.over)
+  const ends = mapEnds(plan)
+  const when = new Map(plan.rows.filter(r => !r.over).map(r => [r.item.key, r.running ? `Lands about ${hm(r.end)}` : `Starts about ${hm(r.start)}, lands about ${hm(r.end)}`]))
+  return {
+    eta: known
+      ? { line: `About ${timeLeft(plan.end - now)} left, until ${hm(plan.end)}`, more: ends.slice(0, 6).map(m => `${m.map === '' ? 'Jobs' : nameFor(m.map)}: ${timeLeft(m.end - now)}`) }
+      : { line: 'No end time yet', more: ['What is left runs longer than any ticket like it before'] },
+    when,
+    left: known ? new Map(ends.map(m => [m.map, `About ${timeLeft(m.end - now)} left, until ${hm(m.end)}`])) : new Map(),
   }
-  const ends = new Map<string, number>()
-  for (const i of s.queue.items.filter(x => x.state === 'running' || x.state === 'review')) {
-    const end = Math.max(s.now, (i.started ?? s.now) + d)
-    ends.set(i.key, end)
-    take(end, repoOf(i))
-  }
-  const starts: [Item, number][] = []
-  for (const i of s.queue.items.filter(x => x.state === 'queued' && x.kind !== 'job' && !x.waits?.text).slice(0, n)) {
-    const at = Math.max(Math.min(...free), repoFree.get(repoOf(i)) ?? s.now)
-    take(at + d, repoOf(i))
-    starts.push([i, at])
-  }
-  return { ends, starts }
 }
 const mins = (secs: number): string => (secs < 60 ? 'just now' : secs < 3600 ? `${Math.round(secs / 60)} min` : `${(secs / 3600).toFixed(1)} h`)
 
@@ -143,9 +136,15 @@ export function landedRuns(s: HubState, info: ReadonlyMap<string, Info>, n: numb
 
 const closedTicket = (i: Item): boolean => i.state === 'skipped' && (i.note ?? '').startsWith('no longer open')
 
-export function summarize(s: HubState, info: ReadonlyMap<string, Info> = new Map(), n = 5, back = 0): Board {
+export function summarize(s: HubState, info: ReadonlyMap<string, Info> = new Map(), n = 5, back = 0, rows: readonly TicketRow[] = []): Board {
   const items = s.queue.items
-  const { ends, starts } = forecast(s, info, n)
+  const plan = planOf(s, rows)
+  const times = timesOf(plan, s.now, mapName)
+  const planned = new Map((plan?.rows ?? []).filter(r => !r.over).map(r => [r.item.key, r]))
+  const ends = new Map([...planned].filter(([, r]) => r.running).map(([key, r]) => [key, r.end]))
+  // the tickets that can start, soonest first
+  const startAt = (i: Item): number => planned.get(i.key)?.start ?? Infinity
+  const starts = items.filter(i => i.state === 'queued' && i.kind !== 'job' && !i.waits?.text).sort((a, b) => (startAt(a) === startAt(b) ? 0 : startAt(a) - startAt(b))).slice(0, n)
   const seen = new Set(s.seen ?? [])
   const titles = new Map(items.map(i => [i.key, titleOf(i, info.get(i.key))]))
   /** The hub's sentence with ticket titles in place of their keys, short enough for one or two lines. */
@@ -172,7 +171,7 @@ export function summarize(s: HubState, info: ReadonlyMap<string, Info> = new Map
   // those that can start come first, with a forecast; the rest of the n say what holds them
   const held = items.filter(i => i.state === 'queued' && i.kind !== 'job' && i.waits?.text).slice(0, Math.max(0, n - starts.length))
   const upcoming: Row[] = [
-    ...starts.map(([i, at]) => ({ key: i.key, title: titleOf(i, info.get(i.key)), detail: `~${hm(at)} ${i.model ?? info.get(i.key)?.tier ?? '?'}` })),
+    ...starts.map(i => ({ key: i.key, title: titleOf(i, info.get(i.key)), detail: `${planned.has(i.key) ? `~${hm(startAt(i))} ` : ''}${i.model ?? info.get(i.key)?.tier ?? '?'}` })),
     ...held.map(i => ({ key: i.key, title: titleOf(i, info.get(i.key)), detail: named(i.waits?.text ?? '') })),
     // a job (close-off, a hub job) waits on its own clock: say what it waits for, not a forecast
     ...items.filter(i => i.state === 'queued' && i.kind === 'job').map(i => ({ key: i.key, title: titleOf(i, info.get(i.key)), detail: `job · ${i.waits?.text || firstLine(i.note) || 'queued'}` })),
@@ -191,7 +190,7 @@ export function summarize(s: HubState, info: ReadonlyMap<string, Info> = new Map
     at: s.now,
     error: '',
     paused: s.queue.paused === true,
-    flow: flowOf(items, doneBy, key => titles.get(key) ?? key, s.now),
+    flow: flowOf(items, doneBy, key => titles.get(key) ?? key, s.now, times),
     running,
     waiting,
     upcoming,
@@ -234,6 +233,10 @@ let count = 5
 let back = 0
 /** Titles, tiers and repos of open tickets, read on `/sboard` and every ten minutes (the queue lacks them before a start). */
 let info = new Map<string, Info>()
+/** The same tickets as the hub sent them, for its plan. */
+let tickets: TicketRow[] = []
+/** The run stands in its stop: only the state file says so, so a read of the hub keeps what that said. */
+let nights: HubState['nights']
 
 /** Reads the open tickets for what the queue does not say about them; a failed read keeps the last. */
 async function learn($: EngineInterface): Promise<void> {
@@ -241,6 +244,7 @@ async function learn($: EngineInterface): Promise<void> {
     const r = await $.http.fetch(`${HUB}/api/tickets`)
     if (!r.ok) return
     const rows = JSON.parse(r.text) as TicketRow[]
+    tickets = rows
     info = new Map(rows.map(t => [`${t.map}#${String(t.num)}`, { title: t.title ?? '', tier: t.tier ?? '', repo: t.repo ?? '' }]))
   } catch {
     // titles fall back to keys
@@ -253,6 +257,7 @@ export function digest(b: Board): string {
   const cut = (s: string): string => (s.length > 70 ? `${s.slice(0, 69)}…` : s)
   const lines = [
     headline(b),
+    ...(b.flow.eta.line === '' ? [] : [b.flow.eta.line]),
     ...b.running.map(r => `▶ ${cut(r.title)} (${r.detail})`),
     ...b.upcoming.map(r => `→ ${r.detail} · ${cut(r.title)}`),
     ...b.history.map(r => `${r.detail} · ${cut(r.title)}`),
@@ -264,7 +269,7 @@ export function digest(b: Board): string {
   return lines.join('\n')
 }
 
-/** What the hub adds to an item that its file lacks for a finished one, from the last full read. */
+/** The items of the last full read, by key. */
 let extras = new Map<string, Item>()
 /** The state file's time and size when it was last read. */
 let mark = ''
@@ -285,11 +290,13 @@ async function look($: EngineInterface): Promise<void> {
     if (now === mark) return
     const s = JSON.parse(await $.fs.read(path)) as HubState
     mark = now
+    nights = s.nights
     const items = s.queue.items.map(i => {
-      const x = extras.get(i.key)
-      return x === undefined ? i : { ...i, model: i.model ?? x.model, repo: i.repo ?? x.repo, run: i.run ?? x.run, verdict: i.verdict ?? x.verdict, spend: i.spend ?? x.spend }
+      // the file keeps a stub of an old finished ticket: the rest of it, its steps above all, is in the last full read.
+      // Any other item is whole in the file, and what it no longer has must not come back.
+      return i.aged === true ? { ...extras.get(i.key), ...i } : i
     })
-    await show($, summarize({ ...s, now: Date.now() / 1000, queue: { ...s.queue, items } }, info, count, back))
+    await show($, summarize({ ...s, now: Date.now() / 1000, queue: { ...s.queue, items } }, info, count, back, tickets))
   } catch {
     // no file, or caught half written: the next look or the minute's read has it
   }
@@ -302,7 +309,7 @@ async function pull($: EngineInterface): Promise<void> {
     if (!r.ok) throw new Error(`the hub answered ${String(r.status)}`)
     const s = JSON.parse(r.text) as HubState
     extras = new Map(s.queue.items.map(i => [i.key, i]))
-    await show($, summarize(s, info, count, back))
+    await show($, summarize({ ...s, nights }, info, count, back, tickets))
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err)
     await update($, board, b => ({ ...b, error: `cannot reach the hub: ${why}` }))
@@ -469,20 +476,21 @@ export const register: Register = on => {
         )
       }
       // hover areas laid over the picture in the same proportions, so they fit whatever width it is drawn at
-      const { strip, body } = drawn
+      const { top, body } = drawn
+      const over = top.reduce((n, b) => n + b.size, 0)
       return (
         <Box flexDirection="column" width="100%">
           {svg}
           <Box position="absolute" top={0} left={0} right={0} bottom={0} flexDirection="column">
-            {row(strip, 'stage', 0, cols, false)}
+            {top.map((band, n) => row(band, `top${String(n)}`, 0, cols, false))}
             <Box flexDirection="row" alignItems="stretch" height={0} flexGrow={body.size}>
               {body.columns.map((bands, c) => {
                 const span = cols / body.columns.length
-                let y = strip.size
+                let y = over
                 return (
                   <Box key={`col${String(c)}`} flexDirection="column" width={0} flexGrow={1}>
                     {bands.map((band, n) => {
-                      const above = y > (strip.size + body.size) / 2
+                      const above = y > (over + body.size) / 2
                       y += band.size
                       return row(band, `c${String(c)}.${String(n)}`, c * span, span, above)
                     })}
@@ -502,6 +510,7 @@ export const register: Register = on => {
 
         <Box flexDirection="column">
           {(e.surface === 'terminal' || b.at === 0) && <Text bold>{headline(b)}</Text>}
+          {e.surface === 'terminal' && b.flow.eta.line !== '' && <Text>{b.flow.eta.line}</Text>}
           <Text dimColor>{ago}</Text>
           {b.error !== '' && <Text color="red">{b.error}</Text>}
         </Box>
