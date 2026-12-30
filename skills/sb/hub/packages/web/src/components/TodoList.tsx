@@ -1,7 +1,7 @@
 /**
  * Home's To do tab (tickets 334, 347): the one list of what waits for you, each thing once: work not landed, what fell
  * short by its outcome, questions, accounts in trouble; then, folded with their count, old branches the queue no longer
- * holds, the tickets that need a talk (ticket 247), those that need a decision, and what landed.
+ * holds, the tickets that need a decision, and what landed.
  */
 import { IconAlertTriangle, IconChecks, IconLock } from "@tabler/icons-react";
 import type * as React from "react";
@@ -15,13 +15,12 @@ import { DecideLine } from "./DecideLine.tsx";
 import { groupBy, MarkSeen, RunList, RunSection } from "./EndedRuns.tsx";
 import { NotLandedList, NotLandedSection } from "./NotLanded.tsx";
 import { QuestionCard, TakeDefaults } from "./QuestionCard.tsx";
-import { TalkLine } from "./TalkLine.tsx";
 
 export function TodoList({ w, projects }: { w: Waits; projects: readonly [string, number][] }): React.JSX.Element {
   const { state, scope, writes, down } = useBoard();
   const h = homeOf(state, w, scope);
   const trouble = w.signedOut.length + w.badWidgets.length;
-  const nothing = h.runs.length + h.notLanded.length + h.oldBranches.length + h.questions.length + h.decisions.length + w.talk.length + trouble === 0;
+  const nothing = h.runs.length + h.notLanded.length + h.oldBranches.length + h.questions.length + h.decisions.length + trouble === 0;
   return (
     <div data-testid="home-list" className="flex w-full max-w-4xl flex-col gap-4 sm:gap-3">
       <div className="flex flex-wrap items-center gap-2 empty:hidden">
@@ -65,16 +64,6 @@ export function TodoList({ w, projects }: { w: Waits; projects: readonly [string
         <Folded id="old-branches" title="Old branches" count={h.oldBranches.length}>
           <p className="pb-2 text-sm text-muted-foreground">Work left on a branch by tickets the queue no longer holds. Nothing waits for it; land one if you still want it.</p>
           <NotLandedList rows={h.oldBranches} held={false} />
-        </Folded>
-      )}
-      {w.talk.length > 0 && (
-        <Folded id="talk" title="Needs a talk" count={w.talk.length}>
-          <p className="pb-2 text-sm text-muted-foreground">The queue leaves these out: each cannot run alone until its reasons are settled.</p>
-          <ul aria-label="Tickets that need a talk" className="flex flex-col divide-y border-t">
-            {w.talk.map((t) => (
-              <TalkLine key={tkey(t)} t={t} />
-            ))}
-          </ul>
         </Folded>
       )}
       {h.decisions.length > 0 && (

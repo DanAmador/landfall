@@ -22,19 +22,19 @@
           "after": [],
           "agent": null,
           "base_sha": "29bcff914f5018bfbabf0733ef6d12a82f7b7335",
-          "branch": "sb/repo-one-009-2",
-          "commit": "dc7ebe83008d6e34ffa8b882da9f74a2ea3067e4",
+          "branch": "sb/repo-one-008-2",
+          "commit": "4e2c48a456182ace15e6fa9c5a5c383e7b220fc1",
           "ended": null,
           "fails": [
             {
-              "commit": "dc7ebe83008d6e34ffa8b882da9f74a2ea3067e4",
+              "commit": "4e2c48a456182ace15e6fa9c5a5c383e7b220fc1",
               "model": "sonnet",
               "why": "check failed: pnpm test"
             }
           ],
           "finish": true,
           "first_base": "29bcff914f5018bfbabf0733ef6d12a82f7b7335",
-          "key": "repo/one#9",
+          "key": "repo/one#8",
           "kind": "ticket",
           "layer": null,
           "map": "repo/one",
@@ -54,7 +54,7 @@
               "agent": null,
               "at": 1794528060.0,
               "model": null,
-              "note": "queued to land from its branch sb/repo-one-009-2; no worker runs",
+              "note": "queued to land from its branch sb/repo-one-008-2; no worker runs",
               "state": "recheck",
               "try": 1
             },
@@ -70,7 +70,7 @@
           "started": null,
           "state": "queued",
           "title": "H",
-          "tree": "/fixture/hub/worktrees/repo-fixture/repo-one-009-2",
+          "tree": "/fixture/hub/worktrees/repo-fixture/repo-one-008-2",
           "tries": 1,
           "verdict": null
         }

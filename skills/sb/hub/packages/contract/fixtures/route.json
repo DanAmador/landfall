@@ -3,23 +3,23 @@
     "cleared": 0,
     "edges": [
       {
-        "from": "repo/three#11",
-        "to": "repo/four#10"
+        "from": "repo/three#10",
+        "to": "repo/four#9"
       },
       {
-        "from": "repo/four#12",
-        "to": "repo/four#10"
+        "from": "repo/four#11",
+        "to": "repo/four#9"
       }
     ],
-    "goal": "repo/four#10",
+    "goal": "repo/four#9",
     "waves": [
       [
         {
           "blocked_by": [],
           "item": "queued",
-          "key": "repo/three#11",
+          "key": "repo/three#10",
           "map": "repo/three",
-          "num": 11,
+          "num": 10,
           "queued": true,
           "reason": "ready",
           "state": "ready",
@@ -29,9 +29,9 @@
         {
           "blocked_by": [],
           "item": "running",
-          "key": "repo/four#12",
+          "key": "repo/four#11",
           "map": "repo/four",
-          "num": 12,
+          "num": 11,
           "queued": true,
           "reason": "claimed by a-worker, 2026-11-13 01:00",
           "state": "claimed",
@@ -42,13 +42,13 @@
       [
         {
           "blocked_by": [
-            "repo/three#11",
-            "repo/four#12"
+            "repo/three#10",
+            "repo/four#11"
           ],
           "item": null,
-          "key": "repo/four#10",
+          "key": "repo/four#9",
           "map": "repo/four",
-          "num": 10,
+          "num": 9,
           "queued": false,
           "reason": "ready",
           "state": "ready",
