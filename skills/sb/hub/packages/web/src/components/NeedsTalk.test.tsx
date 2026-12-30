@@ -72,6 +72,16 @@ describe("Needs a talk", { timeout: 60_000 }, () => {
     expect(within(list).queryByRole("button", { name: ready.title })).toBeNull();
   });
 
+  it("leaves out a not-ready ticket the queue already has, here one held for a recheck", async () => {
+    const held = real("unready/tickets-held.json").body as TicketRow[]; // state.json's queue knows neither: only the row's own `queued` tells
+    const stuck = held.filter((t) => (t.not_ready ?? []).length > 0 && t.map === "repo/bare");
+    expect(stuck.map((t) => [t.title, t.queued]).sort()).toEqual([["No Done when", false], ["No checks", true]]);
+    await todoPage(stuck);
+    const list = await openList();
+    expect(within(list).getByRole("button", { name: "No Done when" })).toBeInTheDocument();
+    expect(within(list).queryByRole("button", { name: "No checks" })).toBeNull();
+  });
+
   it("tapping a ticket opens its sheet", async () => {
     await todoPage(notReady);
     const list = await openList();

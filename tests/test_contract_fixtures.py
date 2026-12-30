@@ -779,10 +779,13 @@ class ContractFixturesTest(unittest.TestCase):
                 "--paths", "seven/", "--no-sync")
         # sbmap files no new ticket without a Done when; an older or hand-edited note has none
         note = next((self.vault / "wayfinder" / "repo" / "bare" / "issues").glob("* No Done when.md"))
-        text = note.read_text(encoding="utf-8")
-        cut = re.sub(r"## Done when\n.*?(?=\n## |\Z)", "", text, flags=re.S)
-        self.assertNotEqual(cut, text)
-        note.write_text(cut, encoding="utf-8")
+
+        def cut_done_when(note):
+            text = note.read_text(encoding="utf-8")
+            cut = re.sub(r"## Done when\n.*?(?=\n## |\Z)", "", text, flags=re.S)
+            self.assertNotEqual(cut, text)
+            note.write_text(cut, encoding="utf-8")
+        cut_done_when(note)
         rows = self.record("tickets", "/api/tickets")
         rows = {t["title"]: t for t in rows if t["map"] == "repo/bare"}
         self.assertEqual((rows["No checks"]["state"], rows["No checks"]["checks"]), ("ready", []))
@@ -790,7 +793,18 @@ class ContractFixturesTest(unittest.TestCase):
         self.record("map", "/api/map?map=repo/bare")
         queued = self.record("queue-map", "/api/queue/map", {"map": "repo/bare", "version": self.hub.state()["queue"]["version"]})
         self.assertEqual([x["key"] for x in queued["left_out"]], ["repo/bare#{}".format(rows["No Done when"]["num"])])
-        self.assertIn("repo/bare#{}".format(rows["No checks"]["num"]), [i["key"] for i in queued["queue"]["items"]])
+        taken = "repo/bare#{}".format(rows["No checks"]["num"])
+        self.assertIn(taken, [i["key"] for i in queued["queue"]["items"]])
+        # ticket 247: the queued one is built and held, and its note lost its Done when since. Its row has a reason
+        # and `queued` true, so "Needs a talk" leaves it out
+        cut_done_when(next(note.parent.glob("* No checks.md")))
+        self.hub._fresh_tickets()
+        for state in ("landed", "recheck"):
+            with self.hub._lock:
+                next(i for i in self.hub._data["queue"]["items"] if i["key"] == taken).update(state=state)
+            held = {t["title"]: t for t in self.record("tickets-held", "/api/tickets") if t["map"] == "repo/bare"}
+            self.assertEqual({n: (t["queued"], bool(t["not_ready"])) for n, t in held.items()},
+                             {"No checks": (True, True), "No Done when": (False, True)}, state)
         recordings.settle(self, {FIXTURES / "unready" / n: text for n, text in self.recorded.items()},
                           fields=recordings.SECS_ONLY)
 

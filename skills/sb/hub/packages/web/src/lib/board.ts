@@ -635,7 +635,7 @@ export interface Waits {
   /** Open tickets in state "waits for you": design work a worker cannot do. */
   readonly tickets: readonly TicketRow[];
   /** Open tickets the queue leaves out as not ready (sbmap's not_ready, as the hub judges it), with their reasons;
-   * not those queued or running. Listed, not counted, like the decision tickets. */
+   * not those the queue still holds (queued to landed). Listed, not counted, like the decision tickets. */
   readonly talk: readonly TicketRow[];
   readonly signedOut: readonly string[];
   readonly badWidgets: readonly { project: string; panel: string; label: string; value: string }[];
@@ -698,7 +698,8 @@ export function waitsFor(state: State, tickets: readonly TicketRow[] | null, ix:
   const failed = ended.filter((i) => waits.has(i));
   const done = qv.done.filter(fresh);
   const waiting = (tickets ?? []).filter((t) => t.state === "waits for you" && !ix.live.has(tkey(t)));
-  const talk = (tickets ?? []).filter((t) => (t.not_ready ?? []).length > 0 && !ix.live.has(tkey(t)));
+  // `queued` is the hub's own word, its rechecks and landed work included; ix.live is ahead of it just after a queue press
+  const talk = (tickets ?? []).filter((t) => (t.not_ready ?? []).length > 0 && !t.queued && !ix.live.has(tkey(t)));
   const badWidgets: Waits["badWidgets"][number][] = [];
   for (const [project, panels] of Object.entries(state.providers)) {
     for (const p of panels) {
