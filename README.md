@@ -88,7 +88,7 @@ install.sh            links the skill into ~/.agents/skills and ~/.claude/skills
 
 ## Requirements
 
-- `python3` and `git`, for `install.sh` and `sbmap`.
+- `python3` (3.11 or later) and `git`, for `install.sh` and `sbmap`.
 - [Obsidian](https://obsidian.md) with the vault open, and its CLI (`obsidian` on the PATH,
   Obsidian ≥ 1.12 with the CLI enabled). sb reads the frontier, backlinks and search through it, and
   `sbmap check` and `sbmap verify` ask it for broken links and mermaid parsing. Without it the
@@ -118,6 +118,9 @@ git clone https://github.com/DanAmador/SB.git sb-workflow
 cd sb-workflow
 ./install.sh
 ```
+
+It stops before changing anything when `python3` (3.11 or later) or `git` is missing. `./install.sh --yes`
+asks nothing and takes the recommended parts: the two agents and the hub mods.
 
 `~/.agents/skills` is the shared folder the other harnesses read; `~/.claude/skills/sb` is a
 relative link to it, like the other shared skills.
