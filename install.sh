@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Sets up a Mac or Linux machine. Needs python3 (3.11 or later) and git, checked before anything changes.
+# --yes takes the recommended parts (the agents and the hub mods) and asks nothing. Runs on bash 3.2.
 # Links the landfall command (bin/landfall) into ~/.local/bin. Links skills/sb and skills/landfall into the shared skills folder and into Claude Code's, the way the other shared
 # skills are linked (~/.claude/skills/<name> -> ../../.agents/skills/<name>), installs the
 # third-party skills pinned in skills-lock.json the same way, and installs the obsidian-links and
@@ -6,6 +8,47 @@
 # reply whose vault links won't open is sent back.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+
+yes=""
+for a in "$@"; do [ "$a" != --yes ] || yes=1; done
+[ -z "$yes" ] || exec </dev/null  # no terminal on stdin: neither this script nor a program it runs can ask
+
+# Needs, checked before anything is written. Each is run, not only looked up: macOS has a stand-in for
+# both that fails until the Command Line Tools are installed.
+missing=""
+if ! python3 -B -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
+    echo "install: needs python3 3.11 or later on PATH; found $(python3 --version 2>/dev/null || echo none)." >&2
+    missing=1
+fi
+if ! git --version >/dev/null 2>&1; then
+    echo "install: needs git on PATH." >&2
+    missing=1
+fi
+if [ -n "$missing" ]; then
+    echo "install: nothing was changed. Install what is named above and run this again." >&2
+    exit 1
+fi
+
+# Shells often wrap claude in an alias or function a script cannot see, so fall back to the
+# native installer's path.
+claude="$(command -v claude || true)"
+[ -n "$claude" ] || [ ! -x "$HOME/.local/bin/claude" ] || claude="$HOME/.local/bin/claude"
+
+optional() {  # optional <name> <found or empty> <what it adds>
+    local state="not found"
+    [ -z "$2" ] || state="found"
+    echo "  $1 ($state): $3"
+}
+obsidian=""
+if command -v obsidian >/dev/null 2>&1 || [ -d /Applications/Obsidian.app ] || [ -d "$HOME/Applications/Obsidian.app" ]; then
+    obsidian=1
+fi
+node_pnpm=""
+if command -v node >/dev/null 2>&1 && command -v pnpm >/dev/null 2>&1; then node_pnpm=1; fi
+echo "Optional, the install goes on without them:"
+optional claude "$claude" "Claude Code: the vault-link mods, and the workers the hub runs"
+optional Obsidian "$obsidian" "opens your maps and tickets; its command line tool adds link checks and search"
+optional "node and pnpm" "$node_pnpm" "the TypeScript hub (landfall service install --ts, node 24 or later)"
 
 link() {  # link <target> <link path>
     if [ -L "$2" ]; then rm "$2"
@@ -86,8 +129,8 @@ if [ -n "$want_style" ]; then
 fi
 
 # Agents (opt in): links agents/implementer.md (Sonnet) and agents/scout.md (Haiku) into
-# ~/.claude/agents, so sb dispatches them by name. Only on --agents, or a y at the prompt.
-want_agents=""
+# ~/.claude/agents, so sb dispatches them by name. Only on --agents or --yes, or a y at the prompt.
+want_agents="$yes"
 for a in "$@"; do [ "$a" != --agents ] || want_agents=1; done
 if [ -z "$want_agents" ] && [ -t 0 ]; then
     read -r -p "Link the implementer (Sonnet) and scout (Haiku) agents? [y/N] " a
@@ -101,10 +144,15 @@ fi
 # Opt-in mods. quiet-tests trims agents' test and Unity output to failures and totals; hub-report
 # makes every Claude Code and Antigravity session report to the sb hub, and hub-board (with it) adds
 # /board, the hub's night in a few lines and a pane, read with no model turn. Each is installed only
-# on its flag (--quiet-tests, --hub), or a y at its prompt (asked only when run from a terminal).
+# on its flag (--quiet-tests, --hub), or a y at its prompt (asked only when run from a terminal);
+# --yes takes the hub mods.
 extra=""
+[ -z "$yes" ] || extra=" hub-report hub-board"
 for a in "$@"; do
-    case "$a" in --quiet-tests) extra="$extra quiet-tests" ;; --hub) extra="$extra hub-report hub-board" ;; esac
+    case "$a" in
+        --quiet-tests) extra="$extra quiet-tests" ;;
+        --hub) case "$extra" in *hub-report*) ;; *) extra="$extra hub-report hub-board" ;; esac ;;
+    esac
 done
 case "$extra" in *quiet-tests*) ;; *)
     if [ -t 0 ]; then
@@ -196,19 +244,28 @@ python3 "$here/skills/sb/hooks/install_chat_guard.py" "${chat_settings[@]}"
 # The repo is a folder marketplace, so Claude Code reads the mod from mods/ itself: an edit lands
 # with /reload-plugins, no reinstall. One install per config: ~/.claude, and any ~/.claude-*
 # config that has plugins.
-# Shells often wrap claude in an alias or function a script cannot see, so fall back to the
-# native installer's path.
-claude="$(command -v claude || true)"
-[ -n "$claude" ] || [ ! -x "$HOME/.local/bin/claude" ] || claude="$HOME/.local/bin/claude"
 if [ -z "$claude" ]; then
     echo "install: claude not found; skipped the Claude Code mods (obsidian-links, vault-link-check)." >&2
-    exit 0
+else
+    for dir in "$HOME/.claude" "$HOME"/.claude-*; do
+        [ "$dir" = "$HOME/.claude" ] || [ -d "$dir/plugins" ] || continue
+        cc() { CLAUDE_CONFIG_DIR="$dir" "$claude" "$@"; }
+        cc plugin marketplace list 2>/dev/null | grep -q sb-workflow || cc plugin marketplace add "$here"
+        cc plugin install obsidian-links@sb-workflow
+        cc plugin install vault-link-check@sb-workflow
+        for m in $extra; do cc plugin install "$m@sb-workflow"; done
+    done
 fi
-for dir in "$HOME/.claude" "$HOME"/.claude-*; do
-    [ "$dir" = "$HOME/.claude" ] || [ -d "$dir/plugins" ] || continue
-    cc() { CLAUDE_CONFIG_DIR="$dir" "$claude" "$@"; }
-    cc plugin marketplace list 2>/dev/null | grep -q sb-workflow || cc plugin marketplace add "$here"
-    cc plugin install obsidian-links@sb-workflow
-    cc plugin install vault-link-check@sb-workflow
-    for m in $extra; do cc plugin install "$m@sb-workflow"; done
-done
+
+# The short name works only once ~/.local/bin is on PATH; until then, print the whole path.
+landfall=landfall
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) landfall="~/.local/bin/landfall" ;; esac
+echo
+echo "Done. Three commands to try next:"
+echo "  $landfall map maps    # the maps in your vault"
+echo "  $landfall hub serve   # the board, at http://127.0.0.1:8765"
+if [ -n "$claude" ]; then
+    echo "  claude \"/landfall chart <what you want to build>\"   # plans it as a map of tickets"
+else
+    echo "  $here/install.sh      # again, once Claude Code is installed, for its mods"
+fi

@@ -54,7 +54,7 @@ ALWAYS = "agents_page typed"  # the layout page's section names, and the types a
 # (python3 tests/run_parallel.py --times t.tsv <files>); a script left out runs the whole suite.
 REACHES = {
     "bin/landfall": "landfall",
-    "install.sh": "landfall chat_guard",
+    "install.sh": "install landfall chat_guard",
     "skills/landfall": "landfall",
     "skills/sb/scripts/hub_agents.py": "hub_models hub_drivers harness_cost start_crash hub_relay",
     "skills/sb/scripts/hub_base.py": "contract_keys hub_log hub_pacing ticket_list_cache",
