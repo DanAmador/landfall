@@ -269,6 +269,11 @@ def flagged(i):
     return i.get("state") == "landed" and bool(i.get("flagged"))
 
 
+def judged(i):
+    """Queue item `i` landed and its review is over: marked down, or only its close timed out. No review takes it."""
+    return bool(i.get("unclosed")) or flagged(i)
+
+
 def frees_on_landing(t):
     """True when ticket row `t` landing frees what waits on it before its review: built work is on the branch. A
     research or gate ticket's finding counts only once it is judged. No row (no longer open): True."""

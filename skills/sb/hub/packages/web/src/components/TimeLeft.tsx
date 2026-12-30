@@ -9,7 +9,7 @@ import { hm, itemTitle, plural, timeLeft } from "@/lib/board.ts";
 import { setLink } from "@/lib/link.ts";
 import { long } from "@/lib/now.ts";
 import type { Plan, PlanRow } from "@/lib/plan.ts";
-import { itemStatus } from "@/lib/status.ts";
+import { forReview, itemStatus } from "@/lib/status.ts";
 import { cn } from "@/lib/utils";
 import { useBoard } from "./context.tsx";
 
@@ -41,7 +41,7 @@ export function TimeLeft({ plan, onPick }: { plan: Plan; onPick: () => void }): 
   const titles = new Map(state.queue.items.map((i) => [i.key, itemTitle(i, ix.byKey.get(i.key))]));
   const titleOf = (key: string): string => titles.get(key) ?? ix.byKey.get(key)?.title ?? key.replace(/#(\d+)$/, " ticket $1");
   const span = Math.max(1, plan.end - now);
-  const reviews = state.queue.items.filter((i) => i.state === "landed" || i.state === "review").length;
+  const reviews = state.queue.items.filter((i) => (i.state === "landed" && !forReview(i)) || i.state === "review").length;
   const guesses = plan.rows.filter((r) => r.basis === "guess").length;
   const when = (r: PlanRow): string => {
     if (r.running) return `${itemStatus(r.item).words} · ${long(now - r.start)} so far`;

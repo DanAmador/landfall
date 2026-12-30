@@ -3102,14 +3102,14 @@ class Supervisor:
         groups: dict[str, list[Item]] = {}
         ready: dict[str, list[Item]] = {}
         busy: dict[str, dict[str, int]] = {}
-        unclosed: list[Item] = []  # judged already: they go along to be ended once closed, and make nothing due
+        judged: list[Item] = []  # unclosed or marked down: they go along to be ended once closed, and make nothing due
         for i in items:
             name = sbqueue.feature_of(rows.get(i["key"]))
             if i["state"] in ("landed", "review"):
                 if i["key"] in covered or i.get("done_when_changed"):
                     continue
-                if i.get("unclosed"):
-                    unclosed.append(i)
+                if sbqueue.judged(i):
+                    judged.append(i)
                 elif name is None:
                     groups[i["key"]] = [i]
                 else:
@@ -3136,9 +3136,9 @@ class Supervisor:
                or any(not left(i) or i["key"] in asked for i in g)]
         running = m in self.reviews
         if not running and due:
-            groups[m] = min(due, key=lambda g: (left(g[0]), since(g))) + unclosed
-        elif not running and unclosed and not busy:
-            groups[m] = unclosed
+            groups[m] = min(due, key=lambda g: (left(g[0]), since(g))) + judged
+        elif not running and judged and not busy:
+            groups[m] = judged
         taken = {i["key"] for i in groups.get(m, ())}
         holds = {i["key"]: {"feature": name, **({"reviewing": True} if running else busy.get(name, {}))}
                  for name, g in ready.items() for i in g if i["state"] == "landed" and i["key"] not in taken}
@@ -3184,7 +3184,7 @@ class Supervisor:
             # an unclosed ticket is judged already (only its close is left): it stays in its map's group, which ends it
             # once it is closed, but it never makes the group due
             # (so is one the review marked down: only the owner's close is left)
-            new = {m: [i for i in g if not i.get("unclosed") and not sbqueue.flagged(i)] for m, g in groups.items()}
+            new = {m: [i for i in g if not sbqueue.judged(i)] for m, g in groups.items()}
             groups = {m: g for m, g in groups.items() if m not in self.reviews and (
                 now or m not in busy or len(new[m]) >= hub_base.REVIEW_AFTER_TICKETS
                 or t - min((i.get("landed_at") or t for i in new[m]), default=t) >= hub_base.REVIEW_AFTER
@@ -3206,6 +3206,8 @@ class Supervisor:
             holds.update(waits)
         for m in [m for m in self.counter_waits if m not in groups]:  # its review started, or its map is busy again
             del self.counter_waits[m]
+        # a group of judged tickets alone only waits for their close: the cached list, read again every pass, shows it
+        groups = {m: g for m, g in groups.items() if not all(sbqueue.judged(i) and i["key"] in types for i in g)}
         started = []
         rows = self.hub._fresh_tickets() if groups else None
         if rows is None:
@@ -3221,12 +3223,12 @@ class Supervisor:
             for item in group:
                 row = by.get(item["key"])
                 if row is None:
-                    if item.get("unclosed") or sbqueue.flagged(item):  # closed since: by hand, or by the late resolve
+                    if sbqueue.judged(item):  # closed since: by hand, or by the late resolve
                         self._end(item["key"], "done", note="landed, and its ticket is closed now")
                     else:
                         self._end(item["key"], "skipped", note="no longer open: it was resolved or dropped before its review")
                     continue
-                if item.get("unclosed") or sbqueue.flagged(item):  # judged already: it waits for its close alone
+                if sbqueue.judged(item):  # judged already: it waits for its close alone
                     continue
                 change = hub_base.done_when_change(item.get("done_when_lock"), row.get("done_when"), self.hub.now())
                 if change:  # ticket 268: the review never reads a list its run was not handed; it waits for the owner

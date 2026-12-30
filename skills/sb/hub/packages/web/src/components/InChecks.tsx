@@ -8,6 +8,7 @@ import type { QueueItem } from "@sb-hub/contract";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { itemMapKey, mapTitle, plural } from "@/lib/board.ts";
+import { forReview } from "@/lib/status.ts";
 import { Fold, SectionTitle } from "./bits.tsx";
 import { useBoard } from "./context.tsx";
 import { CheckLine, inChecks } from "./NowRunning.tsx";
@@ -55,7 +56,7 @@ export function InChecks(): React.JSX.Element | null {
 /** What workers finished and nothing has closed yet: the button is there only while something is in its checks or waits for a review. */
 export function InChecksButton(): React.JSX.Element | null {
   const { state, scope } = useBoard();
-  const landed = state.queue.night === null ? 0 : state.queue.items.filter((i) => i.kind === "ticket" && i.state === "landed").length;
+  const landed = state.queue.night === null ? 0 : state.queue.items.filter((i) => i.kind === "ticket" && i.state === "landed" && !forReview(i)).length;
   if (landed === 0 && inChecks(state, scope).length === 0) return null;
   return (
     <Popover>

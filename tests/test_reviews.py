@@ -29,6 +29,7 @@ import sbqueue
 
 MAP = "repo/stack"
 FIXTURES = Path(__file__).parent / "fixtures" / "reviews"
+RECORDED_PARTLY = Path(__file__).parents[1] / "skills/sb/hub/packages/contract/fixtures/run-ticket/judged-partly.json"
 FAKE_GH = r'''#!/usr/bin/env python3
 import json, os, sys
 a = sys.argv[1:]
@@ -393,6 +394,26 @@ class FeatureReviewTest(ReviewUnitCase):
         self.assertEqual(self.look(), [])
         self.landed(ONE, 3)
         self.assertEqual(self.look(), [self.keys(3)])
+
+    def test_a_marked_down_ticket_is_never_waited_on_or_reviewed_again_and_ends_once_closed(self):
+        res = json.loads(RECORDED_PARTLY.read_text())  # what the hub's own judging returned for a `partly`
+        self.landed(ONE, 1, 6)  # one of a feature, one judged alone
+        for key in self.keys(1, 6):
+            self.sup._apply(self.item(key), {**res, "key": key})
+            self.assertTrue(sbqueue.flagged(self.item(key)))
+        reads = []
+        self.hub._fetch = lambda run=None: (reads.append(1), self.rows)[1]
+        self.assertEqual([self.look() for _ in range(3)], [[]] * 3)
+        self.add(ONE + "#2", "running")  # a mate at work: the marked-down one waits for no review of it
+        self.assertEqual((self.look(), self.hold(1), self.hold(6)), ([], None, None))
+        self.assertEqual(reads, [])  # and its waiting reads no ticket list
+        self.sup._update(ONE + "#2", state="landed", landed_at=self.clock.t, commit="c" * 40, checked="")
+        self.assertEqual(self.look(), [self.keys(2)])
+        self.end_review()
+        self.rows = [r for r in self.rows if sbqueue.key(r) not in self.keys(1, 6)]  # the owner closed both
+        self.hub.tickets(fresh=True)  # as the pass's first step does
+        self.assertEqual(self.look(), [])
+        self.assertEqual([self.state_of(k) for k in self.keys(1, 6)], ["done"] * 2)
 
     def test_clearing_the_setting_returns_the_map_to_todays_rules(self):
         self.landed(ONE, 1, 4)

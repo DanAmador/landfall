@@ -1,18 +1,24 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { addLinks } from "@sb-hub/contract";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { addLinks, type LinkContext } from "@sb-hub/contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLink } from "@/lib/link.ts";
 import { Board } from "./Board.tsx";
 
-/** The contract's state fixture with `landed` of its queued tickets finished and not yet reviewed. */
-const stateWith = (landed: number): unknown => {
+const raw = (name: string): unknown => JSON.parse(readFileSync(join(import.meta.dirname, "../../../contract/fixtures", name), "utf8"));
+const bare: LinkContext = { exists: () => false, real: (p) => p, findTicket: () => null, runs: {} };
+/** The ticket a real run of the hub recorded as marked down by its review: landed, flagged, waiting for the owner's close. */
+const markedDown = (raw("night/state.json") as { queue: { items: { kind: string; state: string; flagged?: boolean }[] } }).queue.items.filter((i) => i.flagged === true);
+
+/** The contract's state fixture with `landed` of its queued tickets finished and not yet reviewed, and `more` items. */
+const stateWith = (landed: number, more: typeof markedDown = []): unknown => {
   const fx = JSON.parse(readFileSync(join(import.meta.dirname, "../../../contract/fixtures/state.json"), "utf8")) as { route: string; body: { queue: { items: { kind: string; state: string }[] } } };
   let n = 0;
   for (const i of fx.body.queue.items) if (i.kind === "ticket" && n < landed && ++n) i.state = "landed";
-  return addLinks(fx.route as "GET /api/state", fx.body, { exists: () => false, real: (p) => p, findTicket: () => null, runs: {} });
+  fx.body.queue.items.push(...more);
+  return addLinks(fx.route as "GET /api/state", fx.body, bare);
 };
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const fixture = (name: string): unknown => (JSON.parse(readFileSync(join(import.meta.dirname, "../../../contract/fixtures", name), "utf8")) as { body: unknown }).body;
@@ -25,13 +31,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const app = (landed: number, posts: string[] = [], rt: "maps" | "flow" = "maps"): void => {
+const app = (landed: number, posts: string[] = [], rt: "maps" | "flow" = "maps", more: typeof markedDown = []): void => {
   vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => {
     if (init?.method === "POST") {
       posts.push(input);
       return Promise.resolve(json({ ...(fixture("review-now.json") as object), started: ["repo/one", "repo/two"] }));
     }
-    return Promise.resolve(input.startsWith("/api/state") ? json(stateWith(landed)) : json({ ok: false }, 404));
+    return Promise.resolve(input.startsWith("/api/state") ? json(stateWith(landed, more)) : more.length > 0 && input.startsWith("/api/tickets") ? json(addLinks("GET /api/tickets", fixture("tickets.json"), bare)) : json({ ok: false }, 404));
   }));
   // the button drops down from Home's tabs, so every tab has it
   setLink({ view: "home", rt });
@@ -64,6 +70,23 @@ describe("the Review finished now button", () => {
     await screen.findByTestId("run-head");
     expect(screen.queryByRole("button", { name: /to review$/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Review .*finished now$/ })).toBeNull();
+  });
+
+  it("leaves out a ticket its review marked down: no button for it alone, and not in the count beside others", async () => {
+    expect(markedDown).toHaveLength(1);
+    app(0, [], "maps", markedDown);
+    await screen.findByTestId("run-head");
+    expect(screen.queryByRole("button", { name: /to review$|^In checks$/ })).toBeNull();
+    cleanup();
+    app(2, [], "maps", markedDown);
+    await openReview(2);
+    await screen.findByRole("button", { name: "Review 2 finished now" });
+  });
+
+  it("the time left does not call a marked-down ticket in review", async () => {
+    app(1, [], "maps", markedDown);
+    fireEvent.click(await screen.findByTestId("time-left"));
+    expect((await screen.findByTestId("time-basis")).textContent).toContain("1 more task built and in review");
   });
 
   it("posts to /api/review/now and shows the maps it started", async () => {
