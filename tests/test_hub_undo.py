@@ -242,8 +242,9 @@ class UndoFailsTest(RunnerCase):
             self.assertTrue(lock.exists())
             lock.unlink()  # the other git ended
             start = time.time()
-            self.until(lambda: not self.hub.state()["queue"].get("undo_failed") or None, timeout=hub_git.LOCK_POLL + 8)
-            self.assertLess(time.time() - start, hub_git.LOCK_POLL + 8)
+            # under the real poll of 60 s: the retry came from the 2 s one; the rest is room for a loaded machine
+            self.until(lambda: not self.hub.state()["queue"].get("undo_failed") or None, timeout=hub_git.LOCK_POLL + 40)
+            self.assertLess(time.time() - start, hub_git.LOCK_POLL + 40)
             self.assertGreaterEqual(len(calls), 2)
             self.assertTrue(sbhub.main_backed_out({"repo": str(self.repo), "before": calls[0][1], "sha": calls[0][2]}))
             self.assertNotIn("undo_failed", self.hub.state()["queue"])
