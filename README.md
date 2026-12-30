@@ -32,7 +32,7 @@ You need `git`, Python 3.11 or newer, [Claude Code](https://claude.com/claude-co
 [Obsidian](https://obsidian.md) vault. The hub also needs Node and `pnpm`.
 
 ```bash
-git clone https://github.com/DanAmador/SB.git landfall
+git clone https://github.com/DanAmador/landfall.git
 cd landfall
 ./install.sh
 ```
