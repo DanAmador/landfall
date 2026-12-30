@@ -12,8 +12,8 @@ MADE_UP = frozenset({
     "me", "sam", "x", "someone",
     "bokken",  # Unity's own build machine, in the stack traces of every Editor log
 })
-# The name after a home folder root: /Users/n, /home/n, C:\Users\n (backslashes doubled in JSON too), %2FUsers%2Fn, and
-# the folder name Claude makes of a path, -Users-n-. A lower-case `home` counts only where a path starts, so a
+# The name after a home folder root: /Users/x, /home/x, C:\Users\x (backslashes doubled in JSON too), %2FUsers%2Fx, and
+# the folder name Claude makes of a path, -Users-x-.A lower-case `home` counts only where a path starts, so a
 # source folder of that name (src/home/card.tsx) is not one.
 HOME = re.compile(r"(?:(?:/|%2F|\\+)Users(?:/|%2F|\\+)"
                   r"|(?<![\w.-])(?:/|%2F)home(?:/|%2F)"
