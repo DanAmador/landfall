@@ -27,7 +27,7 @@ describe("layoutRoute", () => {
     expect(l.frames.map((f) => f.title).sort()).toEqual(["four", "three"]);
     expect(new Set(l.frames.map((f) => f.hue)).size).toBe(2);
     const goal = l.boxes.find((b) => b.goal);
-    expect(goal?.id).toBe("repo/four#9");
+    expect(goal?.id).toBe(recorded.goal);
     expect(Math.max(...l.boxes.map((b) => b.y))).toBe(goal?.y);
   });
 
@@ -54,7 +54,7 @@ describe("layoutRoute", () => {
 
 describe("routeState", () => {
   it("colours the hub's own nodes by what runs or waits for them", () => {
-    expect(recorded.waves.flat().map((n) => [n.key, routeState(n, true).state])).toEqual([["repo/three#10", "queued"], ["repo/four#11", "running"], ["repo/four#9", "can run"]]);
+    expect(recorded.waves.flat().map((n) => [n.title, routeState(n, true).state])).toEqual([["Queued", "queued"], ["Running", "running"], ["Goal", "can run"]]);
   });
 });
 

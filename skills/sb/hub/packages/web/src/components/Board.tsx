@@ -6,7 +6,7 @@ import type { RouteBody, State } from "@sb-hub/contract";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { sidebarTree } from "@/lib/sidebar.ts";
-import { itemProject, plural, projOf, queueView, scopeWaits, splitAgents, ticketIndex, waitsFor, withBlockers, withCleared } from "@/lib/board.ts";
+import { itemProject, plural, projOf, queueView, scopeWaits, splitAgents, ticketIndex, tkey, waitsFor, withBlockers, withCleared } from "@/lib/board.ts";
 import { resetAt } from "@/lib/pace.ts";
 import { READONLY } from "@/lib/api.ts";
 import { useCleared, useHubState, useTickets, useWrites, type Outcome } from "@/lib/hub.ts";
@@ -97,7 +97,7 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
   const alerts = waits.count;
   const low = warning(state);
   // the projects with something waiting, counted before the page is narrowed, for the To do tab's project chips
-  const waitProjects = tally([...allWaits.failed, ...allWaits.done].map((i) => itemProject(i, ix.byKey.get(i.key))).concat(allWaits.tickets.map((t) => projOf(t.map))));
+  const waitProjects = tally([...allWaits.failed, ...allWaits.done].map((i) => itemProject(i, ix.byKey.get(i.key))).concat([...new Map([...allWaits.tickets, ...allWaits.talk].map((t) => [tkey(t), t])).values()].map((t) => projOf(t.map))));
 
   const queueWrite: BoardData["queueWrite"] = async (route, body, done, opts) => {
     setBusy(true);
