@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+import { flowOf, flowSvg } from '../hooks/flow'
 import { hm } from '../hooks/register'
 
 const PANE = {
@@ -77,13 +78,18 @@ test('the board shows the night on the phone, and a press answers a question', a
   expect(said.text).toContain('✗ Ropes hold: no commit after abc')
 
   const ui = await $.ui.mount({ ...PANE, surface: 'mobile' })
-  expect((await ui.find({ type: 'Text', text: /1 running · 3 queued · today 1 done, 2 fell short/ }))?.text).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /Blast knife explodes once/ })).toBeDefined()
+  // the night is a picture on the phone; its words are for a reader that cannot see it
+  const drawn = await ui.find({ type: 'Svg' })
+  expect(String(drawn?.props.alt)).toBe('2 queued, 1 working, 0 in checks, 0 waiting to land, 1 done. A: Blast knife explodes once')
+  expect(String(drawn?.props.source)).toContain('<title>Next one: queued</title>')
   expect(await ui.find({ type: 'Text', text: /Where do the sounds come from/ })).toBeDefined()
   // an answered question, a run already seen and a run skipped for a closed ticket are left out
   expect(await ui.find({ type: 'Text', text: /Already answered/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /Already seen/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /Merged away/ })).toBeUndefined()
+  // the stopped runs are one button until asked for
+  expect(await ui.find({ type: 'Text', text: /Failed, not looked at/ })).toBeUndefined()
+  await ui.press({ key: 'stopped' })
   expect(await ui.find({ type: 'Text', text: /Failed, not looked at \(1\)/ })).toBeDefined()
 
   await ui.press({ key: 'q1:A sound pack' })
@@ -205,7 +211,8 @@ test('the board opens by itself on a screen, and refreshes on a timer; a headles
   expect(opens).toBe(1)
   expect(reads).toBe(2)
 
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // the terminal draws no picture: it keeps the lists
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /1 running · 1 built, waiting to land · 2 queued/ })).toBeDefined()
   // a worker that ended has no forecast end
   expect((await ui.find({ type: 'Text', text: /^In its checks/ }))?.text).toBe('In its checks checking · 10 min')
@@ -228,4 +235,25 @@ test('a pane the person closed stays shut when another screen joins', async ($, 
   await $.session.attach({ surface: 'mobile', clientId: 'p2' })
   await clock.advance(60_000)
   expect(opens).toBe(0)
+})
+
+test('the picture draws a track per map, work first, names what holds a map, and escapes titles', () => {
+  const items = [
+    { key: 'p/held-map#1', state: 'queued', waits: { with: 'p/one-push#2', text: 'comes after it' } },
+    { key: 'p/one-push#2', state: 'recheck' },
+    { key: 'p/one-push#3', state: 'running', started: NOW - 1500 },
+    { key: 'job:x', kind: 'job', state: 'queued' },
+  ]
+  const f = flowOf(items, new Map([['p/one-push', 4]]), key => `<${key}> & "co"`, NOW)
+  expect(f.counts).toEqual({ queued: 1, work: 1, check: 0, wait: 1 })
+  expect(f.tracks.map(t => [t.map, t.done, t.heldBy, t.mins])).toEqual([['p/one-push', 4, '', 25], ['p/held-map', 0, 'p/one-push', 0]])
+  const svg = flowSvg(f, 4, false, 360)
+  expect(svg).toContain('Waits for One push')
+  expect(svg).toContain('&lt;p/one-push#3&gt; &amp; &quot;co&quot;: working')
+  expect(svg).not.toContain('<p/')
+  // a long queue stays inside the picture and under the engine's limit
+  const many = Array.from({ length: 400 }, (_, k) => ({ key: `p/m${String(k % 40)}#${String(k)}`, state: 'queued' }))
+  const big = flowSvg(flowOf(many, new Map(), key => key.repeat(12), NOW), 0, false, 360)
+  expect(big.length).toBeLessThan(131072)
+  expect(big).toContain('24 more maps')
 })

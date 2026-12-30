@@ -11,6 +11,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Ask, Board, Row } from '../types'
+import { flowAlt, flowOf, flowSvg } from './flow'
 
 const HUB = 'http://127.0.0.1:8765'
 const PANE = 'hub-board'
@@ -18,11 +19,13 @@ const EVERY_MS = 60_000
 /** Ticket titles change slowly and their list is large: read again every this many reads of the board. */
 const LEARN_EVERY = 10
 
-const EMPTY: Board = { at: 0, error: '', paused: false, running: [], waiting: [], upcoming: [], history: [], recent: [], landed: 0, next: 0, done: 0, today: 0, short: 0, failed: [], questions: [] }
+const EMPTY: Board = { at: 0, error: '', paused: false, flow: { counts: { queued: 0, work: 0, check: 0, wait: 0 }, tracks: [] }, running: [], waiting: [], upcoming: [], history: [], recent: [], landed: 0, next: 0, done: 0, today: 0, short: 0, failed: [], questions: [] }
 // Change the tag when Board's fields change: it declines what an earlier version stored.
-const board = atom({ plugin: 'hub-board', key: 'board' } as const, EMPTY, { shape: 'board-6' })
+const board = atom({ plugin: 'hub-board', key: 'board' } as const, EMPTY, { shape: 'board-7' })
 // The person closed the pane by hand: it stays closed until /sboard.
 const closed = atom({ plugin: 'hub-board', key: 'closed' } as const, false)
+// The stopped runs are listed under the picture: off until asked for.
+const stopped = atom({ plugin: 'hub-board', key: 'stopped' } as const, false)
 // The landed runs whose pictures were sent this session (`<key>@<landed time>`), so each is sent once.
 const sent = atom({ plugin: 'hub-board', key: 'sent' } as const, [] as string[], { shape: 'sent-2' })
 /** Runs whose pictures one `/sboard` sends, and pictures per run. */
@@ -43,7 +46,7 @@ type Item = {
   verdict?: string | null
   run?: string | null
   spend?: { run_minutes?: number | null } | null
-  waits?: { text?: string | null } | null
+  waits?: { text?: string | null; with?: string | null } | null
 }
 /** What the queue does not carry for a ticket not started yet: its title, tier and repo, from /api/tickets. */
 type Info = { title: string; tier: string; repo: string }
@@ -148,6 +151,11 @@ export function summarize(s: HubState, info: ReadonlyMap<string, Info> = new Map
   const from = dayStart(s.now)
   // from the state itself: the hub's run list is too slow to ask on a timer
   const today = [...items, ...(s.queue.cleared ?? [])].filter(i => i.kind !== 'job' && (i.ended ?? 0) >= from)
+  const doneBy = new Map<string, number>()
+  for (const i of items) {
+    const map = i.key.split('#')[0] ?? i.key
+    if (i.state === 'done' && i.kind !== 'job' && (s.queue.night == null || i.night === s.queue.night)) doneBy.set(map, (doneBy.get(map) ?? 0) + 1)
+  }
   const seenKey = (i: Item): string => `${i.key}@${String(i.ended ?? 0)}`
   const running: Row[] = items
     .filter(i => AT_WORK.has(i.state))
@@ -178,6 +186,7 @@ export function summarize(s: HubState, info: ReadonlyMap<string, Info> = new Map
     at: s.now,
     error: '',
     paused: s.queue.paused === true,
+    flow: flowOf(items, doneBy, key => titles.get(key) ?? key, s.now),
     running,
     waiting,
     upcoming,
@@ -370,10 +379,21 @@ export const register: Register = on => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const b = await read($, board)
     const ago = b.at === 0 ? 'not read yet' : `read ${new Date(b.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    // the picture, where the surface draws one (every app; the terminal keeps the lists)
+    const picture = () => {
+      if (e.surface === 'terminal') return null
+      const { Svg } = $.ui.resolve(e)
+      const width = Math.min(520, Math.max(320, Math.round((e.props.bodyColumns || 50) * 7.5)))
+      return <Svg source={flowSvg(b.flow, b.done, b.paused, width)} alt={flowAlt(b.flow, b.done, b.paused)} isInteractive />
+    }
+    const lists = e.surface === 'terminal'
+    const showStopped = await read($, stopped)
     return (
       <Box flexDirection="column" gap={1}>
+        {e.surface !== 'terminal' && b.at > 0 && picture()}
+
         <Box flexDirection="column">
-          <Text bold>{headline(b)}</Text>
+          {(e.surface === 'terminal' || b.at === 0) && <Text bold>{headline(b)}</Text>}
           <Text dimColor>{ago}</Text>
           {b.error !== '' && <Text color="red">{b.error}</Text>}
         </Box>
@@ -395,7 +415,7 @@ export const register: Register = on => {
           </Box>
         )}
 
-        <Box flexDirection="column">
+        {lists && <Box flexDirection="column">
           <Text bold>At work</Text>
           {b.running.length === 0 && <Text dimColor>Nothing runs.</Text>}
           {b.running.map(r => (
@@ -403,9 +423,9 @@ export const register: Register = on => {
               {r.title} <Text dimColor>{r.detail}</Text>
             </Text>
           ))}
-        </Box>
+        </Box>}
 
-        {b.waiting.length > 0 && (
+        {lists && b.waiting.length > 0 && (
           <Box flexDirection="column">
             <Text bold>Built, waiting to land ({b.waiting.length})</Text>
             {b.waiting.slice(0, 3).map(r => (
@@ -417,7 +437,7 @@ export const register: Register = on => {
           </Box>
         )}
 
-        {b.upcoming.length > 0 && (
+        {lists && b.upcoming.length > 0 && (
           <Box flexDirection="column">
             <Text bold>Queued ({b.next})</Text>
             {b.upcoming.map(r => (
@@ -439,7 +459,10 @@ export const register: Register = on => {
           </Box>
         )}
 
-        {b.failed.length > 0 && (
+        {!lists && b.failed.length > 0 && (
+          <Button key="stopped" label={showStopped ? 'Hide stopped' : `${String(b.failed.length)} stopped`} onPress={() => update($, stopped, v => !v)} />
+        )}
+        {(lists || showStopped) && b.failed.length > 0 && (
           <Box flexDirection="column">
             <Text bold>Failed, not looked at ({b.failed.length})</Text>
             {b.failed.slice(0, 10).map(r => (

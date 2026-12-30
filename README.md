@@ -143,8 +143,8 @@ follows the bad one. Both are read from `mods/` in place: edit them, then `/relo
 `sbhub` is an optional local page showing every sb session, its workers, the run's progress, and
 the questions waiting on you. Install its hooks with `./install.sh --hub` (the `hub-report` mod:
 each Claude Code session reports with no command; and the `hub-board` mod: a live pane that opens by
-itself in every session with a screen, showing what runs, what waits to land, the next tickets, the
-questions with answer buttons and the failed runs; closed by hand, it stays closed in that session.
+itself in every session with a screen, drawn as a picture (tickets per stage, a track per map with a stop
+per ticket), with the questions' answer buttons and the stopped runs; closed by hand, it stays closed in that session.
 `/sboard [n]` opens it again and puts the same in a few chat lines, phone included, with the next n
 tickets (5) and their start time and model; no model turn),
 then start it:
