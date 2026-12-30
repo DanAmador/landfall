@@ -2,7 +2,9 @@
  * hub-board: `/sboard` opens the sb hub's night in a pane: what runs, what is queued, the questions waiting (answer
  * with one press) and the failed runs not looked at (Seen with one press). A pane is drawn by the app, the phone's
  * Mods sheet included, and never goes to the model. It is always on: it opens by itself in every session a person
- * has on a screen and reads the hub on 127.0.0.1:8765 once a minute; closed by hand, it stays closed in that session
+ * has on a screen and is live: it looks every second whether the hub's saved state (state.json) changed and redraws from
+ * that file, which costs the hub nothing, and asks the hub itself (127.0.0.1:8765) once a minute for the rest. On the desktop
+ * a pointer on an icon or a ticket shows what it is. Closed by hand, it stays closed in that session
  * until `/sboard`. A headless run (a hub worker) opens nothing and reads nothing. `/sboard 10` lists the next 10 tickets (5 by default) with when each should start and its model;
  * `/sboard -10` lists the last 10 that landed instead. Each `/sboard` also sends the pictures and clips of up to 3
  * landed runs not sent yet, newest first, as file cards (they reach the phone too).
@@ -11,11 +13,14 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Ask, Board, Row } from '../types'
-import { flowAlt, flowOf, flowSvg } from './flow'
+import { drawFlow, flowAlt, flowOf } from './flow'
+import type { Band } from './flow'
 
 const HUB = 'http://127.0.0.1:8765'
 const PANE = 'hub-board'
 const EVERY_MS = 60_000
+/** How often it looks whether the hub's state file changed. */
+const LOOK_MS = 1000
 /** Ticket titles change slowly and their list is large: read again every this many reads of the board. */
 const LEARN_EVERY = 10
 
@@ -227,7 +232,7 @@ let shown = false
 /** How many queued tickets to list (`/sboard <n>`), and how many landed ones (`/sboard -<n>`): one of them is 0. */
 let count = 5
 let back = 0
-/** Titles, tiers and repos of open tickets, read on `/sboard` and Refresh (the queue lacks them before a start). */
+/** Titles, tiers and repos of open tickets, read on `/sboard` and every ten minutes (the queue lacks them before a start). */
 let info = new Map<string, Info>()
 
 /** Reads the open tickets for what the queue does not say about them; a failed read keeps the last. */
@@ -259,13 +264,45 @@ export function digest(b: Board): string {
   return lines.join('\n')
 }
 
+/** What the hub adds to an item that its file lacks for a finished one, from the last full read. */
+let extras = new Map<string, Item>()
+/** The state file's time and size when it was last read. */
+let mark = ''
+
+/** Stores a board when it says something new: the same board again would only restart the picture's pulse. */
+async function show($: EngineInterface, b: Board): Promise<void> {
+  // a question's time left is shown in minutes
+  const said = (x: Board): string => JSON.stringify({ ...x, at: 0, questions: x.questions.map(q => ({ ...q, left: mins(q.left) })) })
+  if (said(await read($, board)) !== said(b)) await update($, board, () => b)
+}
+
+/** Redraws from the hub's own state file when it changed; with no such file here, the read of the hub each minute stays. */
+async function look($: EngineInterface): Promise<void> {
+  try {
+    const path = `${(await $.env.get('SB_HUB_HOME')) ?? `${(await $.env.get('HOME')) ?? ''}/.sb-hub`}/state.json`
+    const { mtimeMs, size } = await $.fs.stat(path)
+    const now = `${String(mtimeMs)}:${String(size)}`
+    if (now === mark) return
+    const s = JSON.parse(await $.fs.read(path)) as HubState
+    mark = now
+    const items = s.queue.items.map(i => {
+      const x = extras.get(i.key)
+      return x === undefined ? i : { ...i, model: i.model ?? x.model, repo: i.repo ?? x.repo, run: i.run ?? x.run, verdict: i.verdict ?? x.verdict, spend: i.spend ?? x.spend }
+    })
+    await show($, summarize({ ...s, now: Date.now() / 1000, queue: { ...s.queue, items } }, info, count, back))
+  } catch {
+    // no file, or caught half written: the next look or the minute's read has it
+  }
+}
+
 /** Reads the hub and stores the board; a failed read keeps the last board and says why. */
 async function pull($: EngineInterface): Promise<void> {
   try {
     const r = await $.http.fetch(`${HUB}/api/state`)
     if (!r.ok) throw new Error(`the hub answered ${String(r.status)}`)
-    const b = summarize(JSON.parse(r.text) as HubState, info, count, back)
-    await update($, board, () => b)
+    const s = JSON.parse(r.text) as HubState
+    extras = new Map(s.queue.items.map(i => [i.key, i]))
+    await show($, summarize(s, info, count, back))
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err)
     await update($, board, b => ({ ...b, error: `cannot reach the hub: ${why}` }))
@@ -315,18 +352,27 @@ async function post($: EngineInterface, path: string, body: object): Promise<voi
   await pull($)
 }
 
-/** Reads the board now, then once a minute while a screen is attached and the pane is not closed. */
+/** Reads the board now, then keeps it live while a screen is attached and the pane is not closed. */
 async function watch($: EngineInterface): Promise<void> {
   await learn($)
   await pull($)
   if (polling) return
   polling = true
-  let reads = 0
-  $.clock.every(EVERY_MS, async () => {
-    if ((await read($, closed)) || (await $.session.surfaces()).length === 0) return
-    reads += 1
-    if (reads % LEARN_EVERY === 0) await learn($)
-    await pull($)
+  let looks = 0
+  let busy = false
+  $.clock.every(LOOK_MS, async () => {
+    looks += 1
+    const full = looks % (EVERY_MS / LOOK_MS) === 0
+    if (busy && !full) return
+    busy = true
+    try {
+      if ((await read($, closed)) || (await $.session.surfaces()).length === 0) return
+      if (!full) return await look($)
+      if (looks % ((EVERY_MS / LOOK_MS) * LEARN_EVERY) === 0) await learn($)
+      await pull($)
+    } finally {
+      busy = false
+    }
   })
 }
 
@@ -378,7 +424,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const b = await read($, board)
-    const ago = b.at === 0 ? 'not read yet' : `read ${new Date(b.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    const ago = b.at === 0 ? 'Reading the hub' : b.error !== '' ? `As of ${hm(b.at)}` : `Live, last change ${hm(b.at)}`
     // the picture, where the surface draws one (every app; the terminal keeps the lists)
     const picture = () => {
       if (e.surface === 'terminal') return null
@@ -387,7 +433,41 @@ export const register: Register = on => {
       const width = (e.props.bodyColumns || 60) * 8
       // never `isInteractive`: the app frames that at 150 px high unless told a height, and the pane's pixels are not
       // known here. A plain picture fills the pane's width and keeps its shape.
-      return <Svg source={flowSvg(b.flow, b.done, b.paused, width)} alt={flowAlt(b.flow, b.done, b.paused)} />
+      const drawn = drawFlow(b.flow, b.done, b.paused, width)
+      const svg = <Svg source={drawn.svg} alt={flowAlt(b.flow, b.done, b.paused)} />
+      // a card on hover is the desktop's: elsewhere the picture stands alone
+      if (e.surface !== 'desktop') return svg
+      // an area grows from nothing by its size, beside others that do the same: exact shares, which whole percents are not
+      const row = (band: Band, id: string) => (
+        <Box key={id} flexDirection="row" alignItems="stretch" height={0} flexGrow={band.size}>
+          {band.spots.map((s, k) => (
+            <Box key={`${id}.${String(k)}`} width={0} flexGrow={s.size}>
+              {s.tip !== undefined && (
+                <Box position="absolute" flexDirection="column" display="none" hover={{ display: 'flex' }}>
+                  {s.tip.map((line, n) => <Text key={String(n)} bold={n === 0} dimColor={n === 1}>{line}</Text>)}
+                </Box>
+              )}
+            </Box>
+          ))}
+        </Box>
+      )
+      // hover areas laid over the picture in the same proportions, so they fit whatever width it is drawn at
+      const { strip, body } = drawn
+      return (
+        <Box flexDirection="column" width="100%">
+          {svg}
+          <Box position="absolute" top={0} left={0} right={0} bottom={0} flexDirection="column">
+            {row(strip, 'stage')}
+            <Box flexDirection="row" alignItems="stretch" height={0} flexGrow={body.size}>
+              {body.columns.map((bands, c) => (
+                <Box key={`col${String(c)}`} flexDirection="column" width={0} flexGrow={1}>
+                  {bands.map((band, n) => row(band, `c${String(c)}.${String(n)}`))}
+                </Box>
+              ))}
+            </Box>
+          </Box>
+        </Box>
+      )
     }
     const lists = e.surface === 'terminal'
     const showStopped = await read($, stopped)
@@ -477,8 +557,6 @@ export const register: Register = on => {
             ))}
           </Box>
         )}
-
-        <Button key="refresh" label="Refresh" dimColor onPress={async () => { await learn($); await pull($) }} />
       </Box>
     )
   })

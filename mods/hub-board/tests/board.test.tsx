@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { flowOf, flowSvg } from '../hooks/flow'
+import { drawFlow, flowOf } from '../hooks/flow'
+const flowSvg = (...a: Parameters<typeof drawFlow>): string => drawFlow(...a).svg
 import { hm } from '../hooks/register'
 
 const PANE = {
@@ -262,4 +263,60 @@ test('the picture draws a track per map, work first, names what holds a map, and
   const big = flowSvg(flowOf(many, new Map(), key => key.repeat(12), NOW), 0, false, 360)
   expect(big.length).toBeLessThan(131072)
   expect(big).toContain('24 more maps')
+})
+
+test('the board is live: a change of the hub\'s state file shows a second later, with no request; no change draws nothing', async ($, on) => {
+  let requests = 0
+  let file = { at: 1, state: LIVE as unknown }
+  let reads = 0
+  on('command.register', () => ({ value: { command: 'sboard' } }))
+  on('session.surfaces', () => ({ value: ['desktop'] }) as never)
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/me' : undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.attach', (_, e) => ({ clientId: e.clientId }))
+  on('fs.stat', (_, e) => {
+    if (e.path !== '/me/.sb-hub/state.json') throw new Error(`asked for ${e.path}`)
+    return { value: { kind: 'file', size: 10, mtimeMs: file.at, isLink: false } } as never
+  })
+  on('fs.read', () => { reads += 1; return { value: JSON.stringify(file.state) } as never })
+  on('http.fetch', (_, e) => {
+    requests += 1
+    return { value: { status: 200, ok: true, headers: {}, text: e.url.endsWith('/api/tickets') ? '[]' : JSON.stringify(LIVE) } }
+  })
+  const clock = mock.clock(on)
+  await $.session.start({ cwd: '/', surface: null, isInteractive: false })
+  await $.session.attach({ surface: 'desktop', clientId: 'd1' })
+  await clock.advance(5_000)
+  const asked = requests
+  expect(reads).toBe(1)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(String((await ui.find({ type: 'Svg' }))?.props.alt)).toContain('0 working, 1 in checks')
+  expect(await ui.find({ type: 'Button', text: /Refresh/ })).toBeUndefined()
+  // every ticket and stage explains itself under the pointer
+  expect(await ui.find({ type: 'Text', text: /^In its checks$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Built, its checks run now$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Built, but not landed yet/ })).toBeDefined()
+
+  const [first, ...rest] = LIVE.queue.items
+  file = { at: 2, state: { ...LIVE, queue: { ...LIVE.queue, items: [{ ...first, state: 'running' }, ...rest] } } }
+  await clock.advance(1_000)
+  expect(String((await ui.find({ type: 'Svg' }))?.props.alt)).toContain('1 working, 0 in checks')
+  expect(reads).toBe(2)
+  expect(requests).toBe(asked)
+  await ui.unmount()
+})
+
+test('the hover areas cover the picture: each row fills the width, each column the height', () => {
+  const items = Array.from({ length: 60 }, (_, k) => ({ key: `p/m${String(k % 5)}#${String(k)}`, state: k % 7 === 0 ? 'running' : 'queued', started: NOW - 600 }))
+  const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.001
+  for (const px of [300, 560, 1000]) {
+    const { strip, body, svg } = drawFlow(flowOf(items, new Map([['p/m1', 12]]), key => key, NOW), 12, false, px)
+    const [, w, h] = /viewBox="0 0 (\d+) (\d+)"/.exec(svg) ?? []
+    expect(near(strip.size + body.size, Number(h))).toBe(true)
+    for (const bands of body.columns) {
+      expect(near(bands.reduce((n, b) => n + b.size, 0), body.size)).toBe(true)
+      for (const b of bands.filter(x => x.spots.length > 0)) expect(near(b.spots.reduce((n, s) => n + s.size, 0), Number(w) / body.columns.length)).toBe(true)
+    }
+  }
 })

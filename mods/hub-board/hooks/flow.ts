@@ -92,8 +92,44 @@ const NAME_W = 116
 const stopIcon: Readonly<Record<Exclude<StopState, 'queued'>, IconName>> = { work: 'robot', check: 'checks', wait: 'hourglass' }
 const stateWord: Readonly<Record<StopState, string>> = { work: 'working', check: 'in checks', wait: 'built, waiting to land', queued: 'queued' }
 
-/** One map's track, its top at `y`: its name, then done pill, stops and what is left; returns its markup and height. */
-function track(t: Track, y: number, w: number): { svg: string; h: number } {
+/** A hover area on the picture: a share of its row, with the words it shows, or none. */
+export type Spot = { size: number; tip?: readonly string[] }
+/** One row of hover areas, `size` units high. */
+export type Band = { size: number; spots: Spot[] }
+/** The picture with where its parts are, all in drawn units: the strip of stages, then a column of rows per column of tracks. */
+export type Picture = { svg: string; strip: Band; body: { size: number; columns: Band[][] } }
+
+/** What a stage means, for somebody who sees the board for the first time. */
+const STAGE_HELP: Readonly<Record<(typeof STAGES)[number]['id'], string>> = {
+  queued: 'Not started. A ticket starts when an agent is free and nothing holds it back.',
+  work: 'An agent is on these now.',
+  check: 'The work is written. The hub runs its checks and lands it.',
+  wait: 'Built, but not landed yet: something else must finish first.',
+  done: 'Landed and finished in this run.',
+}
+const STATE_HELP: Readonly<Record<StopState, string>> = {
+  work: 'An agent is on it now',
+  check: 'Built, its checks run now',
+  wait: 'Built, waits for its turn to land',
+  queued: 'Queued, not started',
+}
+const took = (mins: number): string => (mins < 60 ? `${String(mins)} min` : `${(mins / 60).toFixed(1)} h`)
+/** Areas from `[from, to, tip]` marks in order, with empty ones between them, up to `w`. */
+function spread(marks: readonly (readonly [number, number, readonly string[]])[], w: number): Spot[] {
+  const out: Spot[] = []
+  let at = 0
+  for (const [from, to, tip] of marks) {
+    const start = Math.max(at, from)
+    if (start > at) out.push({ size: start - at })
+    if (to > start) out.push({ size: to - start, tip })
+    at = Math.max(at, to)
+  }
+  if (at < w) out.push({ size: w - at })
+  return out
+}
+
+/** One map's track, its top at `y`: its name, then done pill, stops and what is left; returns its markup, height and hover areas. */
+function track(t: Track, y: number, w: number): { svg: string; h: number; bands: Band[] } {
   const line = y + 14
   const right = w - PAD
   const from = PAD + NAME_W
@@ -102,9 +138,11 @@ function track(t: Track, y: number, w: number): { svg: string; h: number } {
   let out = `<g><title>${esc(name)}</title><text class="${active ? 't' : 'm'}" x="${String(PAD)}" y="${String(line + 4.5)}" font-size="13" font-weight="${active ? '650' : '500'}">${esc(cut(name, NAME_W - 8, 6.8))}</text></g>`
   let x = from
   let marks = ''
+  const spots: [number, number, string[]][] = [[0, from - 6, [name, `${String(t.done)} done in this run, ${String(t.stops.length)} to go`, ...(t.heldBy === '' ? [] : [`Nothing here can start until ${mapName(t.heldBy)} is further along`])]]]
   if (t.done > 0) {
     const pill = 26 + String(t.done).length * 8
     marks += `<g><title>${String(t.done)} done</title><rect class="f-done" x="${String(x)}" y="${String(line - 10)}" width="${String(pill)}" height="20" rx="10"/>${icon('check', x + 12, line, 12, 'on')}<text x="${String(x + 20)}" y="${String(line + 4)}" font-size="12" font-weight="600" fill="#fff">${String(t.done)}</text></g>`
+    spots.push([x - 4, x + pill + 4, [`${String(t.done)} done`, `Tickets of ${name} that landed in this run`]])
     x += pill + 8
   }
   let shown = 0
@@ -118,23 +156,26 @@ function track(t: Track, y: number, w: number): { svg: string; h: number } {
     if (s.state === 'queued') marks += `<g>${tip}<circle class="card c-queued" cx="${String(cx)}" cy="${String(line)}" r="4.5" stroke-width="1.5" stroke-dasharray="2.6 1.8"/></g>`
     else if (s.state === 'work') marks += `<g>${tip}<circle class="f-work pulse" cx="${String(cx)}" cy="${String(line)}" r="12"/><circle class="f-work" cx="${String(cx)}" cy="${String(line)}" r="12"/>${icon('robot', cx, line, 15, 'on')}</g>`
     else marks += `<g>${tip}<circle class="card c-${s.state}" cx="${String(cx)}" cy="${String(line)}" r="11" stroke-width="1.75"/>${icon(stopIcon[s.state], cx, line, 13, `c-${s.state}`)}</g>`
+    spots.push([x - 4, x + size + 4, [s.title, s.state === 'work' && s.title === t.now ? `${STATE_HELP.work}, for ${took(t.mins)}` : s.state === 'queued' && t.heldBy !== '' ? `Queued, waits for ${mapName(t.heldBy)}` : STATE_HELP[s.state]]])
     shown += 1
     end = cx
     x += size + 8
   }
   const left = t.stops.length - shown
   if (left > 0) marks += `<text class="m" x="${String(x)}" y="${String(line + 4)}" font-size="12">+${String(left)}</text>`
+  if (left > 0) spots.push([x - 4, w, [`${String(left)} more`, ...t.stops.slice(shown, shown + 8).map(s => s.title), ...(left > 8 ? [`and ${String(left - 8)} more`] : [])]])
   // held by another map: a lock and that map's name, where the row has room for it
   if (left === 0 && t.heldBy !== '') {
     const room = right - x - 16
     const holder = mapName(t.heldBy)
+    spots.push([x - 4, w, [`Waits for ${holder}`, `Every ticket left here comes after one of ${holder}`]])
     marks += `<g><title>Waits for ${esc(holder)}</title>${icon('lock', x + 6, line, 12, 'c-queued')}${room > 50 ? `<text class="m" x="${String(x + 16)}" y="${String(line + 4)}" font-size="11">${esc(cut(holder, room, 6))}</text>` : ''}</g>`
   }
   out += `<line class="rail" x1="${String(from + 4)}" y1="${String(line)}" x2="${String(end)}" y2="${String(line)}" stroke-width="2"/>${marks}`
-  if (!active) return { svg: out, h: 32 }
-  const took = t.mins < 60 ? `${String(t.mins)} min` : `${(t.mins / 60).toFixed(1)} h`
-  out += `<text class="m" x="${String(PAD)}" y="${String(line + 28)}" font-size="12">${esc(cut(t.now, w - 2 * PAD - 52, 6.1))}</text><text class="m" x="${String(right)}" y="${String(line + 28)}" font-size="12" text-anchor="end">${took}</text>`
-  return { svg: out, h: 58 }
+  if (!active) return { svg: out, h: 32, bands: [{ size: 32, spots: spread(spots, w) }] }
+  out += `<text class="m" x="${String(PAD)}" y="${String(line + 28)}" font-size="12">${esc(cut(t.now, w - 2 * PAD - 52, 6.1))}</text><text class="m" x="${String(right)}" y="${String(line + 28)}" font-size="12" text-anchor="end">${took(t.mins)}</text>`
+  // the ticket's name is cut to the row: its tooltip has all of it
+  return { svg: out, h: 58, bands: [{ size: 30, spots: spread(spots, w) }, { size: 28, spots: [{ size: w, tip: [t.now, `${STATE_HELP.work}, for ${took(t.mins)}`] }] }] }
 }
 
 /** What the picture says, for a reader that cannot see it. */
@@ -152,7 +193,7 @@ const FILL_W = 4000
  * The whole board as one SVG document for a panel `px` pixels wide. It fills the panel whatever `px` says; `px` picks
  * the text size and the columns: one in a side panel, two or three in a wide one.
  */
-export function flowSvg(f: Flow, done: number, paused: boolean, px: number): string {
+export function drawFlow(f: Flow, done: number, paused: boolean, px: number): Picture {
   const w = Math.round(Math.max(COLUMN_W, px / ZOOM))
   const cols = Math.max(1, Math.min(3, Math.floor(w / COLUMN_W), f.tracks.length))
   const grow = Math.min(1.5, Math.max(1, w / 400))
@@ -163,14 +204,18 @@ export function flowSvg(f: Flow, done: number, paused: boolean, px: number): str
   const each = Math.ceil(drawn.length / cols)
   const colW = w / cols
   let bottom = top + 14
+  const columns: Band[][] = []
   for (let c = 0; c < cols; c++) {
     let y = top + 14
+    const bands: Band[] = [{ size: 14, spots: [] }]
     for (const t of drawn.slice(c * each, (c + 1) * each)) {
       const one = track(t, y, colW)
       out += `<g transform="translate(${(c * colW).toFixed(1)} 0)">${one.svg}</g>`
       y += one.h
+      bands.push(...one.bands)
     }
     bottom = Math.max(bottom, y)
+    columns.push(bands)
   }
   const more = f.tracks.length - TRACKS
   if (more > 0) {
@@ -182,7 +227,20 @@ export function flowSvg(f: Flow, done: number, paused: boolean, px: number): str
     bottom += 34
   }
   const h = Math.round(bottom + 4)
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${String(FILL_W)}" height="${String(Math.round((FILL_W * h) / w))}" viewBox="0 0 ${String(w)} ${String(h)}"><style>${STYLE}</style><rect class="bg" x=".5" y=".5" width="${String(w - 1)}" height="${String(h - 1)}" rx="8"/>${out}</svg>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${String(FILL_W)}" height="${String(Math.round((FILL_W * h) / w))}" viewBox="0 0 ${String(w)} ${String(h)}"><style>${STYLE}</style><rect class="bg" x=".5" y=".5" width="${String(w - 1)}" height="${String(h - 1)}" rx="8"/>${out}</svg>`
+  // every column is as high as the picture's body, whatever it holds
+  const size = h - top
+  for (const bands of columns) bands.push({ size: Math.max(0, size - bands.reduce((n, b) => n + b.size, 0)), spots: [] })
+  const step = w / STAGES.length
+  return { svg, strip: { size: top, spots: STAGES.map(s => ({ size: step, tip: stageTip(s, f, done, paused) })) }, body: { size, columns } }
+}
+
+/** A stage's tooltip: its count, what the stage means and the tickets there now. */
+function stageTip(s: (typeof STAGES)[number], f: Flow, done: number, paused: boolean): string[] {
+  if (s.id === 'done') return [`${String(done)} done`, STAGE_HELP.done]
+  const titles = f.tracks.flatMap(t => t.stops.filter(x => x.state === s.id).map(x => x.title))
+  const help = paused && s.id === 'work' ? 'The queue is paused: no new ticket starts.' : STAGE_HELP[s.id]
+  return [`${String(f.counts[s.id])} ${s.id === 'check' ? 'in checks' : s.word.toLowerCase()}`, help, ...titles.slice(0, 6), ...(titles.length > 6 ? [`and ${String(titles.length - 6)} more`] : [])]
 }
 
 /** The strip of stages, `w` units wide. */
