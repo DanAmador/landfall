@@ -18,8 +18,9 @@ A path none of these covers (a doc, say) runs nothing. What only the full set ca
 backs that landing out and the ticket goes back to its worker. The pnpm lines run one after another, and beside them,
 at the same time, the Python tests: the hub gives one check line 30 minutes. A whole suite waits for any other full
 run on this machine (tests/heavy_slot.py). Each command's output prints whole when it ends. Exit 0 when every chosen
-command passed; else exit 1 after naming each command that failed (a chain stops at its first)."""
+command passed; else exit 1 after naming each command that failed and repeating its closing lines (a chain stops at its first)."""
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -161,6 +162,35 @@ def heavy(cmds):
     return any(c in PNPM and c not in PNPM_QUICK or c in PYTHON + PYTHON_INSTALLS for c in cmds)
 
 
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+SUMMARY_LINES = 10
+
+
+def closing_lines(text, limit=SUMMARY_LINES):
+    """The lines of a failed command's output worth repeating at the very end: Playwright's failed-tests block,
+    run_parallel.py's closing summary, or the last non-empty lines, at most `limit`."""
+    lines = [ANSI.sub("", line).rstrip() for line in (text or "").splitlines()]
+    lines = [line for line in lines if line.strip()]
+    if not lines:
+        return []
+    for i in range(len(lines) - 1, -1, -1):
+        m = re.match(r"^(\s*)\d+ failed$", lines[i])
+        if m:
+            indent = len(m.group(1))
+            block = [lines[i]]
+            for line in lines[i + 1:]:
+                if len(line) - len(line.lstrip()) > indent:
+                    block.append(line)
+                else:
+                    break
+            if len(block) > 1:
+                return block[:limit]
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].startswith("Slowest classes: "):
+            return lines[i:][-limit:]
+    return lines[-limit:]
+
+
 def _run(cmd, shell):
     """Run one command, its stdout and stderr kept together, so commands running side by side print whole."""
     return subprocess.run(cmd, shell=shell, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -194,7 +224,7 @@ def main(argv, env=None, run=_run, out=sys.stdout, err=sys.stderr):
                 if text:
                     print(text, end="" if text.endswith("\n") else "\n", file=out, flush=True)
                 if r.returncode != 0:
-                    failed.append(cmd)
+                    failed.append((cmd, text or ""))
                     return
 
     threads = [threading.Thread(target=chain, args=(c,)) for c in chains]
@@ -202,8 +232,10 @@ def main(argv, env=None, run=_run, out=sys.stdout, err=sys.stderr):
         t.start()
     for t in threads:
         t.join()
-    for cmd in failed:
+    for cmd, text in failed:
         print(f"check.py: FAILED: {cmd}", file=err, flush=True)
+        for line in closing_lines(text):
+            print(f"  {line}", file=err, flush=True)
     return 1 if failed else 0
 
 
