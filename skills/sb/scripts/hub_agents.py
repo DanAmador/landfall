@@ -48,8 +48,9 @@ GUARD_SETTINGS = {"hooks": {"PreToolUse": [{"matcher": "Bash|Write|Edit|MultiEdi
 # from about 18,900 to 11,900 tokens (measured with `claude -p` on these flags).
 WORKER_TOOLS_OFF = ("Task", "ListAgents", "SendMessage", "McpTaskCheck", "ShareOnboardingGuide", "CronCreate",
                     "CronDelete", "PushNotification", "ReportFindings", "ScheduleWakeup",  # a headless run cannot wait
-                    "mcp__sbhub__sb_board", "mcp__sbhub__sb_join", "mcp__sbhub__sb_leave", "mcp__sbhub__sb_take",
-                    "mcp__sbhub__sb_queue")
+                    # under the connector's name and its old one: a machine can still run the old plugin
+                    *("mcp__{}__sb_{}".format(server, tool) for server in ("landfall", "sbhub")
+                      for tool in ("board", "join", "leave", "take", "queue")))
 # A worker's conversation is summed up once it nears this many tokens, also on a 1M-context model: every turn
 # re-reads the whole conversation, and the 10% of workers that grew past it held 41% of all re-read tokens.
 WORKER_COMPACT_WINDOW = "200000"

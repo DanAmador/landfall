@@ -51,6 +51,21 @@ class McpBase(HubCase):
 
 @unittest.skipIf(Client is None, "mcp is not installed")
 class HubMcpTest(McpBase):
+    def test_the_server_and_both_plugins_call_it_landfall(self):
+        hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}}
+        server = subprocess.Popen([sys.executable, self.mod.__file__], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, env={**os.environ, "SB_HUB_PORT": str(self.port)})
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+        first, _ = server.communicate(json.dumps(hello) + "\n", timeout=30)
+        info = json.loads(first.splitlines()[0])["result"]
+        self.assertEqual(info["serverInfo"]["name"], "landfall")
+        self.assertIn("Landfall", info["instructions"])
+        for config in ("hub-report/.mcp.json", "hub-report-agy/mcp_config.json"):
+            text = (HUB.parents[2] / "mods" / config).read_text(encoding="utf-8")
+            self.assertEqual(list(json.loads(text)["mcpServers"]), ["landfall"], config)
+
     def test_board_tool_points_at_the_widget(self):
         async def fn(c):
             tools = {t.name: t for t in (await c.list_tools()).tools}

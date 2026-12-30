@@ -1,1 +1,1 @@
-{"name": "hub-report", "version": "0.3.0", "description": "Claude Code sessions report what they are doing to the sb hub, and get a sem hint after a grep for a code name"}
+{"name": "hub-report", "version": "0.4.0", "description": "Claude Code sessions report what they are doing to the Landfall hub, and get a sem hint after a grep for a code name"}

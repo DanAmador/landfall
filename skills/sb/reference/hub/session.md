@@ -2,7 +2,7 @@
 
 ## Chat widgets (MCP)
 
-When the `sbhub` MCP server is connected (`./install.sh --hub`):
+When the `landfall` MCP server is connected (`./install.sh --hub`):
 
 - **`sb_board`**: call once to show the owner the live board widget in chat; do not repeat its
   contents in prose.

@@ -74,7 +74,7 @@ def hub(path, data=None, timeout=2):
     return code, out
 
 
-HUB_DOWN = ("The sb hub is not running. Do not start it yourself: tell the owner, who runs it as a service "
+HUB_DOWN = ("The Landfall hub is not running. Do not start it yourself: tell the owner, who runs it as a service "
             "(skills/sb/scripts/sbhub_service.sh).")
 
 
@@ -90,7 +90,7 @@ def start_hub():
             subprocess.Popen([shutil.which("python3") or sys.executable,
                               str(HERE / "sbhub.py"), "serve", "--port", str(PORT)],
                              stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
-                             env={**os.environ, "SB_HUB_ASKED": "a session's sb MCP server, which found no hub"})
+                             env={**os.environ, "SB_HUB_ASKED": "a session's Landfall MCP server, which found no hub"})
     except OSError:
         return False
     for _ in range(40):
@@ -210,7 +210,7 @@ def snapshot(focus=None, **extra):
 def build_server():
     apps = Apps()
 
-    @apps.tool(resource_uri=BOARD_URI, title="sb board",
+    @apps.tool(resource_uri=BOARD_URI, title="Landfall board",
                meta={"ui/resourceUri": BOARD_URI},
                description="Show the owner a live board of every agent session, its workers, open questions "
                            "and locks, inside the chat. The board updates itself; call it once, then do not "
@@ -224,7 +224,7 @@ def build_server():
             text += "\n(The owner sees this live in the widget above; no need to repeat it.)"
         return result(text, snapshot())
 
-    @apps.tool(resource_uri=BOARD_URI, visibility=["app"], title="sb state",
+    @apps.tool(resource_uri=BOARD_URI, visibility=["app"], title="Landfall state",
                description="The hub's current state, for the board widget.")
     def sb_state() -> CallToolResult:
         s = board_state()
@@ -232,7 +232,7 @@ def build_server():
             return result("hub not reachable", {"down": True})
         return result("{} agents".format(len(s["agents"])), s)
 
-    @apps.tool(resource_uri=BOARD_URI, visibility=["app"], title="sb api",
+    @apps.tool(resource_uri=BOARD_URI, visibility=["app"], title="Landfall api",
                description="One read-only GET of the hub's /api/ for the board widget, in parts of at most API_PART "
                            "characters: part 0 reads the hub, the later parts slice that same answer.")
     def sb_api(path: str, part: int = 0) -> CallToolResult:
@@ -260,7 +260,7 @@ def build_server():
             API_CACHE.pop(next(iter(API_CACHE)))
         return result("{} {}".format(status, path), {"status": status, "body": parts[0], "parts": len(parts)})
 
-    @apps.tool(resource_uri=BOARD_URI, visibility=["app"], title="sb answer",
+    @apps.tool(resource_uri=BOARD_URI, visibility=["app"], title="Landfall answer",
                description="Record the owner's choice for an open question.")
     def sb_answer(qid: str, answer: str) -> CallToolResult:
         code, out = hub("/api/answer", {"qid": qid, "answer": answer, "by": "you"})
@@ -268,10 +268,10 @@ def build_server():
             return result(out.get("error") or "hub not reachable", error=True)
         return result("answered {}: {}".format(qid, answer), {"ok": True})
 
-    @apps.tool(resource_uri=BOARD_URI, title="sb ask",
+    @apps.tool(resource_uri=BOARD_URI, title="Landfall ask",
                meta={"ui/resourceUri": BOARD_URI},
                description="Ask the owner one multiple-choice question (2 to 4 options, plain words, default "
-                           "first). It shows as buttons in this chat and in every sb board and the hub page. "
+                           "first). It shows as buttons in this chat and in every Landfall board and the hub page. "
                            "With block_seconds 0 (the default, for interactive chat) it returns at once: end your "
                            "turn, and the owner's click arrives as their next message (if their next message is about "
                            "something else, sb_board's text lists what was decided). For subagents or unattended "
@@ -304,10 +304,10 @@ def build_server():
                       .format(qid, default_after / 60, default), snapshot(qid))
 
     # read at build time, so an edit to the widget lands with the next session
-    apps.add_html_resource(BOARD_URI, board_html(), title="sb board",
-                           description="The sb hub board: runs, queue, what waits for you, sessions and history; read-only.")
-    mcp = MCPServer("sbhub", extensions=[apps], instructions=(
-        "The sb hub coordinates agent sessions. Show the owner the live board with sb_board instead of "
+    apps.add_html_resource(BOARD_URI, board_html(), title="Landfall board",
+                           description="The Landfall board: runs, queue, what waits for you, sessions and history; read-only.")
+    mcp = MCPServer("landfall", extensions=[apps], instructions=(
+        "Landfall coordinates agent sessions. Show the owner the live board with sb_board instead of "
         "writing status in chat. Ask real questions with sb_ask, never in prose. Report progress with "
         "sb_report and take shared resources (the Unity editor, a port) with sb_lock / sb_unlock."))
 
@@ -327,7 +327,7 @@ def build_server():
                 return result("Give `route` alone, without add or remove.", error=True)
             code, out = hub("/api/queue/route", {"key": route, **({"agent": agent} if agent else {})}, timeout=150)
             if code == 0:
-                return result("The sb hub stopped answering; list the queue to see what it took.", error=True)
+                return result("The Landfall hub stopped answering; list the queue to see what it took.", error=True)
             if not out.get("ok"):
                 return result(out.get("error") or "the hub refused it", error=True)
             lines = [queue_text(out["queue"], s)]
@@ -348,7 +348,7 @@ def build_server():
                     continue
                 break
             if code == 0:
-                return result("The sb hub stopped answering; nothing was changed.", error=True)
+                return result("The Landfall hub stopped answering; nothing was changed.", error=True)
             if not out.get("ok"):
                 return result("The queue changed twice meanwhile; try again." if out.get("stale")
                               else out.get("error") or "the hub refused it", error=True)

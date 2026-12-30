@@ -75,15 +75,17 @@ class EventReportTest(unittest.TestCase):
         self.assertNotIn("alias", bash(cmd, agent_id="w"))
 
     def test_an_mcp_sb_report_call_names_the_session_alias(self):
-        for tname in ("sb_report", "mcp__sbhub__sb_report", "mcp__plugin_hub-report_sbhub__sb_report"):
-            r = sbhub.event_report(ev("PreToolUse", tool_name=tname, tool_input={"agent": "night-run", "state": "working"}))
-            self.assertEqual(r["alias"], "night-run", tname)
-        worker_report = sbhub.event_report(ev("PreToolUse", tool_name="mcp__sbhub__sb_report",
-                                              tool_input={"agent": "w1", "parent": "night-run"}))
-        self.assertNotIn("alias", worker_report)
-        role_worker = sbhub.event_report(ev("PreToolUse", tool_name="mcp__sbhub__sb_report",
-                                            tool_input={"agent": "w1", "role": "worker"}))
-        self.assertNotIn("alias", role_worker)
+        def report(tname, **tin):
+            return sbhub.event_report(ev("PreToolUse", tool_name=tname, tool_input=tin))
+        # the connector as plugins name it now, and as a machine still on the old plugin names it
+        names = ["sb_report"] + [p + c + "__sb_report" for c in ("landfall", "sbhub")
+                                 for p in ("mcp__", "mcp__plugin_hub-report_")]
+        for tname in names:
+            self.assertEqual(report(tname, agent="night-run", state="working")["alias"], "night-run", tname)
+            for worker in ({"parent": "night-run"}, {"role": "worker"}):
+                r = report(tname, agent="w1", **worker)
+                self.assertEqual(r["agent"], "abcdef123", tname)
+                self.assertNotIn("alias", r, tname)
 
     def test_stop(self):
         r = sbhub.event_report(ev("Stop"))

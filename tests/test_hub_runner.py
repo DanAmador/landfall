@@ -1752,7 +1752,11 @@ class LaunchAndHookTest(RunnerCase):
         self.assertEqual(env["CLAUDE_CONFIG_DIR"], "/cfg")
         off = argv[argv.index("--disallowedTools") + 1:argv.index("--mcp-config", argv.index("--disallowedTools"))]
         self.assertEqual(tuple(off), sbhub.hub_agents.WORKER_TOOLS_OFF)  # a chat's tools and the ones no worker calls
-        self.assertFalse({"Bash", "Read", "Edit", "Write", "mcp__sbhub__sb_ask", "mcp__sbhub__sb_report"} & set(off))
+        for server in ("landfall", "sbhub"):  # the connector's name, and the one an old plugin still gives it
+            for tool in ("sb_board", "sb_join", "sb_leave", "sb_take", "sb_queue"):
+                self.assertIn("mcp__{}__{}".format(server, tool), off)
+            self.assertFalse({"mcp__{}__{}".format(server, t) for t in ("sb_ask", "sb_report")} & set(off))
+        self.assertFalse({"Bash", "Read", "Edit", "Write"} & set(off))
         self.assertEqual(env["CLAUDE_CODE_DISABLE_BUNDLED_SKILLS"], "1")
         self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "200000")
         self.assertEqual((env["UNITY_PATH"], env["LC_ALL"], env["SB_HUB_AGENT"], env["SB_HUB_PORT"]), ("u", "C", "a", "1"))

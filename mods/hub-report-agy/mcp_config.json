@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "sbhub": {
+    "landfall": {
       "command": "sh",
       "args": [
         "-c",

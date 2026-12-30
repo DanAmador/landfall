@@ -1,4 +1,5 @@
 {
   "name": "hub-report",
-  "description": "Antigravity sessions report to the sb hub and expose sbhub MCP tools"
+  "version": "0.4.0",
+  "description": "Antigravity sessions report to the Landfall hub and expose its landfall MCP tools"
 }
