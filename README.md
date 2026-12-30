@@ -37,6 +37,9 @@ cd landfall
 ./install.sh
 ```
 
+It stops before changing anything when `python3` (3.11 or later) or `git` is missing. `./install.sh --yes`
+asks nothing and takes the recommended parts: the two agents and the hub mods.
+
 The installer asks before each optional part. If your vault is not at `~/Documents/Second Brain`, set
 its path first, and put the same line in your shell's startup file:
 
