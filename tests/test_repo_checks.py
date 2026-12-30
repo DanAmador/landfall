@@ -212,3 +212,94 @@ class ChangedPathsChooseChecksTest(VaultCase):
 
         self.assertIsNone(sbqueue._run_checks([line], root, run, changed="skills/sb/scripts/sbmap.py\n"))
         self.assertRegex(seen[0].strip(), r"^python3 tests/run_parallel\.py test_agents_page\.py .*test_tracker\.py")
+
+    def test_failed_python_class_stays_in_last_40_lines_after_web_build(self):
+        import contextlib
+        import io
+        import threading
+        from types import SimpleNamespace
+        from unittest import mock
+        import run_parallel
+
+        py_buf = io.StringIO()
+        with (mock.patch.object(run_parallel, "groups", return_value=["test_laptop.LaptopCase"]),
+              mock.patch.object(run_parallel, "run", return_value=("test_laptop.LaptopCase", 1, 1, 0, 0.1, "AssertionError\n")),
+              mock.patch.object(run_parallel, "fixture_files", return_value={}),
+              contextlib.redirect_stderr(py_buf)):
+            self.assertEqual(run_parallel.suite(SimpleNamespace(pattern=["test_laptop.py"], j=1, times=None)), 1)
+        py_output = py_buf.getvalue()
+
+        py_done = threading.Event()
+        web_lines = "\n".join(f"vite build line {i}" for i in range(60)) + "\n"
+
+        def run(cmd, shell):
+            if "run_parallel" in cmd:
+                py_done.set()
+                return type("R", (), {"returncode": 1, "stdout": py_output})()
+            if cmd.endswith(" test"):
+                py_done.wait(5)
+            if cmd.endswith(" build"):
+                return type("R", (), {"returncode": 0, "stdout": web_lines})()
+            return type("R", (), {"returncode": 0, "stdout": ""})()
+
+        out, err = io.StringIO(), io.StringIO()
+        code = self.check.main(["--all"], env={}, run=run, out=out, err=err)
+        self.assertEqual(code, 1)
+        self.assertNotIn("test_laptop.LaptopCase", "\n".join(out.getvalue().splitlines()[-40:]))
+        tail = "\n".join((out.getvalue() + err.getvalue()).splitlines()[-40:])
+        self.assertIn("test_laptop.LaptopCase", tail)
+        self.assertLessEqual(len(err.getvalue().splitlines()), 1 + self.check.SUMMARY_LINES)
+
+    def test_failed_browser_spec_and_title_stay_in_last_40_lines_and_passing_adds_none(self):
+        import io
+        import subprocess
+        import tempfile
+        import threading
+
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as d:
+            spec = Path(d) / "board_fail.spec.ts"
+            spec.write_text('import { test, expect } from "@playwright/test";\n'
+                            'test("shows the board", async () => { expect(1).toBe(2); });\n')
+            pw = subprocess.run(
+                ["pnpm", "--dir", str(root / "skills/sb/hub/packages/web"), "exec", "playwright", "test",
+                 "--reporter=list", "--no-deps", "--output", str(Path(d) / "out"), "-c", d, str(spec)],
+                capture_output=True, text=True,
+            )
+        self.assertNotEqual(pw.returncode, 0)
+        browser_out = pw.stdout + pw.stderr + (
+            "ELIFECYCLE Test failed. See above for more details.\n"
+            "ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL @sb-hub/web@0.0.0 test: `vitest run && playwright test`\n"
+            "Exit status 1\n"
+        )
+
+        browser_done = threading.Event()
+        py_noise = "\n".join(f"python output line {i}" for i in range(60)) + "\n"
+
+        def run(cmd, shell):
+            if cmd.endswith(" test"):
+                browser_done.set()
+                return type("R", (), {"returncode": 1, "stdout": browser_out})()
+            if "run_parallel" in cmd:
+                browser_done.wait(5)
+                return type("R", (), {"returncode": 0, "stdout": py_noise})()
+            return type("R", (), {"returncode": 0, "stdout": ""})()
+
+        out, err = io.StringIO(), io.StringIO()
+        code = self.check.main(["--all"], env={}, run=run, out=out, err=err)
+        self.assertEqual(code, 1)
+        tail = "\n".join((out.getvalue() + err.getvalue()).splitlines()[-40:])
+        self.assertIn("board_fail.spec.ts", tail)
+        self.assertIn("shows the board", tail)
+        self.assertLessEqual(len(err.getvalue().splitlines()), 1 + self.check.SUMMARY_LINES)
+
+        out_ok, err_ok = io.StringIO(), io.StringIO()
+        ok_code = self.check.main(["--all"], env={},
+                                  run=lambda c, shell: type("R", (), {"returncode": 0, "stdout": "ok\n"})(),
+                                  out=out_ok, err=err_ok)
+        self.assertEqual(ok_code, 0)
+        self.assertEqual(err_ok.getvalue(), "")
+
+        many_pw = "  15 failed\n" + "".join(f"    s{i}.spec.ts:1:1 › test {i}\n" for i in range(15)) + "  1 passed\n"
+        self.assertEqual(len(self.check.closing_lines(many_pw)), self.check.SUMMARY_LINES)
+        self.assertEqual(len(self.check.closing_lines("\n".join(f"err {i}" for i in range(25)))), self.check.SUMMARY_LINES)

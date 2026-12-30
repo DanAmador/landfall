@@ -175,5 +175,5 @@ export function ranToday(tickets: readonly Pick<MapTicket, "last_run">[], now: n
   return { done: c.done, landed: c.landed, short: c.short, stopped: c.stopped };
 }
 
-/** The map head's line for the runs that ended today: 'Ran today: 1 done · 1 landed, need your look.' */
+/** The map head's line for the runs that ended today: 'Ran today: 1 done · 1 landed, for your review.' */
 export const ranTodayWords = (c: Pick<StatusCounts, "done" | "landed" | "short" | "stopped">): string => `Ran today: ${statusLine(c, ENDED_KINDS)}.`;

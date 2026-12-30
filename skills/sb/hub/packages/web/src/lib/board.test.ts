@@ -374,7 +374,7 @@ describe("open tickets", () => {
 describe("the page link", () => {
   it("keeps the view, the search and the open ticket, and leaves the defaults out", () => {
     const link = readLink("?view=queue&q=rope&project=sb&map=sb%2Fone&s=later&t=sb%2Fone%231");
-    expect(link).toEqual({ view: "home", rt: "queue", q: "rope", project: "sb", map: "sb/one", s: "later", t: "sb/one#1", run: "", night: "", fm: "", fs: "", pic: "", range: "", out: "", pics: "", acct: "", model: "", sess: "", mv: "", ms: "", ts: "", tt: "", tp: "", sort: "", page: "" });
+    expect(link).toEqual({ view: "home", rt: "queue", q: "rope", project: "sb", map: "sb/one", s: "later", t: "sb/one#1", goal: "", run: "", night: "", fm: "", fs: "", pic: "", range: "", out: "", pics: "", acct: "", model: "", sess: "", mv: "", ms: "", ts: "", tt: "", tp: "", sort: "", page: "" });
     expect(readLink(writeLink(link))).toEqual(link);
     const table = readLink("?map=sb%2Fone&mv=table&ts=queued&tt=task&tp=A&sort=-title&page=2");
     expect(table).toMatchObject({ mv: "table", ts: "queued", tt: "task", tp: "A", sort: "-title", page: "2" });
@@ -433,8 +433,8 @@ describe("the sidebar's scope", () => {
 
 describe("tryOf", () => {
   it("names a later try of a queued or running ticket, never a first try or an ended one", () => {
-    expect(tryOf({ tries: 2, state: "queued" })).toBe("try 3 of 5");
-    expect(tryOf({ tries: 4, state: "running" })).toBe("try 5 of 5");
+    expect(tryOf({ tries: 1, state: "queued" })).toBe("try 2 of 2");
+    expect(tryOf({ tries: 4, state: "running" })).toBe("try 5");
     expect(tryOf({ tries: 0, state: "running" })).toBe("");
     expect(tryOf({ tries: 5, state: "failed" })).toBe("");
   });

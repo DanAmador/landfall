@@ -6,7 +6,7 @@ import type { RouteBody, State } from "@sb-hub/contract";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { sidebarTree } from "@/lib/sidebar.ts";
-import { itemProject, plural, projOf, queueView, scopeWaits, splitAgents, ticketIndex, waitsFor, withBlockers, withCleared } from "@/lib/board.ts";
+import { itemProject, plural, projOf, queueView, scopeWaits, splitAgents, ticketIndex, tkey, waitsFor, withBlockers, withCleared } from "@/lib/board.ts";
 import { resetAt } from "@/lib/pace.ts";
 import { READONLY } from "@/lib/api.ts";
 import { useCleared, useHubState, useTickets, useWrites, type Outcome } from "@/lib/hub.ts";
@@ -18,11 +18,12 @@ import { Button } from "@/components/ui/button";
 import { CommandMenu, JobDialog, MessageDialog, type Dialogs } from "./CommandMenu.tsx";
 import { tally } from "./bits.tsx";
 import { BoardContext, type BoardData } from "./context.tsx";
-import { Breadcrumb, MenuButton, SidebarColumn, SidebarSheet, useOpenRest } from "./Sidebar.tsx";
+import { Breadcrumb, MenuButton, SidebarColumn, SidebarSheet, useHiddenMaps, useOpenRest, useShowAll } from "./Sidebar.tsx";
 import { AgentsView, warning } from "./AgentsView.tsx";
 import { HistoryView } from "./HistoryView.tsx";
 import { HomeView } from "./HomeView.tsx";
 import { SessionSheet } from "./SessionPanel.tsx";
+import { RouteView } from "./RouteView.tsx";
 import { DetailSheet } from "./TicketSheet.tsx";
 import { Toolbar } from "./Toolbar.tsx";
 
@@ -58,7 +59,7 @@ function openRow(ev: KeyboardEvent, el: HTMLElement | null): void {
   go?.click();
 }
 
-const TAB_WORDS: Readonly<Record<Tab, string>> = { flow: "Flow", todo: "To do", queue: "Queue", agents: "Agents", history: "History" };
+const TAB_WORDS: Readonly<Record<Tab, string>> = { overview: "Overview", flow: "Flow", todo: "To do", queue: "Queue", agents: "Agents", history: "History" };
 
 export function Board(): React.JSX.Element {
   const stateQ = useHubState();
@@ -83,18 +84,20 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
   const [dialog, setDialog] = useState<Dialogs>({ kind: "none" });
   const [menu, setMenu] = useState(false);
   const openRest = useOpenRest();
+  const hiddenMaps = useHiddenMaps();
+  const showAll = useShowAll();
   const scope = { project: link.project || projOf(link.map), map: link.map };
 
   const agents = splitAgents(state);
   const qv = queueView(state);
   const ix = ticketIndex(tickets ?? [], state);
   const allWaits = waitsFor(state, tickets, ix, new Set(state.seen));
-  const tree = sidebarTree(state, tickets, scope, openRest);
+  const tree = sidebarTree(state, tickets, scope, openRest, hiddenMaps, showAll);
   const waits = scopeWaits(allWaits, scope, state);
   const alerts = waits.count;
   const low = warning(state);
   // the projects with something waiting, counted before the page is narrowed, for the To do tab's project chips
-  const waitProjects = tally([...allWaits.failed, ...allWaits.done].map((i) => itemProject(i, ix.byKey.get(i.key))).concat(allWaits.tickets.map((t) => projOf(t.map))));
+  const waitProjects = tally([...allWaits.failed, ...allWaits.done].map((i) => itemProject(i, ix.byKey.get(i.key))).concat([...new Map([...allWaits.tickets, ...allWaits.talk].map((t) => [tkey(t), t])).values()].map((t) => projOf(t.map))));
 
   const queueWrite: BoardData["queueWrite"] = async (route, body, done, opts) => {
     setBusy(true);
@@ -222,7 +225,8 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
             </div>
             <TabsList aria-label="Views" className="order-3 w-full max-w-full justify-start overflow-x-auto lg:order-none lg:w-auto">
               {TABS.map((v) => (
-                <TabsTrigger key={v} value={v} className="px-1.5 sm:px-3">
+                // the tab already picked changes no value, so it leaves the route view by the click
+                <TabsTrigger key={v} value={v} className="px-1.5 max-sm:gap-1 max-sm:px-1 max-sm:text-xs sm:px-3" onClick={() => { if (link.goal !== "") setLink(toTab(v)); }}>
                   {TAB_WORDS[v]}
                   {v === "todo" && alerts > 0 && (
                     <span className="min-w-5 rounded-full bg-destructive px-1.5 text-xs leading-5 font-medium text-white tabular-nums" aria-label={`${String(alerts)} waiting`}>
@@ -250,7 +254,8 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
         <div className="flex w-full">
         <SidebarColumn tree={tree} scope={scope} />
         <main className={cn("flex min-w-0 flex-1 flex-col gap-6 px-4 py-5 sm:px-6", down && "opacity-60")}>
-          <Breadcrumb scope={scope} items={state.queue.items} />
+          {/* a route crosses maps: the picked map narrows nothing on it */}
+          {link.goal === "" && <Breadcrumb scope={scope} items={state.queue.items} />}
           {down && <Offline lastOk={lastOk} why={why} />}
           {state.queue_lock?.mine === false && (
             <div role="alert" className="flex items-center gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
@@ -259,17 +264,18 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
             </div>
           )}
           <TicketsUnread read={state.tickets_read} unread={down ? null : unread} now={state.now} />
-          {/* one panel for Home's three tabs, so the run's head stays as it is from one to the next */}
+          {/* one panel for Home's four tabs, so the run's head stays as it is from one to the next */}
+          {/* the route view stands in for whichever view is picked, inside its panel: every tab keeps the panel it names */}
           {link.view === "home" && (
             <TabsContent value={tabOf(link)} className="outline-none">
-              <HomeView w={waits} projects={waitProjects} />
+              {link.goal !== "" ? <RouteView goal={link.goal} /> : <HomeView w={waits} projects={waitProjects} />}
             </TabsContent>
           )}
           <TabsContent value="agents" className="outline-none">
-            <AgentsView />
+            {link.goal !== "" ? <RouteView goal={link.goal} /> : <AgentsView />}
           </TabsContent>
           <TabsContent value="history" className="outline-none">
-            <HistoryView />
+            {link.goal !== "" ? <RouteView goal={link.goal} /> : <HistoryView />}
           </TabsContent>
         </main>
         </div>

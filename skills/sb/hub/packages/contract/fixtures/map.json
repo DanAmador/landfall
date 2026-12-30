@@ -79,6 +79,23 @@
         "title": "D",
         "type": "task",
         "why": "Because."
+      },
+      {
+        "blocked_by": [],
+        "bundle": null,
+        "file": "/fixture/Vault/wayfinder/repo/one/issues/008 H.md",
+        "last_run": null,
+        "num": 8,
+        "place": null,
+        "position": null,
+        "priority": "C",
+        "run_minutes": null,
+        "state": "not ready",
+        "status": "open",
+        "tier": "sonnet",
+        "title": "H",
+        "type": "task",
+        "why": "Because."
       }
     ],
     "title": "One",

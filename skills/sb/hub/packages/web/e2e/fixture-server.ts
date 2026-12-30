@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { AgentsModelBody, AgentsModelsAnswer, AnswerBody, DeviceAddBody, DeviceHomeBody, DeviceNameBody, DevicesAnswer, DeviceSwitchBody, PhoneAnswer, QueueAgentHideBody, QueueAgentMaxBody, QueueAgentsBody, QueueItemAgentBody, QueueOptionsBody, Quick, QuickAsked, QuickBody, QueueParallelBody, QueueMapBody, QueueFinishBody, QueueMoveBody, QueueMoveMapBody, QueueSetBody, QueueStopBody, NightFreshBody, NightRenameBody, NightStopBody, NightStartBody, NightsAnswer, NightDetail, HistoryPage, TicketActionBody, RunDetail, RunSeenBody, MapRoute, RunsPage, SendBody, State, Thread, Tickets, Trail, ItemFeed, ReviewNowBody, ReviewNowAnswer, addLinks, type FeedEvent, type LinkContext, type Message, type QueueItem, type ThreadEntry, type TicketItem, type TicketRow } from "@sb-hub/contract";
+import { AgentsModelBody, AgentsModelsAnswer, AnswerBody, GoalRoute, QueueRouteBody, DeviceAddBody, DeviceHomeBody, DeviceNameBody, DevicesAnswer, DeviceSwitchBody, PhoneAnswer, QueueAgentHideBody, QueueAgentMaxBody, QueueAgentsBody, QueueItemAgentBody, QueueOptionsBody, Quick, QuickAsked, QuickBody, QueueParallelBody, QueueMapBody, QueueFinishBody, QueueMoveBody, QueueMoveMapBody, QueueSetBody, QueueStopBody, NightFreshBody, NightRenameBody, NightStopBody, NightStartBody, NightsAnswer, NightDetail, HistoryPage, TicketActionBody, RunDetail, RunSeenBody, MapRoute, RunsPage, SendBody, State, Thread, Tickets, Trail, ItemFeed, ReviewNowBody, ReviewNowAnswer, addLinks, type FeedEvent, type LinkContext, type Message, type QueueItem, type ThreadEntry, type TicketItem, type TicketRow } from "@sb-hub/contract";
 
 /** Every file the fixtures name exists; the server's own vault lookup is covered by the server's tests. */
 const ctx: LinkContext = { exists: () => true, real: (p) => p, findTicket: (map, num) => `/vault/${map}/issues/${String(num)}.md`, runs: {} };
@@ -168,6 +168,10 @@ const actions: { action: string; key: string; text: string }[] = [];
 function freshRepos(): Record<string, { at_once: number; running: number; side_by_side: number; auto?: boolean }> {
   return { "/demo": { at_once: 2, running: 2, side_by_side: 1 } };
 }
+/** Every known project's own number, the device projects too, which have nothing queued. */
+function freshLimits(): Record<string, number | null> {
+  return { "/demo": 2, "/code/camino": 1, "/code/game": 1 };
+}
 
 const queue = {
   version: 1, seeded: true, paused: false, agent: "main", agents: ["main"], night: "n-live" as string | null,
@@ -189,6 +193,7 @@ const queue = {
     { ...item("demo/board#3", "queued"), tries: 1, waits: { kind: "files", with: "demo/board#5", text: "shares src/ with demo/board#5, which is running" } },
   ] as Raw<QueueItem>[],
   repos: freshRepos(),
+  limits: freshLimits(),
   // the hub's own code waiting to switch on, or a switch that went back (ticket 135): POST /api/__hub sets them
   hub_update: undefined as { changes: number; waits: string | null; since: number } | undefined,
   hub_pinned: undefined as { sha: string; to: string | null; why: string; at: number } | undefined,
@@ -470,6 +475,21 @@ let devices = freshDevices();
 // a second check of a ready device: one of its two accounts is signed out there by then (hub_devices._sign_ins)
 const signedOut = { accounts: ["main"], words: "Signed out there: spare.", fix: `$env:CLAUDE_CONFIG_DIR="$env:USERPROFILE\\.sb-claude\\spare"; claude auth login; Remove-Item Env:CLAUDE_CONFIG_DIR`, where: "there" };
 
+// ---- the route to demo/board#2 (route.spec): it waits on a ticket of its own map and on one of the shop's ----
+const ROUTE_KEYS = ["other/site#1", "demo/board#1", "demo/board#2"];
+const inLine = (key: string): boolean => queue.items.some((i) => i.key === key && i.state !== "failed" && i.state !== "skipped");
+const goalRoute = (): unknown => {
+  const node = (key: string, title: string, blocked_by: string[]): unknown => ({
+    key, map: key.split("#")[0], num: Number(key.split("#")[1]), title, status: "open", blocked_by, state: blocked_by.length > 0 ? "blocked" : "ready", reason: blocked_by.length > 0 ? "after its blockers" : "ready",
+    queued: queue.items.some((i) => i.key === key && i.state === "queued"), item: queue.items.find((i) => i.key === key)?.state ?? null,
+  });
+  return GoalRoute.parse({
+    goal: "demo/board#2", cleared: 0, would_add: ROUTE_KEYS.filter((k) => !inLine(k)).length,
+    waves: [[node("other/site#1", "Draw the shop window", [])], [node("demo/board#1", "Draw the header", ["other/site#1"])], [node("demo/board#2", "Drag a ticket into the queue", ["demo/board#1"])]],
+    edges: [{ from: "other/site#1", to: "demo/board#1" }, { from: "demo/board#1", to: "demo/board#2" }],
+  });
+};
+
 createServer((req, res) => {
   void (async () => {
     const path = (req.url ?? "").split("?")[0];
@@ -607,6 +627,20 @@ createServer((req, res) => {
       return;
     }
     if (req.method === "GET" && path === "/api/__vault") { send(res, 200, { vault }); return; }
+    if (req.method === "GET" && path === "/api/route") {
+      if (new URL(req.url ?? "", "http://x").searchParams.get("key") === "demo/board#2") send(res, 200, goalRoute());
+      else send(res, 404, { ok: false, error: "that is not an open ticket" });
+      return;
+    }
+    if (req.method === "POST" && path === "/api/queue/route") {
+      const b = QueueRouteBody.parse(await body(req));
+      const added = ROUTE_KEYS.filter((k) => !inLine(k));
+      queue.items = [...queue.items, ...added.map((k) => item(k, "queued"))];
+      syncMaps();
+      queue.version += 1;
+      send(res, 200, { ...(addLinks("POST /api/queue/set", { ok: true, queue }, ctx) as object), goal: b.key, waves: ROUTE_KEYS.map((k) => [k]), queued: ROUTE_KEYS, added, left_out: [] });
+      return;
+    }
     if (req.method === "GET" && path === "/api/map") {
       const which = new URL(req.url ?? "", "http://x").searchParams.get("map");
       if (which === "other/site") { send(res, 200, siteRoute()); return; }
@@ -703,6 +737,7 @@ createServer((req, res) => {
           r.at_once = b.n;
         }
       }
+      queue.limits[b.repo] = b.n === "auto" ? null : b.n;
       calls.parallel.push({ repo: b.repo, n: b.n });
       queue.version += 1;
       send(res, 200, addLinks("POST /api/queue/set", { ok: true, queue }, ctx));
@@ -902,7 +937,7 @@ createServer((req, res) => {
       return;
     }
     if (req.method === "POST" && path === "/api/__bare") { bareListed = true; send(res, 200, { ok: true }); return; }
-    if (req.method === "POST" && path === "/api/__restore") { windows = null; lockFields = {}; models = agentsModels(); bareListed = false; idle = false; answered = null; ruled.clear(); phoneInfo = { ...DEFAULT_PHONE }; queue.repos = freshRepos(); calls.parallel.length = 0; devices = freshDevices(); stops.length = 0; stopCalls.length = 0; liveId = "n-live"; queue.night = "n-live"; nights = freshNights(); oldRun = oldItems(); queue.items = JSON.parse(first) as Raw<QueueItem>[]; syncMaps(); queue.version += 1; send(res, 200, { ok: true }); return; }
+    if (req.method === "POST" && path === "/api/__restore") { windows = null; lockFields = {}; models = agentsModels(); bareListed = false; idle = false; answered = null; ruled.clear(); phoneInfo = { ...DEFAULT_PHONE }; queue.repos = freshRepos(); queue.limits = freshLimits(); calls.parallel.length = 0; devices = freshDevices(); stops.length = 0; stopCalls.length = 0; liveId = "n-live"; queue.night = "n-live"; nights = freshNights(); oldRun = oldItems(); queue.items = JSON.parse(first) as Raw<QueueItem>[]; syncMaps(); queue.version += 1; send(res, 200, { ok: true }); return; }
     if (req.method === "GET" && path === "/api/__actions") { send(res, 200, actions); return; }
     if (req.method === "POST" && path?.startsWith("/api/ticket/") === true) {
       const b = TicketActionBody.parse(await body(req));

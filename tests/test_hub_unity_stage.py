@@ -962,7 +962,7 @@ class PassBriefTest(unittest.TestCase):
 
 
 class ReviewTest(unittest.TestCase):
-    """What the Opus review of a Unity ticket reads, and when its `Needs: unity-pass` sends it to an integrator."""
+    """What the Opus review of a Unity ticket reads."""
 
     def test_the_review_reads_the_integrators_report_beside_the_workers(self):
         with tempfile.TemporaryDirectory() as d:
@@ -980,17 +980,7 @@ class ReviewTest(unittest.TestCase):
         self.assertLess(brief.index("the worker's report"), report)
         self.assertLess(report, worker)  # inside the ticket's own section, after the worker's report
         self.assertIn("never run Unity's Test Runner", brief)  # a Unity project's review rules
-        self.assertIn("\nNeeds: unity-pass\n", brief)
-
-    def test_needs_unity_pass_sends_a_unity_ticket_to_its_integrator_and_changes_nothing_elsewhere(self):
-        review = "- 1: not played yet\n\nNeeds: unity-pass\nVerdict: partly\n"
-        with tempfile.TemporaryDirectory() as d:
-            repo = Path(d) / "game"
-            (repo / "ProjectSettings").mkdir(parents=True)
-            self.assertFalse(hub_kinds.of(repo).review_pass(repo, review))  # not a Unity project: its worker again
-            (repo / "ProjectSettings" / "ProjectVersion.txt").write_text("m_EditorVersion: 6000.5.5f1\n")
-            self.assertTrue(hub_kinds.of(repo).review_pass(repo, review))
-            self.assertFalse(hub_kinds.of(repo).review_pass(repo, "Verdict: partly\n"))
+        self.assertNotIn("Needs: unity-pass", brief)  # the review asks for no further run
 
 
 class BundleStageTest(unittest.TestCase):

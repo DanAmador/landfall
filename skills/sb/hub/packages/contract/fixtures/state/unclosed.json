@@ -1,12 +1,6 @@
 {
  "agents": {},
  "aliases": {},
- "branches": {
-  "repo/one#1": {
-   "main": true,
-   "name": "main"
-  }
- },
  "charge": {},
  "installed": {
   "main": {
@@ -18,8 +12,7 @@
     "haiku": "haiku",
     "opus": "opus",
     "sonnet": "sonnet"
-   },
-   "probed": 1794546000.0
+   }
   },
   "spare": {
    "dir": "/tmp/sb/.claude-spare",
@@ -41,7 +34,7 @@
  "queue": {
   "agent": "main",
   "bases": {
-   "/tmp/sb/repoA": {
+   "/tmp/sb/repo/one": {
     "project": "repo",
     "sha": "0000000000000000000000000000000000000000"
    }
@@ -79,35 +72,35 @@
     "kind": "ticket",
     "landed_at": 1794528000.0,
     "layer": null,
-    "log": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one/1.log",
+    "log": "/tmp/sb/run/1.log",
     "log_start": 0,
     "machine": null,
     "map": "repo/one",
     "map_title": "repo/one",
     "model": "sonnet",
-    "night": "night-20261113-010000",
+    "night": "n1",
     "note": "commit 000000000 landed, but closing the ticket (`sbmap resolve repo/one 001`) timed out 3 times: it stays landed and claimed until it is closed by hand",
     "paths": null,
     "pid": null,
     "pid_start": null,
     "rechecks": null,
-    "repo": "/tmp/sb/repoA",
-    "review": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one/1-review.md",
+    "repo": "/tmp/sb/repo/one",
+    "review": "/tmp/sb/1-review.md",
     "review_run": {
      "agent": "main",
      "at": 1794528000.0,
      "fit": null,
      "limit": 900,
-     "log": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one/1-review.log",
-     "pid": 0,
-     "pid_start": "Mon Nov 16 10:05:45 2026",
-     "repo": "/tmp/sb/repoA",
+     "log": "/tmp/sb/review.log",
+     "pid": null,
+     "pid_start": null,
+     "repo": "/tmp/sb/repo/one",
      "start": 0,
-     "tree": "/tmp/sb/hub/review-trees/repoA-repo-one-1-1794528000"
+     "tree": null
     },
-    "run": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one",
+    "run": "/tmp/sb/run",
     "runner": "main",
-    "session": "00000000-0000-0000-0000-000000000000",
+    "session": "session-1",
     "session_dir": "/tmp/sb/.claude-main",
     "sessions": [
      {
@@ -135,14 +128,6 @@
      "tries": 1
     },
     "stages": [
-     {
-      "agent": null,
-      "at": 1794528000.0,
-      "model": null,
-      "note": "",
-      "state": "queued",
-      "try": 1
-     },
      {
       "agent": "main",
       "at": 1794528000.0,
@@ -198,19 +183,18 @@
   "maps": [
    "repo/one"
   ],
-  "night": "night-20261113-010000",
+  "night": null,
   "paused": false,
-  "repos": {},
   "runs": {
-   "repo/one": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one/2026-11-13-one.md"
+   "repo/one": "/tmp/sb/run/board.md"
   },
-  "seeded": true,
+  "seeded": false,
   "stop_at": null,
-  "version": 12
+  "version": 10
  },
  "seen": [],
  "tickets_read": {
-  "at": 1794546000.0,
+  "at": 1794528000.0,
   "failing_since": null,
   "why": null
  },

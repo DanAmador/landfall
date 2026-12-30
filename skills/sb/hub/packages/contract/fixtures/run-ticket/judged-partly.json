@@ -11,33 +11,21 @@
   }
  ],
  "commit": "0000000000000000000000000000000000000000",
+ "flagged": true,
  "key": "repo/one#1",
  "log": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one/1.log",
  "media": [],
- "model": "opus",
- "note": "judged partly by the Opus review after its third try: It works.: not met: the fake reviewer found no test for it",
- "redo": {
-  "base": "0000000000000000000000000000000000000000",
-  "commit": "0000000000000000000000000000000000000000",
-  "commits": [
-   "0000000000000000000000000000000000000000",
-   "0000000000000000000000000000000000000000"
-  ],
-  "findings": [
-   "- It works.: not met: the fake reviewer found no test for it"
-  ],
-  "n": 2,
-  "review": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one/1-review-2.md",
-  "verdict": "partly"
- },
+ "model": "sonnet",
+ "note": "landed, for your review: judged partly by the Opus review: It works.: not met: the fake reviewer found no test for it",
+ "redo": null,
  "report": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one/1.md",
  "retry": null,
  "review": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one/1-review.md",
  "run": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one",
- "state": "failed",
+ "state": "landed",
  "stop": null,
  "stops": 0,
  "tree": null,
- "tries": 3,
+ "tries": 1,
  "verdict": "partly"
 }

@@ -30,12 +30,13 @@ const when = (sec: number): string => {
   return `${day}, ${hm(sec)}`;
 };
 
-export function RunHead(): React.JSX.Element {
+/** `counts`: false where the page under it already counts the tickets (the Overview). */
+export function RunHead({ counts }: { counts: boolean }): React.JSX.Element {
   return (
     <>
       <LoopError />
       <HoldsLine />
-      <Head />
+      <Head counts={counts} />
     </>
   );
 }
@@ -54,7 +55,7 @@ function LoopError(): React.JSX.Element | null {
   );
 }
 
-function Head(): React.JSX.Element | null {
+function Head({ counts }: { counts: boolean }): React.JSX.Element | null {
   const { state } = useBoard();
   const nights = useNights();
   const id = state.queue.night;
@@ -62,7 +63,7 @@ function Head(): React.JSX.Element | null {
   if (id === undefined) return <InChecksButton />;
   const list = nights.data?.nights ?? [];
   if (id === null) return <NoRun last={list.find((n) => n.state === "ended") ?? null} />;
-  return <Live rec={liveRecord(list, id)} />;
+  return <Live rec={liveRecord(list, id)} counted={counts} />;
 }
 
 function NoRun({ last }: { last: Night | null }): React.JSX.Element {
@@ -112,7 +113,7 @@ function NoRun({ last }: { last: Night | null }): React.JSX.Element {
   );
 }
 
-function Live({ rec }: { rec: Night | null }): React.JSX.Element {
+function Live({ rec, counted }: { rec: Night | null; counted: boolean }): React.JSX.Element {
   const { state, ix, writes, down, busy, tickets } = useBoard();
   // the counts take the chats' tickets too; Stop asks only about what the hub itself runs
   const items = liveItems(state.queue, state);
@@ -185,10 +186,10 @@ function Live({ rec }: { rec: Night | null }): React.JSX.Element {
       </div>
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
         {/* what happens now first; what ended, which only grows, stands back */}
-        <p className="text-sm" data-testid="head-counts">
+        {counted && <p className="text-sm" data-testid="head-counts">
           <span className="font-medium">{going || (ended === "" ? "nothing queued yet" : "nothing at work or queued")}</span>
           {ended !== "" && <span className="text-muted-foreground">{` · ${ended}`}</span>}
-        </p>
+        </p>}
         {state.queue.paused && !stopping && <Badge tone="warn" data-testid="head-paused">paused: nothing new starts</Badge>}
         {rec !== null && (
           <p className="text-xs text-muted-foreground" data-testid="run-started">

@@ -101,7 +101,8 @@ that is still checked or was taken back, and then runs `after_update` there (the
   as unsaved, then opened again from disk). When that cannot be done now (Unity plays), nothing moves.
 - From the first change until `after_update` is through, `<folder>.sb-editor-unusable` lies beside the folder. Cut off or
   over its time limit (5 minutes for each command, 10 for the transfer), the file stays and nothing plays there; the next
-  copy repairs the folder. Do not delete that file by hand.
+  copy repairs the folder. So does `machines editor`: it runs the project's `ready` first, and a project without one is
+  repaired at once. Do not delete that file by hand.
 - `after_update` ended with 1: that version does not build there. The compiler's lines are kept with the commit, plays of
   that commit answer with them, and the next commit is tried. Any other failure counts as cut off.
 - `GET /api/devices` has `copies` for each device: `commit`, `at`, `usable`, `why`, `errors`, `copying`, `kept`. The record

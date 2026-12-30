@@ -79,30 +79,28 @@ class TryFeedRunnerTest(RunnerCase):
                           '[ $n -le {f} ] && exit 1; exit 0\n'.format(c=self.root / "fails", f=fails))
         return "sh " + str(script)
 
-    def test_three_tries_each_read_their_own_steps_across_restart_and_history(self):
+    def test_both_tries_each_read_their_own_steps_across_restart_and_history(self):
         # Try 1: fake_worker commits nothing ("gave up"), fails verdict -> queued for try 2
-        # Try 2: fake_worker commits ("done"), fails check 1 -> queued for try 3
-        # Try 3: fake_worker commits ("done"), passes check 2 and lands
-        self.sb("set", "repo/one", "001", "checks=" + self.failing_check(1), "--no-sync")
-        self._modes = ["nothing", "commit", "commit"]
+        # Try 2: fake_worker commits ("done") and lands
+        self._modes = ["nothing", "commit"]
         self.only(1)
         self.until(lambda: self.state_of(KEY) in ("landed", "review", "done", "failed"))
         self.assertIn(self.state_of(KEY), ("landed", "review", "done"))
 
         item = self.items()[KEY]
         running = [s for s in item["stages"] if s["state"] == "running"]
-        self.assertEqual([s["try"] for s in running], [1, 2, 3], item["stages"])
-        self.assertEqual([s.get("log") for s in running], ["1.log", "1.log", "1.log"], running)
+        self.assertEqual([s["try"] for s in running], [1, 2], item["stages"])
+        self.assertEqual([s.get("log") for s in running], ["1.log", "1.log"], running)
         starts = [s["log_from"] for s in running]
         self.assertEqual(starts[0], 0)
-        self.assertTrue(starts[0] < starts[1] < starts[2], starts)
+        self.assertTrue(starts[0] < starts[1], starts)
 
         port = self.serve()
         qkey = quote(KEY)
 
         # Read each try over HTTP: each has ONLY its own steps, none from another try
         feeds = {}
-        for n in (1, 2, 3):
+        for n in (1, 2):
             code, body = self.get_json(port, f"/api/item/feed?key={qkey}&try={n}")
             self.assertEqual(code, 200, (n, body))
             self.assertEqual(body["log"], "1.log")
@@ -119,24 +117,22 @@ class TryFeedRunnerTest(RunnerCase):
             self.assertEqual(tail["events"], [])
             self.assertEqual(tail["offset"], body["offset"])
 
-        # Try 1 ended with "gave up" (ok=False); tries 2 and 3 ended with "done" (ok=True)
+        # Try 1 ended with "gave up" (ok=False); try 2 ended with "done" (ok=True)
         self.assertEqual([e for e in feeds[1]["events"] if e["k"] == "end"][0], {"k": "end", "ok": False, "text": "gave up"})
         self.assertEqual([e for e in feeds[2]["events"] if e["k"] == "end"][0], {"k": "end", "ok": True, "text": "done"})
-        self.assertEqual([e for e in feeds[3]["events"] if e["k"] == "end"][0], {"k": "end", "ok": True, "text": "done"})
-        # Offsets match each try's slice boundaries: try 1 stops at try 2's start, try 2 stops at try 3's start
+        # Offsets match each try's slice boundaries: try 1 stops at try 2's start
         self.assertEqual(feeds[1]["offset"], starts[1])
-        self.assertEqual(feeds[2]["offset"], starts[2])
-        self.assertGreater(feeds[3]["offset"], starts[2])
+        self.assertGreater(feeds[2]["offset"], starts[1])
 
         # Try that never was -> 404
-        for bad in ("0", "4", "99", "abc"):
+        for bad in ("0", "3", "99", "abc"):
             code, err = self.get_json(port, f"/api/item/feed?key={qkey}&try={bad}")
             self.assertEqual(code, 404, (bad, err))
 
         # After a hub restart, each try still reads identically
         self.restart()
         port2 = self.serve()
-        for n in (1, 2, 3):
+        for n in (1, 2):
             code, body = self.get_json(port2, f"/api/item/feed?key={qkey}&try={n}")
             self.assertEqual(code, 200, (n, body))
             self.assertEqual(body["events"], feeds[n]["events"])
@@ -150,11 +146,11 @@ class TryFeedRunnerTest(RunnerCase):
             self.hub._save()
         self.assertNotIn(KEY, [i["key"] for i in self.hub._data["queue"]["items"]])
         self.assertIsNotNone(self.hub.history.find(KEY))
-        for n in (1, 2, 3):
+        for n in (1, 2):
             code, body = self.get_json(port2, f"/api/item/feed?key={qkey}&try={n}")
             self.assertEqual(code, 200, (n, body))
             self.assertEqual(body["events"], feeds[n]["events"])
-        code, _ = self.get_json(port2, f"/api/item/feed?key={qkey}&try=4")
+        code, _ = self.get_json(port2, f"/api/item/feed?key={qkey}&try=3")
         self.assertEqual(code, 404)
 
 

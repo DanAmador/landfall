@@ -249,8 +249,8 @@ export const Fail = z.strictObject({
   unity: z.literal(true).optional(),
 });
 export type Fail = z.infer<typeof Fail>;
-/** The most tries a ticket gets (sbhub.py TRIES_MAX): the page says "try 3 of 5". */
-export const TRIES_MAX = 5;
+/** The most tries a ticket gets (sbhub.py TRIES_MAX): the page says "try 2 of 2". */
+export const TRIES_MAX = 2;
 
 export const CheckRun = z.strictObject({
   cmd: z.string(),
@@ -401,6 +401,9 @@ const itemFields = {
   /** Set on a landed item that was judged but whose ticket's close timed out every time: no second review runs, and
    * it ends once the ticket is closed. */
   unclosed: z.boolean().optional(),
+  /** Set on a landed item the review marked down: it is not being checked any more, it waits for the owner to close
+   * or reopen its ticket. */
+  flagged: z.boolean().optional(),
   /** Its review file, <run>/<num>-review.md, once the review started. */
   review: z.string().nullable().optional(),
   /** The one more try its first review asked for (partly or not met): set once, there is no other. Dropped when
@@ -491,6 +494,8 @@ export const TicketItem = z.strictObject({
   wave_clean: z.boolean().nullable().optional(),
   /** The review's look lines for it, kept until the wave lands and it resolves. */
   wave_look: z.record(z.string(), z.unknown()).nullable().optional(),
+  /** With `wave_held`: its review marked it down; the note it is flagged with once its wave lands. */
+  wave_flag: z.string().nullable().optional(),
   /** The worktree of the wave's ticket before it, which its own worktree is cut from. */
   wave_after: z.string().optional(),
   /** Queued for a Unity pass: its work is already in the main folder, so no worker runs; the integrator plays it. */
@@ -715,6 +720,8 @@ export const Queue = z.strictObject({
     .optional(),
   /** Repo -> its load, for each repo with anything queued or running. */
   repos: z.record(z.string(), RepoLoad).optional(),
+  /** Every known project -> how many of its tickets may run at once (git config sb.parallel); null: automatic. */
+  limits: z.record(z.string(), z.number().int().nullable()).optional(),
   /** Repo -> what the hub knows of its build from the after-landing checks. */
   builds: z.record(z.string(), Build).optional(),
   /** Queue key -> the landing whose after-landing checks run now (sbhub TicketRun.checking, ticket 185): with only
@@ -1136,6 +1143,8 @@ export const TicketRow = z.strictObject({
   has_done_when: z.boolean(),
   done_when: z.string(),
   question: z.string(),
+  /** Its `## Start here` lines, what its worker opens first (ticket 266); absent when it has none. */
+  start_here: z.string().optional(),
   /** A decision ticket's `## Options`, the ➡️ one recommended; optional while an older hub runs. */
   options: z.array(z.strictObject({ text: z.string(), recommended: z.boolean() })).optional(),
   /** The owner's answer to a decision ticket (sbmap rule); null until they answer. */
@@ -1215,6 +1224,7 @@ export const MapTicket = z.strictObject({
     ended: Seconds.nullable(),
     /** When its work landed; a failed run with it landed and waits for the owner's look. Absent from an older hub. */
     landed_at: Seconds.nullable().optional(),
+    flagged: z.boolean().optional(),
   }).nullable(),
   blocked_by: z.array(Blocker),
   file: z.string(),
@@ -1582,6 +1592,7 @@ const EVENT_KINDS: readonly string[] = [
   "timer/fire", "queue/set", "queue/add", "queue/route", "queue/remove", "queue/move", "queue/map", "queue/move_map", "queue/pause", "queue/parallel", "queue/shares",
   "queue/agent", "queue/agents", "queue/repo_agents", "queue/agent_max", "queue/agent_hide", "queue/options", "queue/job", "queue/integrate", "queue/land", "queue/sweep", "queue/finish", "queue/remove_job", "queue/stop",
   "queue/item_agent", "night/start", "night/stop", "night/rename", "night/fresh", "run/integrate", "run/take", "run/done",
+  "map/close",
   ...TicketAction.options.map((a) => `ticket/${a}`),
 ];
 /** The writes that go through the inbox: hub_state.py's EVENT_KINDS. */
@@ -1597,6 +1608,8 @@ export const EventBody = z.strictObject({
 });
 export const EventAnswer = z.strictObject({ ok: z.literal(true), event: EventRow });
 export const ClearQuietAnswer = z.strictObject({ ok: z.literal(true), cleared: z.number().int() });
+/** POST /api/map/close: close a finished map (writes its report and moves it to the archive). */
+export const MapCloseBody = z.strictObject({ map: z.string().min(1) });
 /** POST /api/review/now: `map` starts that map's review alone; none starts every map's. */
 export const ReviewNowBody = z.strictObject({ map: z.string().min(1).optional() });
 /** POST /api/review/now: the maps whose review it started (none while each already runs one). */

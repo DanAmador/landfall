@@ -13,7 +13,7 @@ const noteOf = async (page: Page, num: number): Promise<string> => {
   return readFileSync(join(dir, file), "utf8");
 };
 const panel = async (page: Page, key: string): Promise<ReturnType<Page["getByRole"]>> => {
-  await page.goto(`/next/?t=${encodeURIComponent(key)}`);
+  await page.goto(`/next/?rt=flow&t=${encodeURIComponent(key)}`);
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByRole("region", { name: "Steer" })).toBeVisible();
   return sheet.getByRole("region", { name: "Steer" });
@@ -84,7 +84,7 @@ test("a loop in the order is refused with sbmap's words and the note is left as 
 test("a running ticket's Done when changes and its worker is told; the order waits until it stops", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto("/next/?t=demo%2Fboard%235");
+  await page.goto("/next/?rt=flow&t=demo%2Fboard%235");
   const sheet = page.getByRole("dialog");
   const steer = sheet.getByRole("region", { name: "Steer" });
   await expect(steer).toContainText("a change to Done when or Files is saved and sent to it");

@@ -1,6 +1,7 @@
 /**
  * Home, what a bare link opens: the live run to watch and to work on. The run's head has its name, its counts and its
- * controls, once; under it the tab picked in the top bar: Flow, the graph with its agents beside it and the box for plain
+ * controls, once; under it the tab picked in the top bar: Overview, every
+ * ticket of the run on one screen; Flow, the graph with its agents beside it and the box for plain
  * words under it; To do, the one list of what waits for you; Queue, the line to come.
  */
 import { IconAlertTriangle, IconHourglass } from "@tabler/icons-react";
@@ -12,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { AskBox } from "./AskBox.tsx";
 import { useBoard } from "./context.tsx";
 import { FlowDesk } from "./FlowDesk.tsx";
+import { Overview } from "./Overview.tsx";
 import { QueueTab } from "./QueueTab.tsx";
 import { RunHead } from "./RunHead.tsx";
 import { TodoList } from "./TodoList.tsx";
@@ -34,7 +36,13 @@ export function HomeView({ w, projects }: { w: Waits; projects: readonly [string
           {l.text}
         </p>
       ))}
-      <RunHead />
+      <RunHead counts={tab !== "overview"} />
+      {tab === "overview" && (
+        <>
+          <Overview />
+          {!READONLY && <AskBox />}
+        </>
+      )}
       {tab === "flow" && (
         <>
           <FlowDesk />

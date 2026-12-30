@@ -579,7 +579,7 @@ describe("nightGraph's layout pass (ticket 221): linked boxes side by side, y st
     const input = nightInput([...its, ...more]);
     expect(nightGraph(input).boxes).toHaveLength(150);
     // This thread's own CPU time, not the clock, which also counts the wait for a core: beside the hub's whole check
-    // the fastest of five read over 50 ms on the clock. The fastest of five leaves out the warm-up.
+    // the fastest of five read 270 ms on the clock (2026-12-24). The fastest of five leaves out the warm-up.
     let best = Infinity;
     for (let i = 0; i < 5; i++) {
       const before = process.threadCpuUsage();
@@ -750,12 +750,12 @@ describe("stageBands", () => {
     // contract/fixtures/state/stages.json: written by tests/test_hub_stages.py from a hub's run
     const state = JSON.parse(readFileSync(join(import.meta.dirname, "../../../contract/fixtures/state/stages.json"), "utf8")) as State;
     const items = [...state.queue.items, ...(state.queue.cleared ?? [])];
-    const i = items.find((x) => x.stages?.some((s) => s.try === 3));
-    if (i === undefined) throw new Error("the fixture lost its item with three tries");
+    const i = items.find((x) => x.stages?.some((s) => s.try === 2));
+    if (i === undefined) throw new Error("the fixture lost its item with a second try");
     const b = stageBands(i, 0, 2000, (t) => (t - (i.stages?.[0]?.at ?? 0)) * 100, i.stages?.at(-1)?.at ?? 0) ?? [];
     expect(b).toHaveLength(i.stages?.length ?? 0);
     const tries = (i.stages ?? []).map((s) => s.try);
-    // up to its second try; the owner's new go after the third starts at try 1 again
+    // up to its second try; the owner's new go after that one failed starts at try 1 again
     const first = b.slice(0, tries.indexOf(2)).filter((_, k) => i.stages?.[k]?.state !== "queued");
     expect(first.map((x) => [x.failed, x.tone])).toEqual([[true, "no checks"], [true, "no checks"]]);
     expect(b.some((x) => x.label.startsWith("Checks · try 2 · sonnet"))).toBe(true);

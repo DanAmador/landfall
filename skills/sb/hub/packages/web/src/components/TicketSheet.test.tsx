@@ -48,6 +48,7 @@ describe("a finished worker's row among the agents", () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: true, media: q, addEventListener: () => undefined, removeEventListener: () => undefined }));
     const was = fetch;
     vi.stubGlobal("fetch", vi.fn((input: string) => (input.startsWith("/api/state") ? Promise.resolve(json(addLinks("GET /api/state", s, bare))) : was(input))));
+    setLink({ view: "home", rt: "flow" }); // the agents are beside the graph
     render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
     const row = (await screen.findByTestId("crew")).querySelector<HTMLElement>("[data-health]");
     expect(row?.dataset.health).toBe("finished");
@@ -64,7 +65,7 @@ describe("the ticket sheet of a ticket whose work landed", () => {
     await within(sheet).findByRole("button", { name: "Finish it" });
     expect(within(sheet).queryByRole("button", { name: "Good enough, close it" })).toBeNull();
     expect(within(sheet).queryByRole("button", { name: "Queue it" })).toBeNull();
-    expect(within(sheet).getByTestId("sheet-badge").textContent).toBe("landed, partly met");
+    expect(within(sheet).getByTestId("sheet-badge").textContent).toBe("landed, for your review");
     expect(within(sheet).queryByText(/^Failed/)).toBeNull();
     // the actions say what they set in plain words
     fireEvent.click(within(sheet).getByRole("button", { name: /^More for/ }));

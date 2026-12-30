@@ -156,4 +156,49 @@ describe("sidebarTree", () => {
     expect(readLink("?view=run&act=1").view).toBe("home");
     expect(readLink("?act=1").view).toBe("home");
   });
+
+  it("hides a hidden map until it runs, lists it under Show all as hidden, and always lists a picked map", () => {
+    const hidden = new Set(["sb/idle", "other/live"]);
+    const base = sidebarTree(s, tickets, none, undefined, hidden, false);
+    const sb = base.projects.find((p) => p.project === "sb");
+    expect(sb?.maps.map((m) => m.map)).toEqual(["sb/busy"]);
+    expect(sb?.rest.map((m) => m.map)).not.toContain("sb/idle");
+    // other had only other/live (hidden) and other/old (rest), so other stays with its rest line
+    const other = base.projects.find((p) => p.project === "other");
+    expect(other?.maps).toEqual([]);
+    expect(base.hiddenCount).toBe(2);
+
+    // Once a hidden map starts running, it shows again
+    const runningState = state([...s.queue.items, item("sb/idle#1", "running")]);
+    const runningTree = sidebarTree(runningState, tickets, none, undefined, hidden, false);
+    const sbRun = runningTree.projects.find((p) => p.project === "sb");
+    expect(sbRun?.maps.map((m) => [m.map, m.running, m.hidden])).toEqual([
+      ["sb/busy", true, false],
+      ["sb/idle", true, true],
+    ]);
+    expect(runningTree.hiddenCount).toBe(1);
+
+    // Under Show all, hidden maps appear dimmed with hidden: true (for Unhide)
+    const shownAll = sidebarTree(s, tickets, none, undefined, hidden, true);
+    const sbAll = shownAll.projects.find((p) => p.project === "sb");
+    const idleAll = sbAll?.maps.find((m) => m.map === "sb/idle");
+    expect(idleAll).toMatchObject({ map: "sb/idle", hidden: true, dimmed: true });
+
+    // A picked map is always listed even when hidden and Show all is off
+    const pickedTree = sidebarTree(s, tickets, { project: "sb", map: "sb/idle" }, undefined, hidden, false);
+    const sbPicked = pickedTree.projects.find((p) => p.project === "sb");
+    expect(sbPicked?.maps.map((m) => [m.map, m.dimmed])).toEqual([
+      ["sb/busy", false],
+      ["sb/idle", false],
+    ]);
+  });
+
+  it("tracks open ticket count per map so finished maps have open === 0", () => {
+    const pickedFinished = sidebarTree(state([]), tickets, { project: "sb", map: "sb/finished" }, undefined, undefined, false);
+    const sb = pickedFinished.projects.find((p) => p.project === "sb");
+    const fin = sb?.maps.find((m) => m.map === "sb/finished");
+    const busy = sb?.maps.find((m) => m.map === "sb/busy");
+    expect(fin?.open).toBe(0);
+    expect(busy?.open).toBe(4);
+  });
 });

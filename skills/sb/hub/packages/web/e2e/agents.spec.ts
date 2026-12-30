@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("picks another model for one account and size, sees it, then goes back to the newest", async ({ page }) => {
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   await page.getByRole("tab", { name: /^Agents\b/ }).click();
   const menu = page.getByRole("combobox", { name: "Smart model of agy" });
   const agy = list.agy;
@@ -106,7 +106,7 @@ test("the line names the ticket that holds the queue, on Agents and in the run's
   await page.route("**/api/state*", (route) => route.fulfill({ json: recorded }));
   const total = recorded.queue.items.filter((i) => i.state === "queued").length;
   const line = `${String(rest.length)} of ${String(total)} tickets wait behind `;
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   await expect(page.getByTestId("holds")).toContainText(line);
   await page.getByRole("tab", { name: /^Agents\b/ }).click();
   await expect(page.getByTestId("holds")).toContainText(line);
@@ -121,4 +121,17 @@ test("the line says so when nothing is queued", async ({ page }) => {
   await page.route("**/api/state*", (route) => route.fulfill({ json: recorded }));
   await page.goto("/next/?view=agents");
   await expect(page.getByTestId("holds")).toHaveText("Nothing is queued.");
+});
+
+test("a project with nothing queued shows its own number, not Automatic", async ({ page }) => {
+  // the recorded state with its load taken away, as the hub sends an idle project: a limit and no entry in repos
+  const state = addLinks("GET /api/state", body("state"), { exists: () => false, real: (p) => p, findTicket: () => null, runs: {} }) as { queue: { repos?: object; items: unknown[]; limits?: Record<string, number | null> } };
+  const limit = state.queue.limits?.["/fixture/repo"];
+  if (typeof limit !== "number") throw new Error("the recorded state has no number for /fixture/repo");
+  state.queue.repos = {};
+  state.queue.items = [];
+  await page.route("**/api/state*", (route) => route.fulfill({ json: state }));
+  await page.route("**/api/devices", (route) => route.fulfill({ json: body("devices") }));
+  await page.goto("/next/?view=agents");
+  await expect(page.getByLabel("Agents at once in repo")).toHaveValue(String(limit));
 });

@@ -36,11 +36,11 @@ test("Not landed lists the failed and the waiting ticket with their reasons, com
   const failed = list.locator("li[data-key='repo/one#1']");
   // its status line says why, from the hub's outcome
   await expect(failed.locator("[data-outcome='failed']")).toHaveText("failed");
-  await expect(failed).toContainText("3 commits on sb/repo-one-001");
+  await expect(failed).toContainText("2 commits on sb/repo-one-001");
   const waiting = list.locator("li[data-key='repo/one#2']");
   await expect(waiting.getByTestId("not-landed-why")).toHaveText("waiting");
   await expect(waiting.getByText("B", { exact: true })).toBeVisible();
-  await expect(waiting).toContainText("3 commits on sb/repo-one-002");
+  await expect(waiting).toContainText("2 commits on sb/repo-one-002");
   await expect(waiting.getByRole("button", { name: "Land", exact: true })).toBeDisabled();
   // the failed run is listed once, not again under Fell short
   await expect(page.getByTestId("home-list").locator("li[data-key='repo/one#1']")).toHaveCount(1);
@@ -66,14 +66,17 @@ test("Land on a row calls queue/land for that ticket; Land all calls it with non
 test("Land and explain posts once and says the hub's answer; a second press says why it is refused", async ({ page }) => {
   await open(page);
   let presses = 0;
+  const sweep = recorded("queue-sweep").body as { queued: { key: string }[] };
+  const swept = sweep.queued[0]?.key ?? "";
+  expect(swept).not.toBe("");
   await page.route("**/api/queue/sweep", (r) => {
     presses += 1;
     // the refusal depends on the queue, so it is no recording (tests/test_hub_land_sweep.py has the hub's words)
-    return presses === 1 ? r.fulfill({ json: recorded("queue-sweep").body }) : r.fulfill({ status: 400, json: { ok: false, error: "Land and explain is already queued or running: wait until it has finished" } });
+    return presses === 1 ? r.fulfill({ json: sweep }) : r.fulfill({ status: 400, json: { ok: false, error: "Land and explain is already queued or running: wait until it has finished" } });
   });
   const button = page.getByTestId("home-not-landed").getByRole("button", { name: "Land and explain" });
   await button.click();
-  await expect(page.getByText(/^Landing repo\/one#8\. After that, each stuck ticket gets a comment/)).toBeVisible();
+  await expect(page.getByText(`Landing ${swept}. After that, each stuck ticket gets a comment`)).toBeVisible();
   await button.click();
   await expect(page.getByText("Land and explain is already queued or running: wait until it has finished")).toBeVisible();
   expect(presses).toBe(2);

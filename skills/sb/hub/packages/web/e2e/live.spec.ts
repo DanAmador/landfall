@@ -4,7 +4,7 @@ test("a running ticket's panel shows its worker live, and a steer is sent and sh
   await page.request.post("/api/__restore");
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto("/next/?t=demo%2Fboard%235");
+  await page.goto("/next/?rt=flow&t=demo%2Fboard%235");
   const sheet = page.getByRole("dialog");
   const live = sheet.getByRole("region", { name: "Live" });
   // the worker's last sentence heads it; its sentences, calls and a failed result are in the feed

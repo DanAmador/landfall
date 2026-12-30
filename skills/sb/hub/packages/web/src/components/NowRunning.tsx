@@ -10,7 +10,7 @@ import { accountOf, dur, firstLine, itemInScope, itemTitle, type Scope } from "@
 import { liveState, nightBlocks, pairNight, type Pairing } from "@/lib/night.ts";
 import { long } from "@/lib/now.ts";
 import { helperCards, sessionCards, type SessionCard } from "@/lib/sessions.ts";
-import { BADGE_TONE, itemStatus } from "@/lib/status.ts";
+import { BADGE_TONE, forReview, itemStatus } from "@/lib/status.ts";
 import { cn } from "@/lib/utils";
 import { who } from "@/lib/who.ts";
 import { BranchTag, WhoLabels } from "./bits.tsx";
@@ -23,7 +23,7 @@ import { StuckFlag } from "./StuckFlag.tsx";
 const CHECKING: readonly QueueItem["state"][] = ["checking", "landing", "landed", "review", "recheck"];
 
 /** The tickets whose worker finished and that nothing has closed yet, in the given pick. */
-export const inChecks = (state: State, scope: Scope): QueueItem[] => state.queue.items.filter((i) => CHECKING.includes(i.state) && itemInScope(scope, i));
+export const inChecks = (state: State, scope: Scope): QueueItem[] => state.queue.items.filter((i) => CHECKING.includes(i.state) && !forReview(i) && itemInScope(scope, i));
 
 /** How long it has been in its checks: from when it landed, else from when its worker started. */
 function waitedFor(i: QueueItem, now: number): string {

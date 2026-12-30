@@ -2,7 +2,7 @@
  * The side panel, a shadcn Sheet: a ticket's place in the queue and what its worker left, then the same actions as
  * the old panel. What the vault already shows (comments, handoffs) opens in Obsidian instead of being copied here.
  */
-import { IconArrowBackUp, IconChevronDown, IconChevronUp, IconListNumbers, IconMail, IconNotebook, IconPlayerStop, IconRefresh } from "@tabler/icons-react";
+import { IconArrowBackUp, IconChevronDown, IconChevronUp, IconListNumbers, IconMail, IconNotebook, IconPlayerStop, IconRefresh, IconRoute } from "@tabler/icons-react";
 import { useState } from "react";
 import type * as React from "react";
 import type { TicketAction, TicketDetail } from "@sb-hub/contract";
@@ -13,7 +13,7 @@ import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { QueueItem, TicketRow } from "@sb-hub/contract";
 import { addable, agentOf, ago, dur, firstLine, folder, itemProject, itemTitle, liveOf, mapTitle, openState, plainReason, projOf, type RowState, type TicketIndex } from "@/lib/board.ts";
-import { BADGE_TONE, canQueueAgain, hasLanded, itemStatus, statusKind, workKept, type StatusTone } from "@/lib/status.ts";
+import { BADGE_TONE, canQueueAgain, forReview, hasLanded, itemStatus, statusKind, workKept, type StatusTone } from "@/lib/status.ts";
 import { useTicketDetail } from "@/lib/hub.ts";
 import { useDocked } from "@/lib/dock.ts";
 import { setLink, useLink } from "@/lib/link.ts";
@@ -213,6 +213,12 @@ export function TicketPanel({ itemKey }: { itemKey: string }): React.JSX.Element
         {t?.checks.length === 0 && t.state !== "not ready" && <p className="text-sm text-warn">It has no checks: the review of its Done when is its only check.</p>}
         {t?.state === "not ready" && <p className="text-sm text-warn">{`It cannot be queued: ${t.reason}.`}</p>}
         <WhatHappened itemKey={itemKey} item={i} run={null} paths={t?.paths ?? []} />
+        {t && !isJob && (
+          <Button size="sm" variant="outline" className="w-fit" onClick={() => { setLink({ goal: itemKey, t: "" }); }}>
+            <IconRoute aria-hidden />
+            Route to here
+          </Button>
+        )}
         {!failed && <QueueActions itemKey={itemKey} />}
         {d !== undefined && d.asks.length > 0 && !isJob && <AsksBlock itemKey={itemKey} asks={d.asks} open={d.open} />}
         {t && !isJob && <SteerBlock t={t} running={i?.state === "running" || i?.state === "review"} />}
@@ -300,7 +306,7 @@ function QueueActions({ itemKey, bare }: { itemKey: string; bare?: boolean }): R
     );
   }
   // its work landed: the main button closes it as it is; Queue it would pay for finished work
-  if (i !== null && hasLanded(i) && i.state === "failed") {
+  if (i !== null && hasLanded(i) && (i.state === "failed" || forReview(i))) {
     return (
       <Wrap title="Its work landed">
         <div className="flex flex-wrap items-center gap-2">
@@ -505,7 +511,7 @@ function TicketActions({ itemKey, mapChecks, lead }: { itemKey: string; mapCheck
   const [err, setErr] = useState<string | null>(null);
   const available: TicketAction[] = t ? ["comment", "done", "drop", ...(t.status === "claimed" ? (["release"] as const) : []), ...(waitingChecks && !changed ? (["recheck"] as const) : []), ...(changed ? (["done_when_accept", "done_when_restore"] as const) : []), "tier", "checks"] : ["comment"];
   const last = lastItem(state.queue.items, state.queue.cleared, itemKey);
-  const failed = last !== null && (last.state === "failed" || last.state === "skipped");
+  const failed = last !== null && (last.state === "failed" || last.state === "skipped" || forReview(last));
   const finish = failed && t !== undefined && itemStatus(last).action === "finish it" && !qv.live.has(itemKey) && addable(t, ix);
   const out: readonly TicketAction[] = !failed ? available : available.filter((a) => a === "done_when_accept" || a === "done_when_restore");
   const menu = !failed ? [] : [...available.filter((a) => !out.includes(a) && a !== "drop"), ...available.filter((a) => a === "drop")];

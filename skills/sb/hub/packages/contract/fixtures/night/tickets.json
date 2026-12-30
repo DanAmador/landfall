@@ -33,7 +33,7 @@
   "position": null,
   "priority": "C",
   "question": "",
-  "queued": false,
+  "queued": true,
   "reason": "ready",
   "repo": "/tmp/sb/repoA",
   "ruling": null,

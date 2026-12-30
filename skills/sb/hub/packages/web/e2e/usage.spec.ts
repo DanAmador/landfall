@@ -55,7 +55,7 @@ test("a signed-out account says since when and how to sign in, in place of its o
     Object.assign(body.installed.main ?? {}, { login: "expired", login_at: body.now - 600, dir: "/home/me/.claude" });
     await route.fulfill({ response: res, json: body });
   });
-  await page.goto("/next/");
+  await page.goto("/next/?rt=flow");
   const tab = page.getByRole("tab", { name: /^Agents\b/ });
   await expect(tab).toHaveAccessibleName(/main signed out$/); // the dot on the tab, said in words
   await expect(page.getByTestId("agents-dot")).toBeVisible();
