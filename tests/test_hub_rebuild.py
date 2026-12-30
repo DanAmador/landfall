@@ -243,7 +243,7 @@ class RebuildTest(unittest.TestCase):
         self.rb, repo = rb, str(self.repo)
         Path(self.hub.home).mkdir(parents=True, exist_ok=True)
         sha = self.commit("skills/sb/scripts/sbhub.py")
-        with mock.patch.object(hub_rebuild, "RESTART_HOLD", 1), \
+        with mock.patch.object(hub_rebuild, "RESTART_HOLD", 60), \
                 only_popen() as fake:
             popen = fake.Popen
             t0 = time.time()
@@ -259,10 +259,13 @@ class RebuildTest(unittest.TestCase):
             th.start()
             th.join(0.3)
             self.assertEqual(landed, [])  # a landing waits for the hold
-            th.join(5)
-            self.assertTrue(landed and landed[0] - t0 >= 0.9)
-            while rb.busy(repo) and time.time() - t0 < 5:
-                time.sleep(0.05)
+            # both last the whole hold; the test ends them itself, so a slow machine cannot run past a short one
+            self.assertGreaterEqual(rb.switch_until, t0 + 60)
+            self.assertGreaterEqual(rb.going[str(Path(repo).resolve())], t0 + 60)
+            with rb.cond:
+                rb.switch_until = rb.going[str(Path(repo).resolve())] = time.time()
+            th.join(10)
+            self.assertTrue(landed)
             self.assertFalse(rb.busy(repo))  # the service never ended it: reviews start again after the hold
         self.assertEqual(self.told(), [])
 

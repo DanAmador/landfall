@@ -1286,7 +1286,8 @@ class TicketRun:
             if stopped:
                 return stopped
         # a research ticket has no stage: it is judged while the repo's tool is down (ticket 193)
-        down = None if judged_while_down(t, over) else self.down(t["repo"])
+        other_editors = bool(self.kinds.of(t["repo"]).stage(t["repo"]) and hub_editors.stage_devices(self.hub.home, t["repo"]))
+        down = None if judged_while_down(t, over) or other_editors else self.down(t["repo"])
         if down:  # nothing is checked or landed while the repo's tool does not answer: no try, it waits (ticket 189)
             return self.result(item, "recheck", down, run, item.get("commit"), checks)
         changed = None if over else self.done_when_changed(item, run)
