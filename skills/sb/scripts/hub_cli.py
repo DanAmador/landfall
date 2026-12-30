@@ -438,14 +438,17 @@ def transcript_of(e: Mapping[str, Any]) -> str | None:
 
 
 def claimed_ticket(command: object, vault: str | os.PathLike[str] | None = None) -> str | None:
-    """The ticket a shell command claims with `sbmap.py claim <map> <NNN>`, by its title in the vault."""
+    """The ticket a shell command claims with `sbmap.py claim <map> <NNN>` (or `landfall map claim`), by its title
+    in the vault."""
     try:
         words = shlex.split(command) if isinstance(command, str) else []
     except ValueError:
         return None
     for i, w in enumerate(words):
-        if w.endswith("sbmap.py") and words[i + 1:i + 2] == ["claim"] and len(words) > i + 3:
-            where, num = words[i + 2], words[i + 3]
+        landfall = w.rsplit("/", 1)[-1] == "landfall" and words[i + 1:i + 2] == ["map"]
+        at = i + 2 if landfall else i + 1  # where sbmap's own command is
+        if (landfall or w.endswith("sbmap.py")) and words[at:at + 1] == ["claim"] and len(words) > at + 2:
+            where, num = words[at + 1], words[at + 2]
             root = Path(vault or os.environ.get("SB_VAULT") or Path.home() / "Documents" / "Second Brain")
             try:
                 for f in sorted((root / "wayfinder" / where / "issues").glob(num + "*.md")):

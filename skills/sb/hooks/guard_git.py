@@ -386,10 +386,12 @@ def _dot_git_write(c):
 
 def _sbmap_write(words):
     """The sbmap write these words run, or None. sbmap is looked for at any place in the words, so interpreter flags
-    do not hide it (`python3 -u -X utf8 .../sbmap.py`, `uv run sbmap.py`, `python3 -m sbmap`)."""
+    do not hide it (`python3 -u -X utf8 .../sbmap.py`, `uv run sbmap.py`, `python3 -m sbmap`). `landfall map`
+    (bin/landfall) is sbmap too."""
     for i, t in enumerate(words):
-        if _program(t) in ("sbmap", "sbmap.py"):
-            rest = words[i + 1:]
+        landfall = _program(t) == "landfall" and words[i + 1:i + 2] == ["map"]
+        if landfall or _program(t) in ("sbmap", "sbmap.py"):
+            rest = words[i + 2 if landfall else i + 1:]
             sub = next((x for x in rest if not x.startswith("-")), None)
             if sub in SBMAP_WRITE_FLAG and "--write" in rest:
                 return sub + " --write"

@@ -3,6 +3,7 @@
 Skills, hooks and a local hub (queue, runner, board) for running tickets from an Obsidian vault. README.md is for people.
 
 ## Folders
+- `bin/landfall`: the short command on PATH: `landfall map|hub|service` runs `sbmap.py`, `sbhub.py`, `sbhub_service.sh`.
 - `skills/sb/scripts/`: the Python tools: `sbmap.py` (maps and tickets), `sbqueue.py`, `sbhub.py` + `hub_*.py` (the hub core).
 - `skills/sb/hub/packages/`: pnpm workspace: `contract` (zod schemas, shared types), `server`, `web` (board page, Playwright e2e).
 - `skills/sb/{verbs,reference,templates,hooks}/`: slash-verb prompts, docs (`reference/contract.md`, `hub.md`, the index of `hub/`), `guard_git.py`.

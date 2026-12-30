@@ -1,0 +1,31 @@
+#!/bin/sh
+# landfall: one short command for the map tool, the hub and its background service, from any folder.
+# It is linked onto PATH (install.sh), so it follows the links back to its own checkout first.
+set -eu
+
+me=$0
+while [ -h "$me" ]; do
+    to=$(readlink "$me")
+    case $to in
+        /*) me=$to ;;
+        *) me=$(dirname "$me")/$to ;;
+    esac
+done
+scripts=$(CDPATH='' cd -P "$(dirname "$me")/../skills/sb/scripts" && pwd)
+
+usage() {
+    echo "usage: landfall map <command> ...      maps and tickets (sbmap.py)"
+    echo "       landfall hub <command> ...      the hub and its queue (sbhub.py)"
+    echo "       landfall service <command> ...  the hub as a background service (sbhub_service.sh)"
+}
+
+[ $# -gt 0 ] || { usage; exit 0; }
+tool=$1
+shift
+case $tool in
+    map) exec python3 "$scripts/sbmap.py" "$@" ;;
+    hub) exec python3 "$scripts/sbhub.py" "$@" ;;
+    service) exec "$scripts/sbhub_service.sh" "$@" ;;
+    -h|--help|help) usage ;;
+    *) echo "landfall: unknown command: $tool" >&2; usage >&2; exit 2 ;;
+esac

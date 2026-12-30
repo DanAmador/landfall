@@ -521,6 +521,13 @@ class GapsTest(RefusedTest):
         self.allowed(("git add skills/sb/scripts/sbmap.py", "python3 -m unittest tests/test_sbmap_spend.py",
                       "grep -n resolve skills/sb/scripts/sbmap.py"))
 
+    def test_landfall_map_is_sbmap(self):
+        self.refused(("landfall map resolve r/m 1 --by me", "~/.local/bin/landfall map resolve r/m 1",
+                      "cd /x && /opt/sb/bin/landfall map close r/m 1", "timeout 30 sh bin/landfall map claim r/m 1",
+                      "landfall map bundle r/m 1 2 --name x"), "write a comment instead")
+        self.allowed(("landfall map comment r/m 1 --text 'R: x'", "landfall map show sb-workflow/landfall 1",
+                      "landfall map migrate r/m", "landfall hub queue", "landfall"))
+
     def test_text_fed_to_a_command_is_not_a_command(self):
         self.allowed(("cat > /tmp/x.md <<'EOF'\ngit push\ngit reset --hard\nEOF", "git log --grep='git push'",
                       "echo 'git push; git tag v1'"))

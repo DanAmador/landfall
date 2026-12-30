@@ -43,7 +43,7 @@ PNPM_QUICK = [QUICK if c.endswith(" test") else c for c in PNPM]
 PYTHON = ["python3 tests/run_parallel.py"]
 PYTHON_INSTALLS = ["SB_TEST_INSTALLS=1 " + PYTHON[0]]
 LOCK_FILE = "skills/sb/hub/pnpm-lock.yaml"
-PYTHON_DIRS = ("skills/sb/scripts", "skills/sb/hooks", "skills/sb/templates", "mods", "tests")
+PYTHON_DIRS = ("skills/sb/scripts", "skills/sb/hooks", "skills/sb/templates", "mods", "tests", "bin", "install.sh")
 HUB_DIRS = ("skills/sb/hub",)
 E2E = "skills/sb/hub/packages/web/e2e/"
 BIG_SPECS = ("board.spec.ts",)  # over half the browser suite by itself: after landing only
@@ -53,11 +53,13 @@ ALWAYS = "agents_page typed"  # the layout page's section names, and the types a
 # a script, or a folder of prompts: the tests/test_<name>.py files its behaviour shows in. Keep each to a minute or two
 # (python3 tests/run_parallel.py --times t.tsv <files>); a script left out runs the whole suite.
 REACHES = {
+    "bin/landfall": "landfall",
+    "install.sh": "landfall chat_guard",
     "skills/sb/scripts/hub_agents.py": "hub_models hub_drivers harness_cost start_crash hub_relay",
     "skills/sb/scripts/hub_base.py": "contract_keys hub_log hub_pacing ticket_list_cache",
     "skills/sb/scripts/hub_bwrap.py": "hub_bwrap",
     "skills/sb/scripts/hub_caches.py": "hub_caches hub_drivers queue_rules hub_tidy",
-    "skills/sb/scripts/hub_cli.py": "hub_cli run_ticket hub_land_all hub_editors",
+    "skills/sb/scripts/hub_cli.py": "hub_cli run_ticket hub_land_all hub_editors landfall",
     "skills/sb/scripts/hub_events.py": "hub_events hub_stages safe_restart hub_stops hub_window",
     "skills/sb/scripts/hub_window.py": "hub_window",
     "skills/sb/scripts/hub_outcomes.py": "hub_outcomes hub_events hub_runner run_ticket contract_fixtures hub_runs",
@@ -91,7 +93,7 @@ REACHES = {
     "skills/sb/scripts/sbqueue.py": "queue_rules queue_ready queue_facts ready reviews check_setup_wrong repo_checks",
     "skills/sb/scripts/sbruns.py": "hub_runs hub_feed",
     "skills/sb/scripts/wiki_bridge.py": "wiki_bridge wiki_tickets",
-    "skills/sb/hooks/guard_git.py": "guard_git chat_guard hub_guard hub_relay",
+    "skills/sb/hooks/guard_git.py": "guard_git chat_guard hub_guard hub_relay landfall",
     "skills/sb/hooks/sem_hint.py": "sem_hint",
     "skills/sb/hooks/install_chat_guard.py": "chat_guard",
     "skills/sb/templates": "hub_land_sweep queue_rules reviews search_rule start_crash bundles",
