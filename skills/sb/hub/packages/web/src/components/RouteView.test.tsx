@@ -33,8 +33,9 @@ afterEach(() => {
   setLink({ goal: "" });
 });
 
+const routeGoal = (fx("route.json").body as { goal: string }).goal;
 const open = (): void => {
-  setLink({ goal: "repo/four#9" });
+  setLink({ goal: routeGoal });
   render(<QueryClientProvider client={new QueryClient()}><Board /></QueryClientProvider>);
 };
 
@@ -43,7 +44,7 @@ describe("Route to here", () => {
     wouldAdd = 1;
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Queue 1 ticket" }, { timeout: 8000 }));
-    await waitFor(() => { expect(posted).toEqual([{ key: "repo/four#9" }]); });
+    await waitFor(() => { expect(posted).toEqual([{ key: routeGoal }]); });
     expect(await screen.findByText("Queued 0 tickets. Left out: repo/two#7 (waits for you: a grilling ticket needs you).", undefined, { timeout: 8000 })).not.toBeNull();
   }, 30_000);
 
