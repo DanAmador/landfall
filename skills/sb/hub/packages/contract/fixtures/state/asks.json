@@ -1,16 +1,6 @@
 {
  "agents": {},
  "aliases": {},
- "branches": {
-  "repo/one#1": {
-   "main": true,
-   "name": "main"
-  },
-  "repo/one#2": {
-   "main": true,
-   "name": "main"
-  }
- },
  "charge": {},
  "installed": {
   "main": {
@@ -22,8 +12,7 @@
     "haiku": "haiku",
     "opus": "opus",
     "sonnet": "sonnet"
-   },
-   "probed": 1794528000.0
+   }
   },
   "spare": {
    "dir": "/tmp/sb/.claude-spare",
@@ -59,7 +48,7 @@
  "queue": {
   "agent": "main",
   "bases": {
-   "/tmp/sb/repoA": {
+   "/tmp/sb/repo/one": {
     "project": "repo",
     "sha": "0000000000000000000000000000000000000000"
    }
@@ -73,9 +62,9 @@
      "at": 1794528000.0,
      "q": "Which name for the file?",
      "qid": "00000000",
-     "session": "00000000-0000-0000-0000-000000000000",
+     "session": "session-1",
      "session_dir": "/tmp/sb/.claude-main",
-     "tree": "/tmp/sb/repoA"
+     "tree": "/tmp/sb/repo/one"
     },
     "base_sha": "0000000000000000000000000000000000000000",
     "branch": null,
@@ -96,21 +85,21 @@
     "key": "repo/one#1",
     "kind": "ticket",
     "layer": null,
-    "log": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one/1.log",
+    "log": "/tmp/sb/run/1.log",
     "log_start": 0,
     "machine": null,
     "map": "repo/one",
     "map_title": "repo/one",
     "model": "sonnet",
-    "night": "night-20261113-010000",
+    "night": "n1",
     "note": "waits for you: Which name for the file?",
     "paths": null,
     "pid": null,
     "pid_start": null,
-    "repo": "/tmp/sb/repoA",
-    "run": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one",
+    "repo": "/tmp/sb/repo/one",
+    "run": "/tmp/sb/run",
     "runner": "main",
-    "session": "00000000-0000-0000-0000-000000000000",
+    "session": "session-1",
     "session_dir": "/tmp/sb/.claude-main",
     "sessions": [
      {
@@ -130,14 +119,6 @@
      "tries": 1
     },
     "stages": [
-     {
-      "agent": null,
-      "at": 1794528000.0,
-      "model": null,
-      "note": "",
-      "state": "queued",
-      "try": 1
-     },
      {
       "agent": "main",
       "at": 1794528000.0,
@@ -203,26 +184,26 @@
     "kind": "ticket",
     "landed_at": 1794528000.0,
     "layer": null,
-    "log": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one/2.log",
+    "log": "/tmp/sb/run/2.log",
     "log_start": 0,
     "machine": null,
     "map": "repo/one",
     "map_title": "repo/one",
     "model": "sonnet",
-    "night": "night-20261113-010000",
+    "night": "n1",
     "note": "landed, not judged yet: the Opus review judges it with its map's next batch",
     "paths": null,
     "pid": null,
     "pid_start": null,
     "rechecks": null,
-    "repo": "/tmp/sb/repoA",
+    "repo": "/tmp/sb/repo/one",
     "review": null,
     "review_hold": {
      "asks": 1
     },
-    "run": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one",
+    "run": "/tmp/sb/run",
     "runner": "main",
-    "session": "00000000-0000-0000-0000-000000000000",
+    "session": "session-2",
     "session_dir": "/tmp/sb/.claude-main",
     "sessions": [
      {
@@ -285,21 +266,17 @@
     "verdict": null
    }
   ],
-  "limits": {
-   "/tmp/sb/repoA": 1
-  },
   "maps": [
    "repo/one"
   ],
-  "night": "night-20261113-010000",
+  "night": null,
   "paused": false,
-  "repos": {},
   "runs": {
-   "repo/one": "/tmp/sb/Vault/wayfinder/repo/runs/2026-11-13-one/2026-11-13-one.md"
+   "repo/one": "/tmp/sb/run/board.md"
   },
-  "seeded": true,
+  "seeded": false,
   "stop_at": null,
-  "version": 17
+  "version": 15
  },
  "seen": [],
  "tickets_read": {
