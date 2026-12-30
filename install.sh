@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Links the landfall command (bin/landfall) into ~/.local/bin. Links skills/sb into the shared skills folder and into Claude Code's, the way the other shared
+# Links the landfall command (bin/landfall) into ~/.local/bin. Links skills/sb and skills/landfall into the shared skills folder and into Claude Code's, the way the other shared
 # skills are linked (~/.claude/skills/<name> -> ../../.agents/skills/<name>), installs the
 # third-party skills pinned in skills-lock.json the same way, and installs the obsidian-links and
 # vault-link-check mods into every Claude Code config, so vault links in chat open the note and a
@@ -19,6 +19,10 @@ mkdir -p "$HOME/.agents/skills" "$HOME/.claude/skills" "$HOME/.gemini/config/ski
 link "$here/skills/sb" "$HOME/.agents/skills/sb"
 link "../../.agents/skills/sb" "$HOME/.claude/skills/sb"
 link "$here/skills/sb" "$HOME/.gemini/config/skills/sb"
+# /landfall is the same workflow under its new name; /sb stays.
+link "$here/skills/landfall" "$HOME/.agents/skills/landfall"
+link "../../.agents/skills/landfall" "$HOME/.claude/skills/landfall"
+link "$here/skills/landfall" "$HOME/.gemini/config/skills/landfall"
 chmod +x "$here/skills/sb/scripts/sbmap.py"
 
 # The short command: `landfall map|hub|service` from any folder. No shell file is edited.

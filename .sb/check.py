@@ -43,7 +43,7 @@ PNPM_QUICK = [QUICK if c.endswith(" test") else c for c in PNPM]
 PYTHON = ["python3 tests/run_parallel.py"]
 PYTHON_INSTALLS = ["SB_TEST_INSTALLS=1 " + PYTHON[0]]
 LOCK_FILE = "skills/sb/hub/pnpm-lock.yaml"
-PYTHON_DIRS = ("skills/sb/scripts", "skills/sb/hooks", "skills/sb/templates", "mods", "tests", "bin", "install.sh")
+PYTHON_DIRS = ("skills/sb/scripts", "skills/sb/hooks", "skills/sb/templates", "mods", "tests", "bin", "install.sh", "skills/landfall")
 HUB_DIRS = ("skills/sb/hub",)
 E2E = "skills/sb/hub/packages/web/e2e/"
 BIG_SPECS = ("board.spec.ts",)  # over half the browser suite by itself: after landing only
@@ -55,6 +55,7 @@ ALWAYS = "agents_page typed"  # the layout page's section names, and the types a
 REACHES = {
     "bin/landfall": "landfall",
     "install.sh": "landfall chat_guard",
+    "skills/landfall": "landfall",
     "skills/sb/scripts/hub_agents.py": "hub_models hub_drivers harness_cost start_crash hub_relay",
     "skills/sb/scripts/hub_base.py": "contract_keys hub_log hub_pacing ticket_list_cache",
     "skills/sb/scripts/hub_bwrap.py": "hub_bwrap",

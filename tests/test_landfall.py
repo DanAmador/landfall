@@ -1,6 +1,7 @@
 """The short `landfall` command (bin/landfall): what it runs and passes on, that a claim made with it is seen, and
 what install.sh links into an empty home."""
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -79,6 +80,20 @@ class ClaimTest(unittest.TestCase):
             self.assertIsNone(hub_cli.claimed_ticket("landfall map", vault=d))
 
 
+class SkillTest(unittest.TestCase):
+    def test_landfall_points_at_sbs_skill_with_the_same_hint(self):
+        folder = REPO / "skills" / "landfall"
+        thin = (folder / "SKILL.md").read_text(encoding="utf-8")
+        full = (REPO / "skills" / "sb" / "SKILL.md").read_text(encoding="utf-8")
+        target = re.search(r"\]\(([^)]*SKILL\.md)\)", thin)
+        self.assertIsNotNone(target)
+        self.assertEqual((folder / target[1]).resolve(), REPO / "skills" / "sb" / "SKILL.md")
+        for key in ("argument-hint", "disable-model-invocation"):
+            line = re.compile("^{}: .+$".format(key), re.M)
+            self.assertEqual(line.search(thin)[0], line.search(full)[0])
+        self.assertIn("\nname: landfall\n", thin)
+
+
 GIT_STUB = """#!{python}
 import json, os, sys
 if "clone" in sys.argv:  # no network: the folders install.sh copies each pinned skill from
@@ -114,6 +129,16 @@ class InstallTest(unittest.TestCase):
             self.assertFalse((home / name).exists(), name)
         r = subprocess.run([str(link)], capture_output=True, text=True, cwd=home)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_landfall_and_sb_are_in_all_three_skill_folders(self):
+        home, _ = self.install()
+        for folder in (".agents/skills", ".claude/skills", ".gemini/config/skills"):
+            for name in ("sb", "landfall"):
+                skill = home / folder / name
+                self.assertEqual(skill.resolve(), REPO / "skills" / name, skill)
+                self.assertTrue((skill / "SKILL.md").is_file(), skill)
+            # the file /landfall says to read, as an agent finds it from the linked folder
+            self.assertTrue(os.path.isfile(os.path.join(home / folder / "landfall", "../sb/SKILL.md")), folder)
 
     def test_nothing_to_add_when_the_folder_is_on_path(self):
         self.assertNotIn("export PATH", self.install(on_path=True)[1])
