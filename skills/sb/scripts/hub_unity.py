@@ -1086,8 +1086,9 @@ class UnityKind(hub_kinds.PlainKind):
         key, state = item["key"], res["state"]
         if repo and is_unity(repo) and unity_unjudged(res.get("note")):  # Unity was not reached: is it there at all?
             self.ask(sup, repo)
-        other_editors = bool(repo and not item.get("mac_only") and hub_editors.stage_devices(sup.hub.home, repo))
-        down = None if other_editors else (self.record(sup.hub, repo) if state == "recheck" else None)
+        down = self.record(sup.hub, repo) if state == "recheck" else None
+        if down and repo and not item.get("mac_only") and hub_editors.stage_devices(sup.hub.home, repo):
+            down = None  # another computer's Editor can take it: it does not wait for the Mac's
         hung = bool(down) and NO_UNITY in (res.get("note") or "")  # its own Unity stage lost the Editor
         hangs = (item.get("unity_hangs") or 0) + 1 if hung else item.get("unity_hangs")
         if hung and (hangs or 0) >= UNITY_HANGS_MAX:  # its Play froze Unity again: the owner looks, no third freeze

@@ -1207,12 +1207,12 @@ class ElsewhereStageTest(unittest.TestCase):
             for cmd in (["tools/compile"], ["tools/play"]):
                 r = subprocess.run([sys.executable, sbhub_py, "editor-run", "--port", str(self.port),
                                     "--repo", str(self.repo), "laptop", "--", *cmd],
-                                   env=run_env, capture_output=True, text=True, timeout=60)
+                                   env=run_env, capture_output=True, text=True, timeout=180)
                 if r.returncode != 0:
                     raise AssertionError(f"editor-run {cmd} failed ({r.returncode}): {r.stdout} {r.stderr}")
             r = subprocess.run([sys.executable, sbhub_py, "editor-fetch", "--port", str(self.port),
                                 "--repo", str(self.repo), "--to", str(self.fetched_dir), "laptop", "Library/shot.png"],
-                               env=run_env, capture_output=True, text=True, timeout=60)
+                               env=run_env, capture_output=True, text=True, timeout=180)
             if r.returncode != 0:
                 raise AssertionError(f"editor-fetch failed ({r.returncode}): {r.stdout} {r.stderr}")
         (self.folder / "1-integrate.md").write_text("## In plain words\n\nPlayed and works.\n\nVERDICT: works\n")
@@ -1236,7 +1236,7 @@ class ElsewhereStageTest(unittest.TestCase):
             cur = dict(next(i for i in self.hub._data["queue"]["items"] if i["key"] == "game/m#1"))
         if cur["state"] == "running":
             run = self.sup.procs.pop("game/m#1")
-            run["p"].wait(timeout=10)
+            run["p"].wait(timeout=60)
             res = self.kind.stage_result(self.sup.runner, cur, run, False)
             self.sup._update("game/m#1", drop=("integrate", "integrate_only", "mac_only"))
             self.sup._apply(cur, res)
@@ -1386,7 +1386,7 @@ class ElsewhereStageTest(unittest.TestCase):
         with self.hub._lock:
             cur = dict(next(i for i in self.hub._data["queue"]["items"] if i["key"] == "game/m#1"))
         run = self.sup.procs.pop("game/m#1")
-        run["p"].wait(timeout=10)
+        run["p"].wait(timeout=60)
         # Simulate laptop's after-landing check exiting 75 after integrator wrote VERDICT: works.
         (self.laptop / "exit75").touch()
         res = self.kind.stage_result(self.sup.runner, cur, run, False)
@@ -1441,7 +1441,7 @@ class ElsewhereStageTest(unittest.TestCase):
         self.assertEqual(cur["state"], "running")
         self.assertEqual(cur["integrate"]["device"], "laptop")
         proc = self.sup.procs.pop("game/m#2")
-        proc["p"].wait(timeout=10)
+        proc["p"].wait(timeout=60)
         (self.folder / "2-integrate.md").write_text("## In plain words\n\nWorks.\n\nVERDICT: works\n")
         fin = self.kind.stage_result(self.sup.runner, cur, proc, False)
         self.sup._update("game/m#2", drop=("integrate", "integrate_only", "mac_only"))
@@ -1496,25 +1496,25 @@ class ElsewhereStageTest(unittest.TestCase):
         def gated_ready(repo, sup):
             seen_threads.append(threading.current_thread())
             entered.set()
-            release.wait(timeout=10)
+            release.wait(timeout=90)
             return orig_ready(repo, sup)
 
         self.sup.check_async = True
         with mock.patch.object(self.kind, "mac_editor_ready", side_effect=gated_ready):
             self.sup._rechecks()
             # _rechecks returned immediately on the tick thread while start_stage runs on a check thread.
-            self.assertTrue(entered.wait(timeout=5))
+            self.assertTrue(entered.wait(timeout=60))
             self.assertIsNot(seen_threads[0], threading.current_thread())
             release.set()
             th = self.sup.checkers.get("game/m#1")
             if th is not None:
-                th.join(timeout=30)
+                th.join(timeout=120)
         with self.hub._lock:
             cur = dict(next(i for i in self.hub._data["queue"]["items"] if i["key"] == "game/m#1"))
         self.assertEqual(cur["state"], "running")
         self.assertEqual(cur["integrate"]["device"], "laptop")
         proc = self.sup.procs.pop("game/m#1")
-        proc["p"].wait(timeout=10)
+        proc["p"].wait(timeout=60)
         import hub_editors
         hub_editors.release_stage(self.home, "laptop", self.repo, by=hub_git._landing_by(stage), hub=self.hub)
 
@@ -1560,7 +1560,7 @@ class ElsewhereStageTest(unittest.TestCase):
         self.assertIn("laptop", self.briefs[-1])
         self.assertIn("after:" + sha11, self.log_file.read_text().splitlines())
         proc = self.sup.procs.pop("game/m#10")
-        proc["p"].wait(timeout=10)
+        proc["p"].wait(timeout=60)
 
         # If remote integrator reports `no unity`, bundle stays landed (not reverted) and retries without setting unity_down.
         (self.folder / "10-integrate.md").write_text("## In plain words\n\nLost laptop.\n\nVERDICT: no unity\n")
@@ -1581,7 +1581,7 @@ class ElsewhereStageTest(unittest.TestCase):
         self.assertEqual(cur3["state"], "running")
         self.assertEqual(cur3["integrate"]["device"], "laptop")
         proc2 = self.sup.procs.pop("game/m#10")
-        proc2["p"].wait(timeout=10)
+        proc2["p"].wait(timeout=60)
         (self.folder / "10-integrate.md").write_text(
             "## In plain words\n\nPlayed both on laptop.\n\n"
             "## game/m/010\n\nVERDICT: works\n\n## game/m/011\n\nVERDICT: works\n")

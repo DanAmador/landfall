@@ -964,6 +964,10 @@ def recover_elsewhere(home: str | os.PathLike[str], unlock: Callable[[str, str],
 def stage_devices(home: str | os.PathLike[str], repo: str | os.PathLike[str], *, include_off: bool = False) -> list[str]:
     """Computers with a trusted, configured editor folder for `repo`; normally only those switched on."""
     repo_path = os.path.realpath(os.path.expanduser(repo))
+    names = [n for n, m in hub_relay.machines(home).items()
+             if (include_off or not m.get("off")) and repo_path in (m.get("editors") or {})]
+    if not names:  # asked for every result of every repo: no git start where no computer has a folder for it
+        return []
     try:
         project = hub_project.load_project(repo_path) or {}
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -972,8 +976,7 @@ def stage_devices(home: str | os.PathLike[str], repo: str | os.PathLike[str], *,
     tool_lock = (project.get("tool") or {}).get("lock")
     if not settings.get("ready") or not tool_lock or repo_path not in hub_providers.read_trusted(home):
         return []
-    return [n for n, m in hub_relay.machines(home).items()
-            if (include_off or not m.get("off")) and repo_path in (m.get("editors") or {})]
+    return names
 
 
 def _holds_stage(home: str | os.PathLike[str], hub: Any, port: int | None, key: str, by: str) -> bool:

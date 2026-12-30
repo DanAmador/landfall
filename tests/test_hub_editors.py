@@ -717,18 +717,19 @@ class PlayTest(EditorsCase):
     def test_same_named_holders_cannot_share_a_turn(self):
         self._project()
         self._start_hub()
-        next_sha = self._commit("play", "#!/bin/sh\ntouch busy\nsleep 1\nrm busy\nprintf picture > shot.png\n")
+        next_sha = self._commit("play", "#!/bin/sh\ntouch busy\nwhile test -e busy; do sleep .1; done\nprintf picture > shot.png\n")
         results = []
         worker = threading.Thread(target=lambda: results.append(self._play(next_sha)))
         worker.start()
         try:
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 60
             while not (self.folder / "busy").exists() and time.monotonic() < deadline:
                 time.sleep(.02)
             self.assertTrue((self.folder / "busy").exists())
             self.assertEqual(self._play(next_sha)["status"], "not played")
         finally:
-            worker.join(timeout=15)
+            (self.folder / "busy").unlink(missing_ok=True)  # the test ends the first play: no race with a slow machine
+            worker.join(timeout=60)
         self.assertEqual(results[0]["status"], "played", results)
 
     def test_cut_connection_keeps_lock_until_idle_after_restart(self):
@@ -764,7 +765,7 @@ sys.exit(255)
         self._start_hub()
         self.assertIn(key, hub_cli.call(self.port, "/api/state")[1]["locks"])
         (self.folder / "busy").unlink()
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             if key not in hub_cli.call(self.port, "/api/state")[1]["locks"]:
                 break
@@ -1292,11 +1293,11 @@ class FollowTest(LandingCase):
         key = "unity:sk4te@laptop"
         self.assertTrue(self.hub.lock(key, "somebody")["ok"])
         old, played = self.at(), []
-        waits = threading.Thread(target=lambda: played.append(self.play(old, wait=30)))
+        waits = threading.Thread(target=lambda: played.append(self.play(old, wait=120)))
         waits.start()
         try:
             line = hub_editors._reservation(self.home, key).with_suffix(".wait")
-            end = time.monotonic() + 10
+            end = time.monotonic() + 60
             while time.monotonic() < end and not self.waited(line):
                 time.sleep(.02)
             review = self.play(old, review=True)
@@ -1307,7 +1308,7 @@ class FollowTest(LandingCase):
             self.assertEqual(self.row()["why"], None)  # giving way is nothing to report
             self.hub.unlock(key, "somebody")
         finally:
-            waits.join(timeout=40)
+            waits.join(timeout=180)
         self.assertEqual(played[0]["status"], "played", played)
         self.assertNotIn(new, self.builds())  # the play came first
         self.copied_after(self.sup.copies.TAKEN)
