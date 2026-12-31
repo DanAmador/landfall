@@ -2,6 +2,7 @@
 Play checks with no agent; one starts only for what failed or cannot be read. Same harness as test_hub_unity_stage."""
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -10,6 +11,7 @@ from test_hub_runner import TEMPLATES, git
 import test_hub_unity_stage as stage_tests
 import hub_editors
 import hub_events
+import hub_play
 
 COMPILE = """#!/bin/sh
 echo compile >> "$(git rev-parse --git-dir)/turns"
@@ -19,7 +21,8 @@ echo clean
 """
 PLAY = """#!/bin/sh
 echo "play $*" >> "$(git rev-parse --git-dir)/turns"
-case "$1" in fail) echo "BAD 3 m"; exit 0;; away) echo "no Editor"; exit 2;; /*) cat "$1"; exit 0;; esac
+case "$1" in fail) echo "BAD 3 m"; exit 0;; away) echo "no Editor"; exit 2;;
+  bake) echo new > baked.txt;; /*) cat "$1"; exit 0;; esac
 echo "$1 PASS-A 2.5 m"; echo "PASS-B"
 """
 
@@ -113,6 +116,16 @@ class HubPlaysTest(Turns):
         brief = [l["brief"] for l in self.launched if l["brief"].startswith("# Bring ")][0]
         self.assertIn("No passed check says it covers In Play line 1", brief)
 
+    def test_a_file_a_check_makes_is_an_agents_to_look_at(self):
+        self.lands(check(1, "`tools/play bake`"))
+        self.assertEqual(len(self.stages()), 1)
+        brief = [l["brief"] for l in self.launched if l["brief"].startswith("# Bring ")][0]
+        self.assertIn("leave the rest as it is: baked.txt", brief)
+
+    def test_what_the_worker_asks_beside_its_checks_is_an_agents(self):
+        self.lands(check(1), "By eye: the shield looks round.")
+        self.assertEqual((len(self.stages()), self.turns()[:2]), (1, ["compile", "play go"]))
+
     def test_with_nothing_the_hub_can_play_an_agent_starts_at_once(self):
         self.lands(check(1, "`tools/play a && tools/play b`"))
         self.assertEqual((len(self.stages()), self.turns()), (1, []))
@@ -138,6 +151,37 @@ class HubPlaysTest(Turns):
         self.assertEqual(git(self.repo, "diff", "--stat", before, "HEAD"), "")
         self.assertEqual(self.hub.state()["locks"], {})
         self.assertRaises(ProcessLookupError, os.kill, pid, 0)
+
+
+class PassTest(stage_tests.SupCase):
+    def test_a_pass_an_agent_takes_over_is_still_a_pass_and_keeps_its_tickets_commit(self):
+        own, head = "a" * 40, "b" * 40
+        stage = {"key": "game/m#1", "repo": str(self.repo), "before": head, "sha": head, "only": True, "hub_plays": True,
+                 "tree": None, "branch": "", "folder": str(self.root), "log": str(self.root / "l")}
+        item = {**self.hub._item("game/m#1"), "state": "running", "repo": str(self.repo), "integrate": stage, "commit": own,
+                "integrate_only": True, "run": str(self.root), "base_sha": head}
+        self.hub._data["queue"]["items"].append(item)
+        run = {"t": {"map": "game/m", "num": 1, "repo": str(self.repo), "title": "x"}, "base": head, "log": str(self.root / "l"), "start": 0,
+               "agent": "a", "p": mock.Mock(returncode=3)}
+        with mock.patch.object(self.sup, "_apply") as applied, mock.patch.object(self.sup, "_add_spend"), \
+                mock.patch("hub_undo.tidy_stage"):
+            self.sup._finish(dict(item), run, False)
+        res = applied.call_args[0][1]
+        self.assertEqual((res["state"], res["commit"], res["integrate"]["hub_played"]), ("integrate", own, True))
+        now = self.hub._data["queue"]["items"][0]
+        self.assertEqual((now.get("integrate"), now.get("integrate_only")), (None, True))
+
+
+class RunTest(unittest.TestCase):
+    def test_a_command_past_its_time_leaves_play_first_and_nothing_it_started_is_left(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "p").write_text("#!/bin/bash\ntrap 'echo left Play >> done' EXIT\nsleep 60\n")
+            (Path(d) / "p").chmod(0o755)
+            began = time.monotonic()
+            code, out = hub_play.run([str(Path(d) / "p")], d, 1)
+            self.assertLess(time.monotonic() - began, 10)
+            self.assertEqual((code, (Path(d) / "done").read_text()), (hub_play.TIMED_OUT, "left Play\n"))
+            self.assertIn("stopped after 1 s", out)
 
 
 def hub_undo_verdict(text):
@@ -198,6 +242,47 @@ class ReadTest(unittest.TestCase):
 
     def test_it_must_say_what_it_prints(self):
         self.assertEqual(self.plain("1. A\n- **Command**: `tools/play go`"), [None])
+
+    def test_only_playing_and_looking_runs_with_nobody_watching(self):
+        for name in ("itch", "level"):
+            (self.repo / "tools" / name).write_text(PLAY)
+        git(self.repo, "add", ".")
+        git(self.repo, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "-m", "more")
+        for bad in ("tools/itch --demo judges --no-build", "tools/level --op write", "unity command sk4te_build --demo x",
+                    "unity command sb_tests --filter x", "unity command sk4te_level_bakes --op keep",
+                    "tools/play --command 'sk4te_build --profile Mac'", "tools/play --command=sb_tests", "tools/play --ignore-lock go",
+                    "tools/play -o/Users/me/x"):
+            for here in (True, False):
+                self.assertEqual(self.plain(check(1, "`{}`".format(bad)), here=here), [None], bad)
+        self.assertEqual(self.plain(check(1, "`tools/play --command 'sk4te_look_check --all'`")),
+                         [["tools/play", "--command", "sk4te_look_check --all"]])
+
+    def test_another_ones_run_with_a_difference_is_not_its_run(self):
+        self.assertEqual(self.plain(check(1), check(2, "as check 1, but with a Bat in hand"), check(3, "same as 1 with two players"),
+                                    check(4, "as check 1, same run"))[1:], [None, None, ["tools/play", "go"]])
+
+    def test_a_shared_run_has_the_time_of_its_longest_check(self):
+        got = hub_editors.plain_checks(str(self.repo), "HEAD", check(1, minutes=5) + "\n\n" + check(2, "as check 1", minutes=0), ())
+        self.assertEqual([c.timeout for _, c in got], [630, 630])
+
+    def test_what_a_run_prints_is_read_as_whole_words_and_a_fail_beside_it_counts(self):
+        def says(out, expected="PASS-12"):
+            return hub_editors.prints_in_output(out, ["tools/play"], expected)
+        self.assertTrue(says("x: PASS-12, 3 m"))
+        self.assertFalse(says("PASS-12B 3 m"))
+        self.assertFalse(says("PASS-12 3 m\n  FAIL B 9 m"))
+        self.assertTrue(says("hits: 0 FAIL", "0 FAIL"))
+        self.assertTrue(says("ok   A. 3", "ok   A."))
+
+    def test_a_worker_who_says_more_than_numbers_covers_nothing(self):
+        for said in ("1, 2 (3 is by eye)", "1, not 2", "1 (at least 8 of 10 tries)"):
+            self.assertEqual(hub_editors.covers(check(1, covers=said)), set(), said)
+        for said, want in (("1 and 2", {1, 2}), ("lines 1, 2 and 4.", {1, 2, 4}), ("In Play 2", {2})):
+            self.assertEqual(hub_editors.covers(check(1, covers=said)), want, said)
+
+    def test_what_stands_beside_the_checks_and_asks_for_more(self):
+        self.assertEqual(hub_editors.asks_more("Two probes, both compiled.\n\n" + check(1) + "\n\nAlso run `unity command a_check`: 0."),
+                         ["Also run `unity command a_check`: 0."])
 
     def test_lines_covered(self):
         self.assertEqual(hub_editors.covers(check(1, covers="1, 3 to 5")), {1, 3, 4, 5})

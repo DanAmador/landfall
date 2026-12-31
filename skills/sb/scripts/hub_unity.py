@@ -385,9 +385,10 @@ UNITY_WORKER = ("\n\n## Unity is the last stage, not yours\n\nThis is a Unity pr
                 "this ticket's change needs, never a wider test run: one numbered check for each In Play line of the Done "
                 "when, or one check that judges several (with no such line, for what your change does in Play), each with:\n"
                 "- **Command**: the exact command, whole, on one line in backticks, to run from the main folder: one program "
-                "of the repo with its arguments (`tools/play ...`), or one of the project's own `unity command`s, with no "
-                "`&&`, `;` or variable outside single quotes, never a description of what to do. A check that reads another "
-                "one's output says `as check 1`: they play once;\n"
+                "of the repo with its arguments, with no `&&`, `;` or variable outside single quotes, never a description of "
+                "what to do. The hub plays `tools/play ...` and a `unity command` whose name ends in `_check` by itself; anything "
+                "else (a build, an upload, a tool that saves files) waits for an agent. A check that reads another one's "
+                "output says `as check 1` and nothing more: they play once;\n"
                 "- **Probe**: any script the command runs, already written: committed when the repo keeps such scripts, "
                 "else saved in the run folder and named by its full path. Never name a file in your own worktree: it is "
                 "gone by then. Compile it first: `tools/compile-here` only sees C# under `Assets`, so for a probe that "
@@ -397,8 +398,8 @@ UNITY_WORKER = ("\n\n## Unity is the last stage, not yours\n\nThis is a Unity pr
                 "- **Prints**: in backticks, one fixed text the output holds only when it works. The probe compares the "
                 "numbers itself: it returns a line that starts with that text when all are within their limits, and with "
                 "another when not, with the numbers after it either way;\n"
-                "- **Covers**: the In Play lines it judges, by their number counted from the first one: `1, 3`. Leave out a "
-                "line only a person can judge by eye: an agent looks at it;\n"
+                "- **Covers**: the In Play lines it judges, by their number counted from the first one, and nothing "
+                "else on the line: `1, 3`. Leave out a line only a person can judge by eye: an agent looks at it;\n"
                 "- **Minutes**: how many minutes it plays. All checks together play at most 15.\n\n"
                 "A test the ticket asks for is met when it is written and compiles: "
                 "nobody runs a test in the night, because Unity's save-scenes box would freeze the Editor.\n")
@@ -817,6 +818,12 @@ def hub_found(found: Mapping[str, Any]) -> str:
     for p in found.get("failed") or []:
         lines += ["", "This check failed (exit {}): **{}**. It printed:".format(p["code"], hub_editors.title_of(p["check"])),
                   "", "~~~~", p["output"] or "(nothing)", "~~~~"]
+    if any(p["code"] == hub_play.TIMED_OUT for p in found.get("failed") or []):
+        lines += ["", "One of them had to be stopped, so nothing was played after it. Make sure first that the Editor has left "
+                  "Play (`unity command editor.playmode stop`)."]
+    if found.get("changed"):
+        lines += ["", "While the checks played, these files in the main folder changed or were made, and nobody has looked at them. "
+                  "Commit what belongs to this ticket and leave the rest as it is: " + ", ".join(found["changed"][:20])]
     if found.get("uncovered"):
         lines += ["", "No passed check says it covers In Play line {} of the Done when: judge {} yourself.".format(
             ", ".join(str(n) for n in found["uncovered"]), "it" if len(found["uncovered"]) == 1 else "them")]
@@ -1167,8 +1174,9 @@ class UnityKind(hub_kinds.PlainKind):
                 runner.keep_compile(repo, sha, "the hub, for {}".format(stage["key"]))
             if device:  # its turn there ends; the agent's start picks a free Editor again
                 hub_editors.release_stage(runner.hub.home, device, repo, by=hub_git._landing_by(stage), hub=runner.hub)
+            sha = item.get("commit") if stage.get("only") else None  # a pass landed nothing: its ticket's own commit
             return {**runner.result(item, "integrate", "the hub played its plain checks; an agent does the rest", run,
-                                    stage["sha"], []), "t": t, "integrate": {
+                                    sha or stage["sha"], []), "t": t, "integrate": {
                 **{k: v for k, v in stage.items() if k not in ("hub_plays", "device", "mac_checks")}, "hub_played": True}}
         head = hub_git._git(repo, "rev-parse", "HEAD") or stage["sha"]
         landing = cast("Landing", {**{k: stage.get(k) for k in ("key", "repo", "before", "tree", "branch", "sha")},  # cast: the stage is _land's Landing

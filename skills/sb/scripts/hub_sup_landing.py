@@ -594,7 +594,8 @@ class Landing(Below):
             run["t"] = row
         if item.get("integrate"):  # its stage ended: its kind judges it (the integrator's verdict and the checks)
             res = self.kinds.of(item["integrate"]["repo"]).stage_result(self.runner, item, run, over)
-            self._update(key, drop=("integrate", "integrate_only", "mac_only"))
+            # an agent takes the same turn over (`integrate`): a pass stays marked as one, so a restart runs no worker
+            self._update(key, drop=("integrate",) if res["state"] == "integrate" else ("integrate", "integrate_only", "mac_only"))
         else:
             to = None if over else self.hub.integrator_for(item)
             res = self.runner.finish(item, run, over, to=to)

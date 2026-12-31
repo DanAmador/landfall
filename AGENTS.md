@@ -14,15 +14,15 @@ Skills, hooks and a local hub (queue, runner, board) for running tickets from an
 Refresh with `python3 tools/layout.py`; `tests/test_agents_page.py` fails when a name here is gone.
 - hub_agents.py: AgentDriver 175-251, ClaudeDriver 252-393, AgyDriver 394-526, the counter-review 600-905
 - hub_cli.py: review_hold 214-350, cmd_queue 807-1003, main 1519-1658, main.add 1531-1658
-- hub_editors.py: main 395-560, a Unity stage held 962-1093, a finished ticket's Play 1094-1427, Rehearsal 1283-1413
+- hub_editors.py: main 395-560, a Unity stage held 962-1093, a finished ticket's Play 1094-1461, Rehearsal 1317-1447
 - hub_git.py: tickets side by side 54-398, submodules 399-841, the hourly tidy of 988-1425, a landing that conflicts 1555-1796
 - hub_rebuild.py: a landed change to 22-702, Rebuild 189-515, SwitchWatch 551-702, every stop of the 703-765
-- hub_run.py: a commit is compiled 293-510, small words and files 651-928, one ticket from its 929-2910, TicketRun 985-2910
+- hub_run.py: a commit is compiled 293-510, small words and files 651-928, one ticket from its 929-2912, TicketRun 985-2912
 - hub_state.py: a stuck queue worker 552-4871, Hub 712-4812, Hub.__init__ 713-848, Hub.ticket_action 3814-3923
-- hub_sup_landing.py: Landing 33-839, Landing._apply 301-451
-- hub_sup_reviews.py: Reviews 49-827, Reviews._start_reviews_locked 371-510, Reviews._review_pick 511-586
-- hub_supervisor.py: Supervisor 66-809
-- hub_unity.py: the open scenes closed 40-218, the owner working in 655-967, the Unity kind 968-2349, UnityKind 990-2349
+- hub_sup_landing.py: Landing 33-840, Landing._apply 301-451
+- hub_sup_reviews.py: Reviews 49-840, Reviews._start_reviews_locked 371-510, Reviews._review_pick 511-586
+- hub_supervisor.py: Supervisor 66-810
+- hub_unity.py: the open scenes closed 40-218, the owner working in 656-974, the Unity kind 975-2357, UnityKind 997-2357
 - hub_usage.py: pacing 85-920, session_usage 525-659, session_usage.four 561-659
 - sbmap.py: read commands 923-1582, write commands 1780-2745, migration 3056-3665, is a ticket ready 3666-4367
 - sbqueue.py: only a ready ticket 134-282, stack layers 454-949, bundles 950-1864, review_section 1147-1296

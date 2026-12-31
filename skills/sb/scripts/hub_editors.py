@@ -1137,9 +1137,21 @@ def _field(check: str, name: str) -> str:
 
 
 PLAIN_FIELDS = ("Minutes", "Covers")  # the fields written as they are, not in code marks
-SAME_RUN = re.compile(r"^\s*(?:[-*]\s+)?\*\*Command(?::\*\*|\*\*:?)[ \t]*(?:the )?(?:same (?:run )?|as |run of )+(?:as |of |in )*(?:check )?(\d+)\b[^`\n]*$",
-                      re.M | re.I)
+SAME_RUN = re.compile(r"^\s*(?:[-*]\s+)?\*\*Command(?::\*\*|\*\*:?)[ \t]*(?:the )?(?:same (?:run )?|as |run of )+(?:as |of |in )*(?:check )?(\d+)\b"
+                      r"(?:'s(?: run)?)?[ \t]*(?:above|\((?:the )?same (?:run|command)\)|,[ \t]*(?:the )?same (?:run|command))?[ \t]*[.;]?[ \t]*$",
+                      re.M | re.I)  # and nothing after it: "as check 1, but with a Bat" is another run
 BLOCK = re.compile(r"^\s*(?:[-*]\s+)?\*\*Command(?::\*\*|\*\*:?)[ \t]*\n\s*\n?[ \t]*(`{3,}|~{3,})[^\n]*\n(.*?)\n[ \t]*\1", re.M | re.S | re.I)
+
+
+COVERS = r"(?:in play )?(?:lines? )?\d+(?:\s*(?:-|–|to)\s*\d+)?(?:\s*(?:,\s*and|,|and|&)\s*\d+(?:\s*(?:-|–|to)\s*\d+)?)*\.?"
+# what a paragraph beside the numbered checks says when it asks for something more than they do
+ASKS_MORE = re.compile(r"`(?:\./)?(?:tools/|unity |\.sb/)|```|\bby eye\b|\balso (?:run|play|look|check)|\bonly (?:if|when|after)\b", re.I)
+
+
+def asks_more(text: str) -> list[str]:
+    """The parts of a `## Play checks` section outside its numbered checks that ask for something: a command, a look by
+    eye, an order or a condition. Only an agent can follow those."""
+    return [part for numbered, part in split_checks(text) if not numbered and ASKS_MORE.search(part)]
 
 
 def command_of(check: str) -> str:
@@ -1158,9 +1170,13 @@ def minutes_of(check: str) -> float:
 
 
 def covers(check: str) -> set[int]:
-    """The In Play lines a check says it judges, by their number in the worker's brief: `1, 3 to 5`."""
+    """The In Play lines a check says it judges, by their number in the worker's brief: `1, 3 to 5`. A line that says
+    anything more (`1, not 2`, `1 (3 is by eye)`) covers nothing: which numbers it means cannot be told."""
     out: set[int] = set()
-    for a, b in re.findall(r"(\d+)(?:\s*(?:-|–|to)\s*(\d+))?", _field(check, "Covers")):
+    said = _field(check, "Covers")
+    if not re.fullmatch(COVERS, said, re.I):
+        return out
+    for a, b in re.findall(r"(\d+)(?:\s*(?:-|–|to)\s*(\d+))?", said):
         out.update(range(int(a), min(int(b or a), int(a) + 50) + 1))
     return out
 
@@ -1203,17 +1219,19 @@ def plain_args(command: str, folder: str = "") -> list[str] | None:
         if a.startswith("/") and inside(a, folder):
             continue
         value = a.split("=", 1)[1] if re.match(r"--?[\w-]+=", a) else a
-        if value.startswith(("/", "~")) or ".." in value.split("/") or re.search(r"(?<![\w.])/(?:Users|home|tmp|private|var)/", a):
+        if value.startswith(("/", "~")) or re.match(r"-\w[/~]", a) or ".." in value.split("/") or re.search(r"(?<![\w.])/(?:Users|home|tmp|private|var)/", a):
             return None
     return args or None
 
 
 def prints_in_output(output: str, args: Sequence[str], expected: str) -> bool:
-    """The expected text must come from the command, not the echoed probe."""
+    """The expected text must come from the command, not the echoed probe, and as a word of its own: PASS-12 is not in
+    PASS-12B. A line that starts with FAIL says it did not work, whatever stands beside it."""
     for arg in args:
         if expected in arg:
             output = output.replace(arg, "")
-    return expected in output
+    whole = (r"(?<![\w-])" if expected[0].isalnum() else "") + re.escape(expected) + (r"(?![\w-])" if expected[-1].isalnum() else "")
+    return re.search(whole, output) is not None and ("FAIL" in expected or not re.search(r"^\W*FAIL", output, re.M))
 
 
 def stays_on_mac(check: str, stays_here: Sequence[str]) -> bool:
@@ -1224,7 +1242,20 @@ def stays_on_mac(check: str, stays_here: Sequence[str]) -> bool:
     return False
 
 
-OWN_COMMAND = re.compile(r"[a-z0-9]+_[a-z0-9_]+")  # a project's own `unity command`: Unity's own have no underscore
+PLAYER = "tools/play"  # the project's own command that enters Play, runs a probe and always leaves Play again
+READS = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*_checks?")  # a project's own `unity command` that only looks: `sk4te_rope_check`
+
+
+def only_plays(args: Sequence[str], here: bool) -> bool:
+    """Whether a command does nothing but play or look, so it may run with nobody watching: the project's PLAYER (whose
+    `--command`s only look too), or, on this computer, a `unity command` that only looks. Anything else may build,
+    publish, save or run tests, whatever its check says: an agent decides on that."""
+    if list(args[:2]) == ["unity", "command"]:
+        return here and len(args) > 2 and READS.fullmatch(args[2]) is not None
+    if args[0] != PLAYER or "--ignore-lock" in args:
+        return False
+    inner = [b for a, b in zip(args, args[1:]) if a == "--command"] + [a.split("=", 1)[1] for a in args if a.startswith("--command=")]
+    return all(READS.fullmatch(c.split(" ")[0]) for c in inner)
 
 
 def playable(repo: str, commit: str, check: str, stays_here: Sequence[str], folder: str = "", command: str | None = None,
@@ -1238,12 +1269,11 @@ def playable(repo: str, commit: str, check: str, stays_here: Sequence[str], fold
     if not prints or not args:
         return None
     args[0] = args[0].removeprefix("./")
-    if args[:2] == ["unity", "command"]:
-        if not here or len(args) < 3 or not OWN_COMMAND.fullmatch(args[2]):
-            return None
-    elif hub_git._git(repo, "cat-file", "-t", "{}:{}".format(commit, args[0])) != "blob":
+    if not only_plays(args, here):
         return None
-    elif not here and folder and any(names_this_mac(a) for a in args if a.startswith("/")):
+    if args[0] == PLAYER and hub_git._git(repo, "cat-file", "-t", "{}:{}".format(commit, args[0])) != "blob":
+        return None
+    if not here and folder and any(names_this_mac(a) for a in args if a.startswith("/")):
         return None
     return Check(check, args, prints, min(1200.0, 180 + 90 * minutes_of(check)))
 
@@ -1271,7 +1301,11 @@ def plain_checks(repo: str, commit: str, text: str, stays_here: Sequence[str], f
         if number:
             commands[int(number[0])] = command
         out.append((chunk, playable(repo, commit, chunk, stays_here, folder, command, here)))
-    return out
+    longest: dict[tuple[str, ...], float] = {}  # one run several checks share has the time of the longest of them
+    for _, c in out:
+        if c:
+            longest[tuple(c.args)] = max(c.timeout, longest.get(tuple(c.args), 0.0))
+    return [(chunk, c and c._replace(timeout=longest[tuple(c.args)])) for chunk, c in out]
 
 
 def probes_of(args: Sequence[str]) -> dict[str, list[str]]:

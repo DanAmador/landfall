@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -28,6 +29,9 @@ NOT_DRIVEN = (2, 75)  # the exits that say the Editor could not be driven, not t
 AGAIN_AFTER = float(os.environ.get("SB_HUB_PLAY_AGAIN") or 20)  # seconds before a command the Editor did not take is tried once more
 PLAY_MINUTES = 15.0  # all checks together, as in the worker's brief; what does not fit is the agent's
 KEEP_ALIVE = 240.0  # seconds between two lines in the log while a command says nothing: a silent run counts as hung
+TIMED_OUT = 124
+CLEAN_UP = 60.0  # seconds a stopped command has to leave Play
+PLAY_WRITES = (".prefab", ".unity", ".mat")  # what entering Play itself may save again: no work of a check
 TAIL = 3000  # characters of an output the agent and the report get
 
 
@@ -48,13 +52,33 @@ def say(text: str) -> None:
     print(time.strftime("%H:%M:%S ") + text, flush=True)
 
 
+_now: list[subprocess.Popen[str]] = []  # the command that runs, for _stopped
+
+
+def _signal(p: subprocess.Popen[str], sig: int) -> None:
+    try:
+        os.killpg(p.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _stopped(sig: int, frame: object) -> None:
+    """The hub ends this process (a Stop, its limit): the command it runs is in a group of its own, so it is told too,
+    and its clean-up leaves Play even when this process is gone first."""
+    for p in _now:
+        _signal(p, signal.SIGTERM)
+    os._exit(128 + sig)
+
+
 def run(cmd: Sequence[str], cwd: str, timeout: float) -> tuple[int, str]:
-    """One command, its output kept whole. A command past `timeout` is asked to end, so its own clean-up leaves Play."""
+    """One command, its output kept whole. One past `timeout` ends with TIMED_OUT: it is asked to end with everything it
+    started, since a shell runs its own clean-up, which leaves Play, only once what it waits for has ended."""
     try:
         p = subprocess.Popen(list(cmd), cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True, errors="replace")
+                             stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
     except OSError as e:
         return 127, "{} did not start: {}".format(cmd[0], e)
+    _now[:] = [p]
     end = time.monotonic() + timeout
     while True:
         try:
@@ -64,13 +88,15 @@ def run(cmd: Sequence[str], cwd: str, timeout: float) -> tuple[int, str]:
             if time.monotonic() < end:
                 say("still running")
                 continue
-        p.terminate()
-        try:
-            out, _ = p.communicate(timeout=30)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            out, _ = p.communicate()
-        return 124, "{}\nstopped after {:g} s".format(out or "", timeout)
+        out = ""
+        for sig, wait in ((signal.SIGTERM, CLEAN_UP), (signal.SIGKILL, 10)):
+            _signal(p, sig)
+            try:
+                out, _ = p.communicate(timeout=wait)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        return TIMED_OUT, "{}\nstopped after {:g} s".format(out or "", timeout)
 
 
 def driven(cmd: Sequence[str], cwd: str, timeout: float) -> tuple[int, str]:
@@ -131,18 +157,23 @@ def compile_once(spec: Mapping[str, Any]) -> tuple[int, str]:
 
 def play(spec: Mapping[str, Any], found: dict[str, Any]) -> None:
     """Play every check that is plain, the shortest first, into found's passed, failed and left. Checks that share one
-    run (`as check 1`) play once. Nothing is played after the Editor stops taking commands."""
+    run (`as check 1`) play once. Nothing is played after the Editor stops taking commands, or after a check had to be
+    stopped, since Play may still be on. What the section asks beside its numbered checks is left for an agent."""
     repo, done = spec["repo"], set(spec["skip"])
     text = hub_editors.checks_text(spec["report"])
     checks = [(chunk, c) for chunk, c in hub_editors.plain_checks(
         repo, found["commit"], text, spec["stays_here"], spec["folder"], here=not spec["device"]) if chunk not in done]
-    found["left"] = [chunk for chunk, c in checks if c is None]
+    found["left"] = [chunk for chunk, c in checks if c is None] + hub_editors.asks_more(text)
+    lasts: dict[tuple[str, ...], float] = {}  # a run's minutes: those of the longest check that reads it
+    for chunk, c in checks:
+        if c:
+            lasts[tuple(c.args)] = max(hub_editors.minutes_of(chunk), lasts.get(tuple(c.args), 0.0))
     ran: dict[tuple[str, ...], tuple[int, str, float]] = {}
     minutes, dead = 0.0, False
     for chunk, check in sorted(((x, c) for x, c in checks if c), key=lambda x: x[1].timeout):
         args = tuple(check.args)
         if args not in ran:
-            minutes += hub_editors.minutes_of(chunk)
+            minutes += lasts[args]
             if dead or minutes > PLAY_MINUTES:
                 found["left"].append(chunk)
                 continue
@@ -154,9 +185,24 @@ def play(spec: Mapping[str, Any], found: dict[str, Any]) -> None:
         code, out, secs = ran[args]
         works = code == 0 and hub_editors.prints_in_output(out, check.args, check.prints)
         say("{}: {} (exit {}, {:g} s)".format("works" if works else "does not", hub_editors.title_of(chunk), code, secs))
-        dead = dead or code in NOT_DRIVEN
+        dead = dead or code in NOT_DRIVEN or code == TIMED_OUT
         found["passed" if works else "failed"].append(
             {"check": chunk, "code": code, "secs": secs, "output": out[-TAIL:].strip()})
+
+
+def changes(repo: str) -> dict[str, tuple[int, int]]:
+    """The files of the main folder Git sees as new or changed now, each with its size and time; what Play itself may
+    save again (PLAY_WRITES) left out."""
+    out: dict[str, tuple[int, int]] = {}
+    for f in {*hub_git._git(repo, "ls-files", "-z", "--others", "--exclude-standard").split("\0"),
+              *hub_git._git(repo, "diff", "--name-only", "-z", "HEAD").split("\0")}:
+        if f and not f.endswith(PLAY_WRITES):
+            try:
+                at = os.stat(os.path.join(repo, f))
+                out[f] = (at.st_size, at.st_mtime_ns)
+            except OSError:
+                out[f] = (-1, 0)
+    return out
 
 
 def uncovered(spec: Mapping[str, Any], found: Mapping[str, Any]) -> list[int]:
@@ -184,6 +230,7 @@ def main(argv: Sequence[str]) -> int:
     """`hub_play.py <spec.json>`: 0 when the stage works, 3 when an agent has to take over."""
     spec: dict[str, Any] = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
     repo = spec["repo"]
+    signal.signal(signal.SIGTERM, _stopped)
     found: dict[str, Any] = {"works": False, "passed": [], "failed": [], "left": [], "device": spec["device"]}
 
     def keep() -> None:
@@ -203,10 +250,13 @@ def main(argv: Sequence[str]) -> int:
             found["commit"] = hub_git._git(repo, "rev-parse", "HEAD")
         found["compiled"] = found["commit"] in hub_run.clean_compiles(spec["compiles"])
         keep()
+        before = {} if spec["device"] else changes(repo)
         play(spec, found)
+        after = {} if spec["device"] else changes(repo)
+        found["changed"] = sorted(f for f in {*before, *after} if before.get(f) != after.get(f))
         found["uncovered"] = uncovered(spec, found)
         found["works"] = bool(found["compiled"] and (found["passed"] or spec["skip"])
-                              and not (found["failed"] or found["left"] or found["uncovered"]))
+                              and not (found["failed"] or found["left"] or found["changed"] or found["uncovered"]))
         if found["works"]:
             Path(spec["out"]).write_text(report_text(spec, found), encoding="utf-8")
         say("everything works" if found["works"] else "an agent takes over")

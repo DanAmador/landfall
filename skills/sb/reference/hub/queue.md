@@ -98,9 +98,10 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   2. **The hub plays what it can read** (`hub_play.py`, no agent). Once the work lands, the hub keeps the lock
      `unity:<repo>`, compiles with the project's `tools/compile`, commits the `.meta` files Unity made for the ticket's
      new files, and plays each check that is one plain command with a **Prints** line, shortest first, at most 15 minutes.
-     A command several checks share runs once. When all pass and every In Play line is covered it writes
+     It runs only `tools/play` and a `unity command` whose name ends in `_check`: never a build, an upload or a tool that
+     saves files. A command several checks share runs once. When all pass and every In Play line is covered it writes
      `<num>-integrate.md` with `VERDICT: works`, and the stage is over. It never fails a ticket: a check that fails, one it
-     cannot read or an uncovered line hands the turn, with what it found, to an integrator. It does not try on a full
+     cannot read, a file that changed meanwhile, something asked beside the numbered checks or an uncovered line hands the turn, with what it found, to an integrator. It does not try on a full
      build, on a ticket the review judged short, or with no check it can read.
   3. **An integrator plays the rest on the checkout.** The hub keeps the lock and starts an integrator (Opus, `templates/integrate.md`) in the checkout. It runs on the account that built the
      ticket, or, when that one is at its limit, signed out or cannot run one, on the pool's account with the most room
