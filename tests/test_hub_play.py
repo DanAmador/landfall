@@ -257,6 +257,18 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(self.plain(check(1, "`tools/play --command 'sk4te_look_check --all'`")),
                          [["tools/play", "--command", "sk4te_look_check --all"]])
 
+    def test_a_play_session_may_wait_for_a_moment_but_not_act_on_it(self):
+        when = 'job wait --condition {"member":"UnityEngine.Time.time","op":"greaterThan","value":265}'
+        for inner in (when, when + " --timeout 60"):
+            for here in (True, False):
+                self.assertEqual(self.plain(check(1, "`tools/play go --command '{}'`".format(inner)), here=here),
+                                 [["tools/play", "go", "--command", inner]])
+        for bad in (when + ' --on-met {"pause":true}', when + ' --on-met={"pause":true}', when + " --async true", "job batch --condition x",
+                    "job wait_cancel --condition x", "job", "job\twait --condition x --on-met y"):
+            self.assertEqual(self.plain(check(1, "`tools/play go --command '{}'`".format(bad))), [None], bad)
+        self.assertEqual(self.plain(check(1, "`tools/play go --command '{}' --command sk4te_build`".format(when))), [None])
+        self.assertEqual(self.plain(check(1, "`unity command {}`".format(when.split(" {")[0] + " x"))), [None])  # only in its own Play
+
     def test_another_ones_run_with_a_difference_is_not_its_run(self):
         self.assertEqual(self.plain(check(1), check(2, "as check 1, but with a Bat in hand"), check(3, "same as 1 with two players"),
                                     check(4, "as check 1, same run"))[1:], [None, None, ["tools/play", "go"]])

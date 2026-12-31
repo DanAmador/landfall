@@ -1244,18 +1244,27 @@ def stays_on_mac(check: str, stays_here: Sequence[str]) -> bool:
 
 PLAYER = "tools/play"  # the project's own command that enters Play, runs a probe and always leaves Play again
 READS = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*_checks?")  # a project's own `unity command` that only looks: `sk4te_rope_check`
+WAITS = ("--condition", "--timeout")  # what `job wait` may be given to only wait: its `--on-met` acts, `--async` returns at once
+
+
+def only_looks(command: str) -> bool:
+    """Whether a Unity command inside a Play session does nothing but look, or wait for a moment in the game."""
+    words = command.split()
+    if words[:2] == ["job", "wait"]:
+        return all(w in WAITS for w in words[2:] if w.startswith("-"))
+    return READS.fullmatch(command.split(" ")[0]) is not None
 
 
 def only_plays(args: Sequence[str], here: bool) -> bool:
     """Whether a command does nothing but play or look, so it may run with nobody watching: the project's PLAYER (whose
-    `--command`s only look too), or, on this computer, a `unity command` that only looks. Anything else may build,
+    `--command`s only look or wait too), or, on this computer, a `unity command` that only looks. Anything else may build,
     publish, save or run tests, whatever its check says: an agent decides on that."""
     if list(args[:2]) == ["unity", "command"]:
         return here and len(args) > 2 and READS.fullmatch(args[2]) is not None
     if args[0] != PLAYER or "--ignore-lock" in args:
         return False
     inner = [b for a, b in zip(args, args[1:]) if a == "--command"] + [a.split("=", 1)[1] for a in args if a.startswith("--command=")]
-    return all(READS.fullmatch(c.split(" ")[0]) for c in inner)
+    return all(only_looks(c) for c in inner)
 
 
 def playable(repo: str, commit: str, check: str, stays_here: Sequence[str], folder: str = "", command: str | None = None,
