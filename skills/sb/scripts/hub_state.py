@@ -727,6 +727,7 @@ class Hub:
         self._tcache = (0.0, None)
         self._renamed = {}  # old queue key -> its key after sbmap move
         self._mcache = {}  # map -> (when, sbmap's answer or None when it had none), for /api/map
+        self._finished: tuple[float, list[str]] = (0.0, [])  # (when, the finished maps' names), for /api/maps/finished
         self._tfailed = None  # when sbmap last failed
         self._tfailing: tuple[float, str] | None = None  # (since when every read has failed, why the newest did)
         self._tfail_why = ""  # why the newest failed read failed, as _fetch met it
@@ -2435,8 +2436,28 @@ class Hub:
             raise ValueError((err or out or "sbmap failed").strip())
         with self._lock:
             self._mcache = {k: v for k, v in self._mcache.items() if k != name and not k.startswith(name + "#")}
+            self._finished = (0.0, [m for m in self._finished[1] if m != name])
         self._fresh_tickets()
         return {"ok": True}
+
+    def finished_maps(self) -> list[str]:
+        """GET /api/maps/finished: the open maps whose tickets have all ended, which map_close can close and no row of
+        the ticket list names (`sbmap tickets --finished`, cached like that list). A failed read keeps the last answer."""
+        now = self.now()
+        with self._lock:
+            was = self._finished
+        at, names = was
+        if now - at < hub_base.TICKETS_CACHED_FOR:
+            return names
+        rc, out, _ = hub_base.sbmap_call("tickets", "--json", "--finished", home=self.home)
+        try:
+            got = json.loads(out) if rc == 0 else names
+        except ValueError:
+            got = names
+        with self._lock:
+            if self._finished is was:  # else a close, or a read beside this one, was later
+                self._finished = (now, got)
+            return self._finished[1]
 
     def map_tickets(self, name: str) -> dict[str, Any]:  # sbmap's `tickets --map` answer, its tickets with the hub's words
         """One map and every ticket of it, resolved and out of scope too (sbmap `tickets --map`, cached like the

@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { QueueItem, State, TicketRow } from "@sb-hub/contract";
+import { FinishedMaps } from "@sb-hub/contract";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dismiss, useNotices } from "@/lib/notice.ts";
@@ -6,6 +9,9 @@ import { sidebarTree } from "@/lib/sidebar.ts";
 import type { Outcome, Writes } from "@/lib/hub.ts";
 import { BoardContext, type BoardData } from "./context.tsx";
 import { setShowAll, SidebarColumn, useHiddenMaps, useShowAll } from "./Sidebar.tsx";
+
+/** What the hub itself answered for a map sbmap built and finished (tests/test_contract_fixtures.py): repo/finished. */
+const FINISHED = FinishedMaps.parse((JSON.parse(readFileSync(join(import.meta.dirname, "../../../contract/fixtures/maps-finished.json"), "utf8")) as { body: unknown }).body);
 
 const NO_LINKS = { ticket: null, map: null, board: null, report: null, log: null };
 const ticket = (map: string, num: number, more: Partial<TicketRow> = {}): TicketRow =>
@@ -42,7 +48,8 @@ function makeStorage(): Storage {
 }
 
 function Harness(props: {
-  tickets: readonly TicketRow[];
+  tickets: readonly TicketRow[] | null;
+  finished?: readonly string[];
   items?: QueueItem[];
   scope?: { project: string; map: string };
   closeMap: (map: string) => Promise<Outcome>;
@@ -53,7 +60,7 @@ function Harness(props: {
   const hidden = useHiddenMaps();
   const showAll = useShowAll();
   const s = state(items);
-  const tree = sidebarTree(s, tickets, scope, undefined, hidden, showAll);
+  const tree = sidebarTree(s, tickets, scope, undefined, hidden, showAll, props.finished);
   const board = {
     state: s,
     scope,
@@ -84,10 +91,13 @@ afterEach(() => {
 });
 
 describe("Sidebar map menu: Close map and Hide", () => {
-  it("shows Close map only on a map with no open ticket, asks once, and posts the map", async () => {
+  it("shows Close map only on a map with no open ticket, on a row reached from the list, asks once, and posts the map", async () => {
     const closeMap = vi.fn((map: string): Promise<Outcome> => Promise.resolve({ ok: true, words: `Closed ${map}.` }));
-    const rows = [ticket("demo/open", 1)];
-    render(<Harness tickets={rows} scope={{ project: "demo", map: "demo/finished" }} closeMap={closeMap} />);
+    const rows = [ticket("repo/open", 1)];
+    render(<Harness tickets={rows} finished={FINISHED} closeMap={closeMap} />); // nothing picked: the owner finds it in the list
+    expect(screen.queryByRole("button", { name: "More for finished" })).toBeNull();
+    expect(screen.getByText("1 more: 1 finished")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Show all/ }));
 
     // Open map has open tickets: no Close map item in its menu
     fireEvent.click(screen.getByRole("button", { name: "More for open" }));
@@ -102,12 +112,20 @@ describe("Sidebar map menu: Close map and Hide", () => {
     expect(closeMap).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Close map" }));
-    await waitFor(() => { expect(closeMap).toHaveBeenCalledWith("demo/finished"); });
+    await waitFor(() => { expect(closeMap).toHaveBeenCalledWith("repo/finished"); });
+  });
+
+  it("offers no Close map while the ticket list is unread: a queued map only looks empty then", () => {
+    const queued = { kind: "ticket", key: "demo/busy#1", map: "demo/busy", state: "queued" } as unknown as QueueItem;
+    render(<Harness tickets={null} items={[queued]} closeMap={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "More for busy" }));
+    expect(screen.getByRole("menuitem", { name: "Hide" })).not.toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Close map" })).toBeNull();
   });
 
   it("shows a refusal from POST /api/map/close as a toast", async () => {
     const closeMap = vi.fn((): Promise<Outcome> => Promise.resolve({ ok: false, words: "sbmap: 1 ticket(s) still open or claimed" }));
-    render(<Harness tickets={[]} scope={{ project: "demo", map: "demo/finished" }} closeMap={closeMap} />);
+    render(<Harness tickets={[]} finished={FINISHED} scope={{ project: "repo", map: "repo/finished" }} closeMap={closeMap} />);
 
     fireEvent.click(screen.getByRole("button", { name: "More for finished" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Close map" }));

@@ -34,10 +34,11 @@ Bases see the whole route. It answers what an agent should never compute or type
                                         open tickets split into parallel lanes by their paths and
                                         blockers, the rest serial (ticket 009's rule); then each open ticket
                                         it left out and the outside blocker holding it
-    sbmap.py tickets  [--repo <path>] [--map <map> [--open]] --json
+    sbmap.py tickets  [--repo <path>] [--map <map> [--open]] [--finished] --json
                                         every open or claimed ticket of every open map as one JSON list:
                                         tier, checks (the ticket's, else the map's), open blockers, map order;
-                                        --map: one map and all its tickets, --open: that map's rows of the list.
+                                        --map: one map and all its tickets, --open: that map's rows of the list;
+                                        --finished: only the names of the open maps whose tickets all ended.
                                         Opens only notes changed since its last run ($SB_HUB_HOME/sbmap-notes-*.json)
     sbmap.py areas    <map> [NNN,NNN] [--json] [--reach]
                                         the areas of the code the open tickets touch (their names via
@@ -3472,8 +3473,11 @@ def wiki_module():
 
 def finished_maps():
     """The open maps whose tickets have all ended (resolved or out of scope): at least one ticket, none open or
-    claimed. A map with no tickets yet is not finished."""
-    return [m for m in all_maps() if not m.archived and m.status != "resolved" and m.tickets
+    claimed. A map with no tickets yet is not finished. A closed map's tickets are not read."""
+    maps = [m for m in all_maps(tickets=False) if not m.archived and m.status != "resolved"]
+    for m in maps:
+        m.read_tickets()
+    return [m for m in maps if m.tickets
             and all(t.status in ("resolved", "out-of-scope") for t in m.tickets.values())]
 
 
@@ -4331,13 +4335,16 @@ def queue_rows(m, paused=False):
 def cmd_tickets(args):
     """Every open or claimed ticket of every open map, as the facts a queue decides on; with --map, one map
     (closed or not) with all its tickets, resolved and out of scope included; with --map and --open, that map's
-    rows of the first list alone. A paused map's tickets are in neither list unless --paused asks for them, as the
+    rows of the first list alone; with --finished, the names of the finished_maps instead. A paused map's tickets are in neither list unless --paused asks for them, as the
     hub does for those already in its queue. Notes are read through a NoteCache: a run opens only those that changed."""
     global NOTES
     if "--json" not in args:
         sys.exit("sbmap: tickets needs --json")
     NOTES = NoteCache(VAULT)
     try:
+        if "--finished" in args:
+            print(json.dumps([m.rel_name for m in finished_maps()]))
+            return
         maps = all_maps(tickets=False)  # a closed map's tickets are only read when something waits on one
         if "--map" in args:
             want = opt(args, "--map") or ""

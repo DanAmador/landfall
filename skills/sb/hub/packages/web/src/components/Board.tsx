@@ -9,7 +9,7 @@ import { sidebarTree } from "@/lib/sidebar.ts";
 import { itemProject, plural, projOf, queueView, scopeWaits, splitAgents, ticketIndex, tkey, waitsFor, withBlockers, withCleared } from "@/lib/board.ts";
 import { resetAt } from "@/lib/pace.ts";
 import { READONLY } from "@/lib/api.ts";
-import { useCleared, useHubState, useTickets, useWrites, type Outcome } from "@/lib/hub.ts";
+import { useCleared, useFinishedMaps, useHubState, useTickets, useWrites, type Outcome } from "@/lib/hub.ts";
 import { setLink, tabOf, TABS, toTab, useLink, type Tab } from "@/lib/link.ts";
 import { dismiss, say, useNotices } from "@/lib/notice.ts";
 import { useProblem } from "@/lib/problem.ts";
@@ -86,13 +86,14 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
   const openRest = useOpenRest();
   const hiddenMaps = useHiddenMaps();
   const showAll = useShowAll();
+  const finished = useFinishedMaps().data;
   const scope = { project: link.project || projOf(link.map), map: link.map };
 
   const agents = splitAgents(state);
   const qv = queueView(state);
   const ix = ticketIndex(tickets ?? [], state);
   const allWaits = waitsFor(state, tickets, ix, new Set(state.seen));
-  const tree = sidebarTree(state, tickets, scope, openRest, hiddenMaps, showAll);
+  const tree = sidebarTree(state, tickets, scope, openRest, hiddenMaps, showAll, finished);
   const waits = scopeWaits(allWaits, scope, state);
   const alerts = waits.count;
   const low = warning(state);

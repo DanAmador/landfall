@@ -60,6 +60,9 @@ export const useTickets = () => {
     retry: 1,
   });
 };
+/** The maps whose tickets have all ended: the left list offers to close them. */
+export const useFinishedMaps = () =>
+  useQuery({ queryKey: ["maps-finished"], queryFn: () => get("GET /api/maps/finished"), refetchInterval: TICKETS_MS, retry: 1 });
 export const useTicketDetail = (key: string | null) => {
   const qc = useQueryClient();
   return useQuery({
@@ -296,6 +299,7 @@ export function useWrites(): Writes {
     void qc.invalidateQueries({ queryKey: ["state"] });
     if (tickets) {
       void qc.invalidateQueries({ queryKey: ["tickets"] });
+      void qc.invalidateQueries({ queryKey: ["maps-finished"] });
       // what a goal still needs, and how many of them can be queued, move with the queue
       void qc.invalidateQueries({ queryKey: ["route"] });
     }

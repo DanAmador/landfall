@@ -1,0 +1,8 @@
+{
+  "body": [
+    "repo/finished"
+  ],
+  "contentType": "application/json",
+  "route": "GET /api/maps/finished",
+  "status": 200
+}

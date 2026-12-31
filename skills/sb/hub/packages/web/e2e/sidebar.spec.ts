@@ -87,8 +87,15 @@ test("on a phone the sidebar folds maps without work and opens a project's rest"
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
-test("a map can be hidden, shown under Show all with Unhide, and axe finds no serious issue on the list", async ({ page }, info) => {
+test("a map can be hidden, shown under Show all with Unhide, a finished one closed, and axe finds no serious issue on the list", async ({ page }, info) => {
   test.slow();
+  let finished = ["demo/finished"];
+  await page.route("**/api/maps/finished", (route) => route.fulfill({ json: finished }));
+  await page.route("**/api/map/close", (route) => {
+    const { map } = route.request().postDataJSON() as { map: string };
+    finished = finished.filter((m) => m !== map);
+    return route.fulfill({ json: { ok: true } });
+  });
   await page.route("**/api/tickets", async (route) => {
     const res = await route.fetch();
     const rows = (await res.json()) as Record<string, unknown>[];
@@ -124,6 +131,14 @@ test("a map can be hidden, shown under Show all with Unhide, and axe finds no se
 
   const showAllAxe = await new AxeBuilder({ page }).include('nav[aria-label="Projects and maps"]').analyze();
   expect(showAllAxe.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+
+  // The finished map has a row to close: it asks once, then leaves the list
+  await side.getByRole("button", { name: "More for finished" }).click();
+  await page.getByRole("menuitem", { name: "Close map" }).click();
+  await expect(page.getByText("Close finished? It moves to the archive.")).toBeVisible();
+  await page.screenshot({ path: shotPath(info, "close-map-asks.png") });
+  await page.getByRole("dialog").getByRole("button", { name: "Close map" }).click();
+  await expect(side.getByRole("button", { name: /^finished/ })).toHaveCount(0);
 
   // Unhide restores demo/extra to the default list
   await side.getByRole("button", { name: "More for extra" }).click();

@@ -81,6 +81,8 @@ class MapCloseTest(unittest.TestCase):
         code, before = self.call("/api/map?map=repo/done")
         self.assertEqual(code, 200)
         self.assertEqual(before["map"], "repo/done")
+        # the left list's rows to close: every ticket ended (repo/queued's too), never one with an open ticket
+        self.assertEqual(self.call("/api/maps/finished"), (200, ["repo/done", "repo/queued"]))
 
         code, body = self.call("/api/map/close", {"map": "repo/done"})
         self.assertEqual(code, 200, body)
@@ -94,6 +96,7 @@ class MapCloseTest(unittest.TestCase):
         code, tickets = self.call("/api/tickets")
         self.assertEqual(code, 200)
         self.assertNotIn("repo/done", {t["map"] for t in tickets})
+        self.assertEqual(self.call("/api/maps/finished"), (200, ["repo/queued"]))
         code, missing = self.call("/api/map?map=repo/done")
         self.assertEqual(code, 404, missing)
 
@@ -103,6 +106,7 @@ class MapCloseTest(unittest.TestCase):
         code, tickets2 = self.call("/api/tickets", port=port2)
         self.assertEqual(code, 200)
         self.assertNotIn("repo/done", {t["map"] for t in tickets2})
+        self.assertEqual(self.call("/api/maps/finished", port=port2), (200, ["repo/queued"]))
         code, missing2 = self.call("/api/map?map=repo/done", port=port2)
         self.assertEqual(code, 404, missing2)
 
@@ -114,6 +118,7 @@ class MapCloseTest(unittest.TestCase):
         self.assertTrue((self.vault / "wayfinder" / "repo" / "open" / "map.md").is_file())
         self.assertFalse((self.vault / "wayfinder" / "repo" / "archive" / "open").exists())
 
+        self.assertNotIn("repo/open", self.call("/api/maps/finished")[1])
         self.sb("claim", "repo/open", self.open_num, "--by", "worker-1", "--no-sync")
         code, body = self.call("/api/map/close", {"map": "repo/open"})
         self.assertEqual(code, 400)

@@ -733,6 +733,7 @@ class ContractFixturesTest(unittest.TestCase):
         rows = json.loads(self.sb("tickets", "--json", "--map", "repo/finished"))["tickets"]
         num = "{:03d}".format(next(t["num"] for t in rows if t["title"] == "Done"))
         self.sb("resolve", "repo/finished", num, "--gist", "Done.", "--answer", "Done.", "--no-sync")
+        self.assertEqual(self.record("maps-finished", "/api/maps/finished"), ["repo/finished"])
         self.record("map-close", "/api/map/close", {"map": "repo/finished"})
         self.record("map-close-refused", "/api/map/close", {"map": ""}, 400)
 

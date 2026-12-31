@@ -18,7 +18,9 @@ export interface SidebarMap extends Counts {
   readonly open: number;
   /** Its tickets cannot run only because the map has no checks. */
   readonly noChecks: boolean;
-  /** Why a map with open tickets has nothing to run or queue, in a few words; "" when it is busy or has no open tickets. */
+  /** Every ticket of it ended (GET /api/maps/finished) and nothing of it is in line: it can be closed. */
+  readonly finished: boolean;
+  /** Why a map has nothing to run or queue, in a few words ("finished" when every ticket ended); "" when it is busy or empty. */
   readonly reason: string;
   /** Shown only because its project's rest was opened or Show all is on (nothing running, queued or ready, and not picked; or hidden). */
   readonly dimmed: boolean;
@@ -46,7 +48,7 @@ export interface Sidebar {
 }
 
 const NO_CHECKS = "no check commands";
-const REASON_ORDER = ["waits for you", "no checks", "claimed", "blocked"] as const;
+const REASON_ORDER = ["waits for you", "no checks", "claimed", "blocked", "finished"] as const;
 const hasWork = (c: Counts): boolean => c.running || c.queued > 0 || c.canRun > 0;
 
 function reasonCount(reason: string, n: number): string {
@@ -82,6 +84,8 @@ export function sidebarTree(
   open?: ReadonlySet<string>,
   hidden?: ReadonlySet<string>,
   showAll = false,
+  /** Maps whose tickets have all ended: no row of `tickets` names them. */
+  finished: readonly string[] = [],
 ): Sidebar {
   const live = new Set<string>();
   // the chats' tickets run too, so their projects and maps count as running
@@ -115,6 +119,8 @@ export function sidebarTree(
     if (t.state === "claimed") bump(claimed, t.map);
     if (t.reason === NO_CHECKS) bump(noChecks, t.map);
   }
+  const ended = new Set(finished);
+  for (const map of ended) see(projOf(map), map);
   const jobsLine = new Map<string, number>();
   const jobsRun = new Map<string, number>();
   for (const i of items) {
@@ -143,6 +149,8 @@ export function sidebarTree(
     const noC = c === 0 && (noChecks.get(map) ?? 0) > 0;
     let reason = "";
     if (stuck) reason = noC ? "no checks" : waits.has(map) ? "waits for you" : claimed.has(map) ? "claimed" : "blocked";
+    const isFinished = ended.has(map) && openCount === 0 && q === 0 && !running;
+    if (isFinished) reason = "finished";
     const isHidden = hidden?.has(map) ?? false;
     const isHiddenRow = isHidden && !running && map !== pickedMap;
     const dimmed = isHiddenRow || (!running && q === 0 && c === 0 && map !== pickedMap);
@@ -154,6 +162,7 @@ export function sidebarTree(
       queued: q,
       running,
       noChecks: noC,
+      finished: isFinished,
       reason,
       dimmed,
       hidden: isHidden,
@@ -163,7 +172,7 @@ export function sidebarTree(
   const projects = [...proj.entries()]
     .sort(([x], [y]) => x.localeCompare(y))
     .map(([project, maps]): SidebarProject | null => {
-      const rank = (m: SidebarMap): number => (m.running ? 0 : m.canRun > 0 ? 1 : m.queued > 0 ? 2 : m.reason !== "" ? 3 : 4);
+      const rank = (m: SidebarMap): number => (m.running ? 0 : m.canRun > 0 ? 1 : m.queued > 0 ? 2 : m.reason !== "" && !m.finished ? 3 : 4);
       const rows = [...maps].sort((x, y) => x.localeCompare(y)).map(mapRow).sort((x, y) => rank(x) - rank(y)); // stable: ties stay by name
       const hiddenRows = rows.filter((m) => m.hidden && !m.running && (pickedMap === "" || m.map !== pickedMap));
       const visibleRows = rows.filter((m) => !(m.hidden && !m.running && (pickedMap === "" || m.map !== pickedMap)));

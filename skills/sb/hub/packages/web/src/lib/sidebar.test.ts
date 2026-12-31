@@ -193,6 +193,23 @@ describe("sidebarTree", () => {
     ]);
   });
 
+  it("gives a finished map a row of its own, in the rest until it is opened, and only while nothing of it is open or in line", () => {
+    const finished = ["done/only", "sb/finished", "sb/idle"]; // sb/idle was given a new ticket since that list was read
+    const folded = sidebarTree(s, tickets, none, undefined, undefined, false, finished);
+    expect(folded.projects.find((p) => p.project === "done")).toMatchObject({ maps: [], restLine: "1 more: 1 finished" });
+    const sb = folded.projects.find((p) => p.project === "sb");
+    expect(sb?.maps.map((m) => m.map)).not.toContain("sb/finished");
+    expect(sb?.rest.find((m) => m.map === "sb/finished")).toMatchObject({ finished: true, open: 0, reason: "finished", dimmed: true });
+
+    const all = sidebarTree(s, tickets, none, undefined, undefined, true, finished).projects.flatMap((p) => p.maps);
+    expect(all.filter((m) => m.finished).map((m) => m.map)).toEqual(["done/only", "sb/finished"]);
+
+    const hiddenOne = sidebarTree(s, tickets, none, undefined, new Set(["sb/finished"]), false, finished);
+    expect(hiddenOne.hiddenCount).toBe(1);
+    const inLine = sidebarTree(state([item("sb/finished#1", "queued")]), tickets, none, undefined, undefined, false, finished);
+    expect(inLine.projects.find((p) => p.project === "sb")?.maps.find((m) => m.map === "sb/finished")).toMatchObject({ finished: false, reason: "" });
+  });
+
   it("tracks open ticket count per map so finished maps have open === 0", () => {
     const pickedFinished = sidebarTree(state([]), tickets, { project: "sb", map: "sb/finished" }, undefined, undefined, false);
     const sb = pickedFinished.projects.find((p) => p.project === "sb");

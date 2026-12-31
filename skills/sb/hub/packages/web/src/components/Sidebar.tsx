@@ -162,7 +162,7 @@ function MapMenu({ m, disabled, onCloseAsk }: { m: SidebarMap; disabled: boolean
           {m.hidden ? <IconEye aria-hidden /> : <IconEyeOff aria-hidden />}
           {m.hidden ? "Unhide" : "Hide"}
         </button>
-        {m.open === 0 && (
+        {m.finished && (
           <button
             type="button"
             role="menuitem"

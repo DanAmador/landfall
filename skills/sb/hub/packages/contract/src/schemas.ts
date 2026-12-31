@@ -1188,6 +1188,8 @@ export const TicketRow = z.strictObject({
 });
 export type TicketRow = z.infer<typeof TicketRow>;
 export const Tickets = z.array(TicketRow);
+/** GET /api/maps/finished: the open maps whose tickets have all ended; GET /api/tickets has no row of theirs. */
+export const FinishedMaps = z.array(z.string());
 
 /** A ticket another ticket comes after: in this map or another; `num` is null when it names a whole map. */
 export const Blocker = z.strictObject({

@@ -255,6 +255,8 @@ def make_handler(hub: hub_state.Hub, on_restart: Callable[[], None] | None = Non
                     self.send(404, {"ok": False, "error": "no such session"})
             elif path == "/api/tickets":
                 self.send(200, hub.tickets())
+            elif path == "/api/maps/finished":
+                self.send(200, hub.finished_maps())
             elif path == "/api/map":
                 from urllib.parse import parse_qs, urlsplit
                 try:

@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { AgentsModelBody, AgentsModelsAnswer, AnswerBody, GoalRoute, QueueRouteBody, DeviceAddBody, DeviceHomeBody, DeviceNameBody, DevicesAnswer, DeviceSwitchBody, PhoneAnswer, QueueAgentHideBody, QueueAgentMaxBody, QueueAgentsBody, QueueItemAgentBody, QueueOptionsBody, Quick, QuickAsked, QuickBody, QueueParallelBody, QueueMapBody, QueueFinishBody, QueueMoveBody, QueueMoveMapBody, QueueSetBody, QueueStopBody, NightFreshBody, NightRenameBody, NightStopBody, NightStartBody, NightsAnswer, NightDetail, HistoryPage, TicketActionBody, RunDetail, RunSeenBody, MapRoute, RunsPage, SendBody, State, Thread, Tickets, Trail, ItemFeed, ReviewNowBody, ReviewNowAnswer, addLinks, type FeedEvent, type LinkContext, type Message, type QueueItem, type ThreadEntry, type TicketItem, type TicketRow } from "@sb-hub/contract";
+import { AgentsModelBody, AgentsModelsAnswer, AnswerBody, FinishedMaps, GoalRoute, QueueRouteBody, DeviceAddBody, DeviceHomeBody, DeviceNameBody, DevicesAnswer, DeviceSwitchBody, PhoneAnswer, QueueAgentHideBody, QueueAgentMaxBody, QueueAgentsBody, QueueItemAgentBody, QueueOptionsBody, Quick, QuickAsked, QuickBody, QueueParallelBody, QueueMapBody, QueueFinishBody, QueueMoveBody, QueueMoveMapBody, QueueSetBody, QueueStopBody, NightFreshBody, NightRenameBody, NightStopBody, NightStartBody, NightsAnswer, NightDetail, HistoryPage, TicketActionBody, RunDetail, RunSeenBody, MapRoute, RunsPage, SendBody, State, Thread, Tickets, Trail, ItemFeed, ReviewNowBody, ReviewNowAnswer, addLinks, type FeedEvent, type LinkContext, type Message, type QueueItem, type ThreadEntry, type TicketItem, type TicketRow } from "@sb-hub/contract";
 
 /** Every file the fixtures name exists; the server's own vault lookup is covered by the server's tests. */
 const ctx: LinkContext = { exists: () => true, real: (p) => p, findTicket: (map, num) => `/vault/${map}/issues/${String(num)}.md`, runs: {} };
@@ -641,6 +641,7 @@ createServer((req, res) => {
       send(res, 200, { ...(addLinks("POST /api/queue/set", { ok: true, queue }, ctx) as object), goal: b.key, waves: ROUTE_KEYS.map((k) => [k]), queued: ROUTE_KEYS, added, left_out: [] });
       return;
     }
+    if (req.method === "GET" && path === "/api/maps/finished") { send(res, 200, FinishedMaps.parse([])); return; }
     if (req.method === "GET" && path === "/api/map") {
       const which = new URL(req.url ?? "", "http://x").searchParams.get("map");
       if (which === "other/site") { send(res, 200, siteRoute()); return; }

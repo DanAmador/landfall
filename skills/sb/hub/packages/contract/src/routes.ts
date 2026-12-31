@@ -29,6 +29,7 @@ const OTHER_ROUTES = {
   "GET /api/history": json({ 200: s.HistoryPage, 400: s.ApiError }),
   "GET /api/run": json({ 200: s.RunDetail, 404: s.ApiError }),
   "GET /api/tickets": json({ 200: s.Tickets }),
+  "GET /api/maps/finished": json({ 200: s.FinishedMaps }),
   "GET /api/map": json({ 200: s.MapRoute, 404: s.ApiError }),
   "GET /api/route": json({ 200: s.GoalRoute, 404: s.ApiError }),
   "GET /api/ticket": json({ 200: s.TicketDetail, 404: s.ApiError }),
