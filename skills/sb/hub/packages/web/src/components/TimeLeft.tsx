@@ -30,9 +30,9 @@ export const longestOf = (plan: Plan, now: number): PlanRow | null => {
   return plan.rows.length < 2 ? null : plan.rows.reduce((a, r) => (left(r) > left(a) ? r : a));
 };
 
-/** How long a task has or takes: "~25 min left", "~45 min"; "running long" once it is over what the others took. */
+/** How long a task has or takes: "~25 min left", "~45 min"; "running long" once it is over what the others took, "stuck" while it keeps starting over. */
 export const takesWords = (r: PlanRow, now: number): string =>
-  r.over ? "running long" : r.running && r.end - now < 60 ? "almost done" : r.running ? `~${timeLeft(r.end - now)} left` : `~${timeLeft(r.takes)}`;
+  r.stuck ? "stuck" : r.over ? "running long" : r.running && r.end - now < 60 ? "almost done" : r.running ? `~${timeLeft(r.end - now)} left` : `~${timeLeft(r.takes)}`;
 
 /** `onPick` runs when a task is opened: the list closes and leaves the page to its panel. */
 export function TimeLeft({ plan, onPick }: { plan: Plan; onPick: () => void }): React.JSX.Element {
@@ -44,6 +44,7 @@ export function TimeLeft({ plan, onPick }: { plan: Plan; onPick: () => void }): 
   const reviews = state.queue.items.filter((i) => (i.state === "landed" && !forReview(i)) || i.state === "review").length;
   const guesses = plan.rows.filter((r) => r.basis === "guess").length;
   const when = (r: PlanRow): string => {
+    if (r.stuck) return `keeps starting over · ${long(now - r.start)} so far`;
     if (r.running) return `${itemStatus(r.item).words} · ${long(now - r.start)} so far`;
     const at = r.start - now < 60 ? "starts next" : `starts ~${hm(r.start)}`;
     return r.after === null ? at : `${at}, after ${titleOf(r.after)}`;

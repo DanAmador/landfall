@@ -1579,6 +1579,37 @@ test.describe("Run tab: why it waits, how many at once, which account and model"
     await page.screenshot({ path: testInfo.outputPath("run-settings.png") });
   });
 
+  test("a task that keeps starting over is stuck: the time left says at least, with no end", async ({ page }) => {
+    let key = "";
+    await page.route("**/api/state", async (route) => {
+      const res = await route.fetch();
+      const st = (await res.json()) as { now: number; queue: { items: { key: string; kind: string; state: string; stages?: object[] }[] } };
+      const it = st.queue.items.find((i) => i.state === "running" && i.kind === "ticket");
+      if (it !== undefined) {
+        key = it.key;
+        const step = (state: string, ago: number): object => ({ state, at: st.now - ago * 60, try: 1, note: "" });
+        it.stages = [...[300, 200, 100].flatMap((m) => [step("running", m), step("checking", m - 20), step("recheck", m - 21)]), step("running", 5)];
+      }
+      await route.fulfill({ response: res, json: st });
+    });
+    await page.goto("/next/?view=run");
+    const chip = page.getByRole("banner").getByTestId("time-left");
+    await expect(chip).toHaveAttribute("aria-label", /^At least .+ left$/);
+    await chip.click();
+    const row = page.locator(`[data-testid=time-row][data-key="${key}"]`);
+    await expect(row).toContainText("keeps starting over · 5 h so far");
+    await expect(row).toContainText("stuck");
+    await expect(page.getByTestId("map-time").filter({ hasText: "at least" })).toHaveCount(1);
+    const dir = process.env.SB_SHOTS;
+    if (dir !== undefined) {
+      await page.waitForTimeout(400); // the list fades in
+      await page.screenshot({ path: `${dir}/stuck.png` });
+      await page.setViewportSize({ width: 375, height: 800 });
+      await expect(page.getByTestId("time-panel")).toBeVisible();
+      await page.screenshot({ path: `${dir}/stuck-phone.png` });
+    }
+  });
+
   test("an account's two bars, and its switch calls the agents route", async ({ page }) => {
     await page.goto("/next/?view=agents");
     const spare = page.locator("[data-testid=account-line][data-account='spare']");

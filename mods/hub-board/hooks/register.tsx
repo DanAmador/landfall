@@ -96,14 +96,16 @@ export function timesOf(plan: Plan | null, now: number, nameFor: (map: string) =
   if (plan === null || plan.rows.length + plan.held.length === 0) return NO_TIMES
   // no end when all that is left runs longer than any ticket before it
   const known = plan.rows.some(r => !r.over)
+  // a ticket that keeps starting over has no end, so what is left is the least it can be
+  const stuck = plan.rows.some(r => r.stuck)
   const ends = mapEnds(plan)
   const when = new Map(plan.rows.filter(r => !r.over).map(r => [r.item.key, r.running ? `Lands about ${hm(r.end)}` : `Starts about ${hm(r.start)}, lands about ${hm(r.end)}`]))
   return {
     eta: known
-      ? { line: `About ${timeLeft(plan.end - now)} left, until ${hm(plan.end)}`, more: ends.slice(0, 6).map(m => `${m.map === '' ? 'Jobs' : nameFor(m.map)}: ${timeLeft(m.end - now)}`) }
-      : { line: 'No end time yet', more: ['What is left runs longer than any ticket like it before'] },
+      ? { line: stuck ? `At least ${timeLeft(plan.end - now)} left: a ticket keeps starting over` : `About ${timeLeft(plan.end - now)} left, until ${hm(plan.end)}`, more: ends.slice(0, 6).map(m => `${m.map === '' ? 'Jobs' : nameFor(m.map)}: ${timeLeft(m.end - now)}`) }
+      : { line: 'No end time yet', more: [stuck ? 'What is left keeps starting over' : 'What is left runs longer than any ticket like it before'] },
     when,
-    left: known ? new Map(ends.map(m => [m.map, `About ${timeLeft(m.end - now)} left, until ${hm(m.end)}`])) : new Map(),
+    left: known ? new Map(ends.map(m => [m.map, stuck ? `At least ${timeLeft(m.end - now)} left` : `About ${timeLeft(m.end - now)} left, until ${hm(m.end)}`])) : new Map(),
   }
 }
 const mins = (secs: number): string => (secs < 60 ? 'just now' : secs < 3600 ? `${Math.round(secs / 60)} min` : `${(secs / 3600).toFixed(1)} h`)

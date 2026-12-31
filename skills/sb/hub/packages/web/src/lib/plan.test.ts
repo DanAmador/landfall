@@ -52,6 +52,35 @@ describe("how long a task takes", () => {
   });
 });
 
+describe("a task that keeps starting over", () => {
+  /** Its runs each ended with the task back in line for its checks, `times` times, and it runs again now. */
+  const again = (key: string, times: number, extra: Extra = {}): QueueItem =>
+    item(key, "running", { model: "sonnet", repo: "/a", stages: [
+      ...Array.from({ length: times }, (_, n) => [step("running", NOW - (300 - n * 15) * MIN), step("checking", NOW - (290 - n * 15) * MIN), step("recheck", NOW - (289 - n * 15) * MIN), step("checking", NOW - (287 - n * 15) * MIN)]).flat(),
+      step("running", NOW - 5 * MIN),
+    ], ...extra });
+  const past = [20, 30, 600].map((m, n) => done(`a/m#${String(n + 1)}`, m, { model: "sonnet", repo: "/a" }));
+
+  it("is stuck: it gets no hours of its own, and what waits for it is not moved back by them", () => {
+    const s = st([...past, again("a/m#9", 3), q("a/m#10")]);
+    const rows = planOf(s, [row("a/m#9", "/a"), row("a/m#10", "/a", [9])]).rows;
+    expect(rows.map((r) => [r.item.key, r.stuck, r.over, (r.end - NOW) / MIN])).toEqual([["a/m#9", true, true, 10], ["a/m#10", false, false, 40]]);
+    expect(endsAt(s, null)).toBe(0); // the end is not known: no time is shown
+  });
+  it("is not stuck for one wait after its worker and one failed go, nor for waiting many times in a row", () => {
+    expect(planOf(st([...past, again("a/m#9", 2)]), []).rows[0]).toMatchObject({ stuck: false, takes: 600 * MIN });
+    const waits = item("a/m#9", "recheck", { model: "sonnet", repo: "/a", stages: [step("running", NOW - 50 * MIN), ...Array.from({ length: 9 }, (_, n) => [step("checking", NOW - (40 - n * 2) * MIN), step("recheck", NOW - (39 - n * 2) * MIN)]).flat()] });
+    expect(planOf(st([...past, waits]), []).rows[0]).toMatchObject({ stuck: false });
+  });
+  it("starts its count again after it failed, and times no other task once it landed", () => {
+    const base = again("a/m#9", 3);
+    const failed = { ...base, stages: [...(base.stages ?? []), step("failed", NOW - 4 * MIN), step("running", NOW - 2 * MIN)] } as unknown as QueueItem;
+    expect(planOf(st([...past, failed]), []).rows[0]).toMatchObject({ stuck: false });
+    const landed = { ...base, state: "landed", landed_at: NOW - 1, stages: [...(base.stages ?? []), step("landed", NOW - 1)] } as unknown as QueueItem;
+    expect(planOf(st([...past.slice(0, 2), landed, q("a/m#10")]), [row("a/m#10", "/a")]).rows[0]).toMatchObject({ basis: "guess" });
+  });
+});
+
 describe("a task in its checks", () => {
   it("has what checks take left, not what the whole task takes", () => {
     const past = [1, 2, 3].map((n) => done(`a/m#${String(n)}`, 60, { model: "sonnet", repo: "/a" })); // each: 100 s of checks

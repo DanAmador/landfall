@@ -313,6 +313,17 @@ test('the board is live: a change of the hub\'s state file shows a second later,
   await ui.unmount()
 })
 
+test('a ticket that keeps starting over has no end, and the time left says at least', () => {
+  const rows = [{ map: 'm/a', num: 2, title: 'Next one', tier: 'opus', repo: '/r', blocked_by: [], blocked_by_open: [] }]
+  const step = (state: string, ago: number) => ({ state, at: NOW - ago * 60, try: 1, note: '' })
+  const stages = [...[300, 200, 100].flatMap(m => [step('running', m), step('checking', m - 20), step('recheck', m - 21)]), step('running', 5)]
+  const items = STATE.queue.items.map(i => (i.state === 'running' ? { ...i, stages } : i))
+  const s = { ...STATE, queue: { ...STATE.queue, items } } as unknown as Parameters<typeof summarize>[0]
+  const { flow } = summarize(s, new Map(), 5, 0, rows)
+  expect(flow.eta.line).toMatch(/^At least .+ left: a ticket keeps starting over$/)
+  expect(flow.tracks[0]?.left).toMatch(/^At least .+ left$/)
+})
+
 test('the time left: on the picture, per map and per ticket; none while the run stops or nothing is known', () => {
   const rows = [{ map: 'm/a', num: 2, title: 'Next one', tier: 'opus', repo: '/r', blocked_by: [], blocked_by_open: [] }, { map: 'm/a', num: 8, title: 'Then this', tier: 'sonnet', repo: '/r', blocked_by: [], blocked_by_open: [] }]
   const s = STATE as unknown as Parameters<typeof summarize>[0]

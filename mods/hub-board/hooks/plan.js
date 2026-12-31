@@ -71,6 +71,8 @@ var DAY = 86400;
 var ENOUGH = 3;
 /** What a task gets that has run longer than all before it. */
 var OVER = 600;
+/** A task whose run ended and went back to wait for its checks this many times has not got further each time. */
+var STUCK = 3;
 var median = (xs) => {
 	const s = [...xs].sort((a, b) => a - b);
 	const m = s.length >> 1;
@@ -80,22 +82,36 @@ var median = (xs) => {
 function goOf(i) {
 	let began = null;
 	let checks = null;
+	let again = 0;
+	let ran = false;
 	for (const s of i.stages ?? []) {
 		if (began !== null && (s.state === "landed" || s.state === "done")) return {
 			began,
 			checks,
-			landed: s.at
+			landed: s.at,
+			again
 		};
-		if (ENDED.includes(s.state)) began = checks = null;
-		else if (s.state === "running") {
+		if (ENDED.includes(s.state)) {
+			began = checks = null;
+			again = 0;
+			ran = false;
+		} else if (s.state === "running") {
 			began ??= s.at;
 			checks = null;
-		} else if (began !== null) checks ??= s.at;
+			ran = true;
+		} else if (began !== null) {
+			checks ??= s.at;
+			if (ran && s.state === "recheck") {
+				again += 1;
+				ran = false;
+			}
+		}
 	}
 	return began === null ? null : {
 		began,
 		checks,
-		landed: null
+		landed: null,
+		again
 	};
 }
 var plausible = (secs, least) => secs >= least && secs < DAY;
@@ -131,7 +147,7 @@ function runPlan(state, ix) {
 		const took = i.kind === "ticket" ? tookOf(i) : null;
 		const go = goOf(i);
 		const checks = go?.landed != null && go.checks !== null ? go.landed - go.checks : null;
-		return took === null ? [] : [{
+		return took === null || (go?.again ?? 0) >= STUCK ? [] : [{
 			took,
 			checks,
 			map: itemMapKey(i),
@@ -203,7 +219,8 @@ function runPlan(state, ix) {
 		const since = i.state !== "running" && go?.checks != null ? go.checks : null;
 		const { times, basis } = like(i, since === null ? "took" : "checks");
 		const gone = state.now - (since ?? start);
-		const longer = times.filter((t) => t > gone);
+		const stuck = (go?.again ?? 0) >= STUCK;
+		const longer = stuck ? [] : times.filter((t) => t > gone);
 		const end = state.now + (longer.length > 0 ? median(longer) - gone : OVER);
 		const takes = end - start;
 		hold(lanesOf(repoOf(i)), end);
@@ -216,6 +233,7 @@ function runPlan(state, ix) {
 			takes,
 			basis,
 			over: longer.length === 0,
+			stuck,
 			after: null
 		});
 	}
@@ -277,6 +295,7 @@ function runPlan(state, ix) {
 			takes,
 			basis,
 			over: false,
+			stuck: false,
 			after
 		});
 		if (freed !== null) freedBy.set(item.key, freed);

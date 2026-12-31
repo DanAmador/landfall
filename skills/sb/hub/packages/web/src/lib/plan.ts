@@ -20,6 +20,8 @@ export interface PlanRow {
   readonly basis: Basis;
   /** It runs longer than every finished task it is compared with: its end is not known. */
   readonly over: boolean;
+  /** It keeps starting over (STUCK), so how long it has run says nothing about its end; it is `over` too. */
+  readonly stuck: boolean;
   /** The task that has to land before this one starts; null when it waits for a free place or for nothing. */
   readonly after: string | null;
   /** It is one of the tasks that decide when the run ends. */
@@ -52,6 +54,8 @@ const ENOUGH = 3;
 const RECENT = 40;
 /** What a task gets that has run longer than all before it. */
 const OVER = 600;
+/** A task whose run ended and went back to wait for its checks this many times has not got further each time. */
+const STUCK = 3;
 
 const median = (xs: readonly number[]): number => {
   const s = [...xs].sort((a, b) => a - b);
@@ -65,21 +69,35 @@ interface Go {
   /** When its last worker ended and its checks took over; null while a worker has it. */
   readonly checks: number | null;
   readonly landed: number | null;
+  /** How often a run of it ended and it went back to wait for its checks. */
+  readonly again: number;
 }
 
 /** The first go that landed, else the one it is in now; null when its steps do not say. */
 function goOf(i: QueueItem): Go | null {
   let began: number | null = null;
   let checks: number | null = null;
+  let again = 0;
+  let ran = false;
   for (const s of i.stages ?? []) {
-    if (began !== null && (s.state === "landed" || s.state === "done")) return { began, checks, landed: s.at };
-    if (ENDED.includes(s.state)) began = checks = null;
-    else if (s.state === "running") {
+    if (began !== null && (s.state === "landed" || s.state === "done")) return { began, checks, landed: s.at, again };
+    if (ENDED.includes(s.state)) {
+      began = checks = null;
+      again = 0;
+      ran = false;
+    } else if (s.state === "running") {
       began ??= s.at;
       checks = null;
-    } else if (began !== null) checks ??= s.at;
+      ran = true;
+    } else if (began !== null) {
+      checks ??= s.at;
+      if (ran && s.state === "recheck") {
+        again += 1;
+        ran = false;
+      }
+    }
   }
-  return began === null ? null : { began, checks, landed: null };
+  return began === null ? null : { began, checks, landed: null, again };
 }
 
 const plausible = (secs: number, least: number): boolean => secs >= least && secs < DAY;
@@ -124,7 +142,8 @@ export function runPlan(state: State, ix: TicketIndex | null): Plan {
       const took = i.kind === "ticket" ? tookOf(i) : null;
       const go = goOf(i);
       const checks = go?.landed != null && go.checks !== null ? go.landed - go.checks : null;
-      return took === null ? [] : [{ took, checks, map: itemMapKey(i), repo: repoOf(i), size: sizeOf(i), at: i.landed_at ?? i.ended ?? 0 }];
+      // one that kept starting over says how long it was stuck, not how long such a task takes
+      return took === null || (go?.again ?? 0) >= STUCK ? [] : [{ took, checks, map: itemMapKey(i), repo: repoOf(i), size: sizeOf(i), at: i.landed_at ?? i.ended ?? 0 }];
     })
     .sort((a, b) => a.at - b.at);
   /** How long tasks like it took: the whole of each (`took`), or its checks alone (`checks`). */
@@ -177,12 +196,13 @@ export function runPlan(state: State, ix: TicketIndex | null): Plan {
     const since = i.state !== "running" && go?.checks != null ? go.checks : null;
     const { times, basis } = like(i, since === null ? "took" : "checks");
     const gone = state.now - (since ?? start);
-    const longer = times.filter((t) => t > gone);
+    const stuck = (go?.again ?? 0) >= STUCK;
+    const longer = stuck ? [] : times.filter((t) => t > gone);
     const end = state.now + (longer.length > 0 ? median(longer) - gone : OVER);
     const takes = end - start;
     hold(lanesOf(repoOf(i)), end);
     hold(slots, end);
-    drafts.set(i.key, { item: i, running: true, start, end, takes, basis, over: longer.length === 0, after: null });
+    drafts.set(i.key, { item: i, running: true, start, end, takes, basis, over: longer.length === 0, stuck, after: null });
   }
 
   const held = new Map<string, Held>();
@@ -223,7 +243,7 @@ export function runPlan(state: State, ix: TicketIndex | null): Plan {
     const freed = after !== null && drafts.get(after)?.end === start ? after : ([...drafts.values()].find((d) => d.end === start)?.item.key ?? null);
     hold(lanesOf(repoOf(item)), start + takes);
     hold(slots, start + takes);
-    drafts.set(item.key, { item, running: false, start, end: start + takes, takes, basis, over: false, after });
+    drafts.set(item.key, { item, running: false, start, end: start + takes, takes, basis, over: false, stuck: false, after });
     if (freed !== null) freedBy.set(item.key, freed);
     left = left.filter((i) => i !== item);
   }
@@ -246,11 +266,11 @@ export function mapEnds(plan: Plan): readonly { readonly map: string; readonly e
 }
 
 /**
- * When the queue should end. 0, so no time is shown, with nothing left to start or once the run is stopping: nothing
- * new starts, and the time would only creep.
+ * When the queue should end. 0, so no time is shown, with nothing left to start, with a task that keeps starting over,
+ * or once the run is stopping: nothing new starts, and the time would only creep.
  */
 export function endsAt(state: State, ix: TicketIndex | null, stopping = false): number {
   if (stopping) return 0;
   const plan = runPlan(state, ix);
-  return plan.rows.some((r) => !r.running) ? plan.end : 0;
+  return plan.rows.some((r) => !r.running) && !plan.rows.some((r) => r.stuck) ? plan.end : 0;
 }
