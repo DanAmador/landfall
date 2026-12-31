@@ -992,8 +992,10 @@ class HeldBuildsTest(unittest.TestCase):
         self.builds = {self.repo: {"held": dict(self.held)}}
         self.items = [{"key": "repo/one#1", "held": self.repo, "state": "recheck"}]
         self.sup = object.__new__(Supervisor)
-        self.sup.hub = types.SimpleNamespace(now=lambda: 1000.0, _lock=threading.RLock(),
+        self.sup.hub = types.SimpleNamespace(now=lambda: 1000.0, _lock=threading.RLock(), queue_kick=threading.Event(),
                                              _data={"queue": {"builds": self.builds, "items": self.items}})
+        self.sup.check_async, self.sup._mine = False, threading.local()
+        self.sup.judging, self.sup.checkers, self.sup.repo_checks = {}, {}, {}
         self.sup.runner = mock.Mock()
         self.sup._start_fix, self.sup._ask_fix, self.sup._update = mock.Mock(), mock.Mock(), mock.Mock()
 
@@ -1029,6 +1031,24 @@ class HeldBuildsTest(unittest.TestCase):
         self.assertEqual(self.sup._update.call_args[0][0], "repo/one#1")
         self.assertEqual(self.sup._update.call_args[1]["held"], None)  # a recheck: its worker is not run again
         self.assertIn("lands now", self.sup._update.call_args[1]["note"])
+
+
+    def test_the_check_runs_beside_the_loop_once_at_a_time_and_one_that_could_not_run_wakes_nothing(self):
+        self.builds[self.repo]["fix"] = {"key": "job:fix", "ended": True}
+        entered, go_on = threading.Event(), threading.Event()
+        self.sup.runner.check_main.side_effect = lambda *a: entered.set() or go_on.wait(60) and None
+        self.sup.check_async = True
+        self.sup._held_builds()  # returns while the check runs
+        self.assertTrue(entered.wait(60))
+        self.sup._held_builds()
+        self.assertEqual(list(self.sup.judging), ["build:" + self.repo])
+        self.assertEqual(self.sup.restart_hold("/elsewhere"), "the build check of " + Path(self.repo).name)
+        go_on.set()
+        end = time.time() + 60
+        while self.sup.judging and time.time() < end:
+            time.sleep(0.01)
+        self.sup.runner.check_main.assert_called_once()
+        self.assertFalse(self.sup.hub.queue_kick.is_set())  # it is asked again at the next pass, not at once
 
 
 class AfterLandingDecisionTest(unittest.TestCase):

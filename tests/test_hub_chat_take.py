@@ -4,6 +4,8 @@ and hands it on as a worker's would be. Same harness as test_hub_integrator: Sup
 temp repos and tests/fake_worker.py."""
 import re
 import subprocess
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -172,6 +174,99 @@ class ChatTakeTest(RunnerCase):
         self.assertIn("stopped by you: not tonight", self.items()["repo/one#1"]["note"])
         self.assertIsNone(hub_base._CHECKING.key)
         self.assertNotIn("repo/one#1", hub_base._STOP_ASKED)
+
+    def beside(self):
+        """As `serve` runs it: long jobs on threads of their own. They end before the test's folders go."""
+        self.sup.check_async = True
+        self.go_on = threading.Event()
+        self.addCleanup(lambda: (self.go_on.set(), self.settle()))
+
+    def settle(self):
+        end = time.time() + 60
+        while self.sup.judging and time.time() < end:
+            time.sleep(0.01)
+        self.assertEqual(self.sup.judging, {})
+
+    def built(self):
+        self.start(1)
+        self.hub.join("chat-a", "implementer")
+        self.build(self.hub.take_ticket("chat-a", "repo/one#1"))
+        self.hub.ticket_done("chat-a", "repo/one#1")
+
+    def test_its_checks_run_beside_the_loop_which_goes_on(self):
+        self.built()
+        self.beside()
+        real, entered, calls = self.sup.runner.chat_done, threading.Event(), []
+
+        def slow(*a):
+            calls.append(threading.current_thread())
+            entered.set()
+            self.go_on.wait(60)
+            return real(*a)
+        self.sup.runner.chat_done = slow
+        self.sup.tick()  # returns while the checks run
+        self.assertTrue(entered.wait(60))
+        self.sup.tick()
+        self.assertEqual(self.state_of("repo/one#1"), "running")
+        self.assertEqual(self.sup.restart_hold(self.repo), "the checks of repo/one#1")
+        self.go_on.set()
+        self.settle()
+        self.assertEqual(len(calls), 1)  # the second pass started no second one
+        self.assertIsNot(calls[0], threading.current_thread())
+        self.assertIn(self.state_of("repo/one#1"), ("landed", "review", "done"))
+
+    def test_stop_while_it_waits_for_its_repos_turn_ends_it_and_nothing_lands(self):
+        self.built()
+        self.beside()
+        turn = self.sup.repo_checks.setdefault(str(self.items()["repo/one#1"]["repo"]), threading.Lock())
+        self.sup.runner.chat_done = lambda *a: self.fail("it was checked after Stop")
+        with turn:  # another ticket of the repo is being checked
+            self.sup.tick()
+            self.assertIn("repo/one#1", self.sup.judging)
+            self.hub.queue_stop("repo/one#1", "not tonight", self.hub.state()["queue"]["version"])
+            self.settle()  # it does not wait for the other ticket
+        self.assertEqual(self.state_of("repo/one#1"), "skipped")
+        self.assertIn("stopped by you: not tonight", self.items()["repo/one#1"]["note"])
+        self.assertTrue(turn.acquire(blocking=False))
+
+    def test_a_chat_that_leaves_while_it_waits_for_the_turn_has_nothing_checked(self):
+        self.built()
+        self.beside()
+        turn = self.sup.repo_checks.setdefault(str(self.items()["repo/one#1"]["repo"]), threading.Lock())
+        self.sup.runner.chat_done = lambda *a: self.fail("its chat had left")
+        with turn:
+            self.sup.tick()
+            with self.hub._lock:
+                next(i for i in self.hub._data["queue"]["items"] if i["key"] == "repo/one#1").pop("done_ask")
+        self.settle()
+        self.assertEqual(self.state_of("repo/one#1"), "running")
+
+    def test_a_unity_pass_starts_beside_the_loop_and_one_that_fails_goes_back_and_counts(self):
+        self.start(1)
+        self.beside()
+        with self.hub._lock:
+            next(i for i in self.hub._data["queue"]["items"] if i["key"] == "repo/one#1")["integrate_only"] = True
+        entered = threading.Event()
+
+        def choosing(item, *a):  # UnityKind.start_pass waits minutes for a free Editor
+            entered.set()
+            self.go_on.wait(60)
+            raise RuntimeError("no Editor")
+        self.sup._launch = choosing
+        self.sup.tick()
+        self.assertTrue(entered.wait(60))
+        self.sup.tick()  # it runs with no process yet: never taken for one an earlier hub lost
+        self.assertEqual(self.state_of("repo/one#1"), "running")
+        self.go_on.set()
+        self.settle()
+        item = self.items()["repo/one#1"]
+        self.assertEqual((item["state"], item["integrate_only"]), ("queued", True))
+        self.assertIn("could not start it: RuntimeError: no Editor", item["note"])
+        for n in (2, 3):
+            self.sup.tick()
+            self.settle()
+            (rec,) = self.sup.repo_errors.values()
+            self.assertEqual(rec["passes"], n)  # each failure still counts towards holding the repo
 
 
 if __name__ == "__main__":

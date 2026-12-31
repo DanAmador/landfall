@@ -1255,6 +1255,19 @@ class ElsewhereStageTest(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
         self.kind.unity_cmd = fake_run
 
+    def test_a_pass_whose_start_raises_lets_the_editor_go(self):
+        with self.hub._lock:
+            self.hub._data["queue"]["items"].append({"key": "game/m#1", "kind": "ticket", "repo": str(self.repo), "state": "running",
+                                                     "map": "game/m", "integrate_only": True, "unplayed": "never played"})
+        t = {"num": 1, "map": "game/m", "title": "Feature", "repo": str(self.repo), "done_when": "1. In Play: works"}
+
+        def raises(*a):
+            self.assertIn(self.lock, self.hub.state()["locks"])
+            raise RuntimeError("no Editor")
+        with mock.patch.object(self.kind, "start_stage", side_effect=raises), self.assertRaises(RuntimeError):
+            self.kind.start_pass(self.sup, dict(self.hub._data["queue"]["items"][-1]), t, "claude")
+        self.assertNotIn(self.lock, self.hub.state()["locks"])  # it was held until a restart, and nothing landed
+
     def test_mac_closed_runs_stage_and_after_landing_on_other_computer(self):
         self._mac_status(["EDITOR_NOT_RUNNING"])
         cur, res = self._start_and_finish()

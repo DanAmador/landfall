@@ -1677,6 +1677,8 @@ class Hub:
             for i in self._data["queue"]["items"]:
                 if i.get("kind") != "ticket" or i.get("state") != "handed" or i.get("integrate_ask"):
                     continue
+                if i["key"] in (getattr(self.supervisor, "judging", None) or ()):  # its landing is being written down now
+                    continue
                 h = i.get("handed") or {}
                 why = self._chat_gone(h.get("to"), h.get("at")) or (
                     None if self._serves(h.get("to"), i) else "{} works on another project".format(hub_run.short_chat(h.get("to"))))

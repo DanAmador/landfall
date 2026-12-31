@@ -1450,9 +1450,17 @@ class UnityKind(hub_kinds.PlainKind):
         board = sup._board(t["map"])
         folder = Path(board).parent if board else Path(item.get("run") or sup.hub.home)
         report = folder / "{}.md".format(int(t["num"]))
-        self.start_stage(sup, item, {"t": t, "run": str(folder), "integrate": {**landing, "dirty": hub_undo.dirty_files(repo)},
-                               "base": head, "commit": item.get("commit") or head, "review": item.get("review"),
-                               "report": str(report) if report.is_file() else None})
+        try:
+            self.start_stage(sup, item, {"t": t, "run": str(folder), "integrate": {**landing, "dirty": hub_undo.dirty_files(repo)},
+                                   "base": head, "commit": item.get("commit") or head, "review": item.get("review"),
+                                   "report": str(report) if report.is_file() else None})
+        except Exception:
+            if key not in sup.procs:  # no integrator runs: the pass goes back in the queue, so nothing holds the Editor
+                by = hub_git._landing_by(landing)
+                for name in hub_editors.stage_devices(sup.hub.home, repo, include_off=True):
+                    hub_editors.release_stage(sup.hub.home, name, repo, by=by, hub=sup.hub)
+                sup.hub.unlock(unity_lock(repo), by)
+            raise
 
     def undo_stage(self, sup: Supervisor, item: dict[str, Any], why: str, tree: str | None = None,
                    requeue: bool = True) -> None:

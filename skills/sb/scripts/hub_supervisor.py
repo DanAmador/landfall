@@ -12,8 +12,9 @@ import threading
 import time
 import uuid
 import traceback
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, NotRequired, Sequence, TypedDict, cast
 
@@ -211,7 +212,9 @@ class Supervisor:
         # item key -> {p, t (the ticket row it started from), agent, inst, base, log, start, pos (log read up to),
         # u0/u1 (its first and newest usage reading), alone (no other worker on its agent overlapped it), braked}
         self.procs: dict[str, Run] = {}
-        self.judging = set()  # item keys the tick lands or hands now, inline (a hub restart waits for them, ticket 135)
+        # item key, or build:<repo> -> (its repo, the step), while a job of the tick runs on its thread (_off_tick):
+        # a hub restart waits for it (ticket 135), and no other step touches its item
+        self.judging: dict[str, tuple[str, str]] = {}
         self.windows_at: float | None = None  # when the window figures were last worked out (_sample_usage)
         self.reviews: dict[str, Review] = {}  # map -> its second pass's {p, agent, inst, log, start, files, keys, limit, at}, while it runs
         # map -> its landed tickets the owner's Review now asked for, whose feature's review has not started (ticket 375)
@@ -297,7 +300,8 @@ class Supervisor:
         judged = sorted(set(self.judging) | set(self.checkers) | {i["key"] for i in items
                                                                    if i["state"] in hub_base.CHECKING})
         if judged:  # its checks or landing run now, on a check thread or in the tick
-            return "the checks of " + judged[0]
+            return ("the build check of " + Path(judged[0]).name if judged[0].startswith("build:") else
+                    "the checks of " + judged[0])
         for item in items:
             key, run = item["key"], self.procs.get(item["key"]) or {}
             if item.get("integrate") or item["state"] == "integrate":
@@ -732,8 +736,9 @@ class Supervisor:
 
     def _repos_settled(self) -> None:
         """After a pass: a repo's step that did not fail in it is forgotten (its count starts again). A hold stays."""
-        for at in [at for at in self.repo_errors if at not in self.pass_repo_fails]:
-            del self.repo_errors[at]
+        still = self.pass_repo_fails | set(self.judging.values())  # one still running on its thread has not passed yet
+        for at in [at for at in list(self.repo_errors) if at not in still]:
+            self.repo_errors.pop(at, None)
 
     def _settle_night(self, ending: bool = True) -> None:
         """A stopping night drops what is queued; with `ending`, a night whose items are all judged ends. The tick
@@ -1388,6 +1393,8 @@ class Supervisor:
             running = [dict(i) for i in self.hub._data["queue"]["items"]
                        if i["state"] == "running"]
         for item in running:
+            if item["key"] in self.judging:  # it is checked, landed or started on its thread, which deals with a Stop
+                continue
             try:
                 if item.get("runner") == hub_state.CHAT_RUNNER:  # a chat builds it (ticket 173): no worker to watch or recover
                     if item.get("stop_asked"):  # the owner's Stop: it ends as stopped by you, its work left where it is
@@ -1489,7 +1496,7 @@ class Supervisor:
         repo = str((run.get("t") or {}).get("repo") or item.get("repo") or "")
         self._mine.check = (key, cid)
         try:
-            with self._turn(repo):
+            with self._turn(repo, key):
                 hub_base._CHECKING.key = key
                 try:
                     if recheck:
@@ -1519,6 +1526,8 @@ class Supervisor:
             if (not recheck and run.get("agent") and not item.get("bundle")
                     and now_item.get("state") in ("done", "landed")):
                 self._learn(run, item.get("model") or "sonnet")
+        except hub_base.StopAsked:  # Stop came while it waited for its repo's turn
+            self._stopped_in_checks(key)
         except Exception as e:  # never kills the hub: the item stays `checking` and the next hub goes on with it
             print("sb hub queue: check of {}: {}: {}".format(key, type(e).__name__, e), file=sys.stderr, flush=True)
         finally:
@@ -1528,10 +1537,16 @@ class Supervisor:
             self.hub.queue_kick.set()  # what waited on it may start now
 
     @contextmanager
-    def _turn(self, repo: str) -> Iterator[None]:
-        """This check thread's turn on its repo's lock (repo_checks); _aside lets go of it in between."""
+    def _turn(self, repo: str, key: str) -> Iterator[None]:
+        """This check thread's turn on its repo's lock (repo_checks); _aside lets go of it in between. The owner's Stop
+        on `key` ends the wait for it (StopAsked): a stopped ticket neither waits out the others' checks nor lands."""
         lock = self.repo_checks.setdefault(repo, threading.Lock())
-        lock.acquire()
+        while not lock.acquire(timeout=0.5):
+            if key in hub_base._STOP_ASKED:
+                raise hub_base.StopAsked(key)
+        if key in hub_base._STOP_ASKED:
+            lock.release()
+            raise hub_base.StopAsked(key)
         self._mine.turn = lock
         try:
             yield
@@ -1586,6 +1601,47 @@ class Supervisor:
             if best is None or rank > best[0]:
                 best = (rank, name, inst)
         return (best[1], best[2]) if best else None
+
+    def _off_tick(self, key: str, repo: str | None, step: str, job: Callable[[], object],
+                  failed: Callable[[Exception], object], turn: bool = True) -> None:
+        """Run a long job of the tick on a thread of its own (inline when `check_async` is off), so workers are reaped,
+        stopped and started meanwhile. `key` is in `judging` until it ends, and a second one for it does not start.
+        With `turn` it waits for its repo's checks (_turn). A job that returns False did nothing yet: it is looked at
+        again at the next pass, not at once. One that raises goes to `failed`; a Stop ends its ticket."""
+        if key in self.judging:
+            return
+        self.judging[key] = (str(repo or ""), step)
+
+        def go() -> None:
+            again: object = None
+            try:
+                with self._turn(str(repo or ""), key) if turn else nullcontext():
+                    hub_base._CHECKING.key = key  # Stop ends its checks, as those of a worker's ticket
+                    try:
+                        again = job()
+                    finally:
+                        hub_base._CHECKING.key = None
+            except hub_base.StopAsked:
+                self._stopped_in_checks(key)
+            except Exception as e:
+                try:
+                    failed(e)
+                except Exception as e2:  # never kills the hub; its item is as it was, for the next pass
+                    print("sb hub queue: {} of {}: {}: {}".format(step, key, type(e2).__name__, e2), file=sys.stderr,
+                          flush=True)
+            finally:
+                self.judging.pop(key, None)
+                if again is not False:
+                    self.hub.queue_kick.set()  # what waited on it may start now
+        if self.check_async:
+            threading.Thread(target=go, daemon=True, name="sb-hub {} {}".format(step, key)).start()
+        else:
+            go()
+
+    def _asked(self, key: str, field: str) -> Item | None:
+        """The item of `key` as it is now, while a chat's ask (`field`) on it still stands: it may have left meanwhile."""
+        with self.hub._lock:
+            return next((dict(i) for i in self.hub._data["queue"]["items"] if i["key"] == key and i.get(field)), None)
 
     def _landing_begun(self, key: str, sha: str) -> None:
         """TicketRun.on_landing: its checks passed and its work goes into the checkout now. Saved as `landing` with
@@ -2504,46 +2560,37 @@ class Supervisor:
         return None
 
     def _handoffs(self) -> None:
-        """Each handed ticket its chat asked to land or send back (Hub.integrate), one at a time."""
+        """Each handed ticket its chat asked to land or send back (Hub.integrate), each on a thread of its own."""
         with self.hub._lock:
             asks = [dict(i) for i in self.hub._data["queue"]["items"]
                     if i["kind"] == "ticket" and i["state"] == "handed" and i.get("integrate_ask")]
         for item in asks:
-            self.judging.add(item["key"])
-            try:
-                self._handoff(item)
-            except Exception as e:  # the chat asks again
+            def failed(e: Exception, item: Item = item) -> None:  # the chat asks again
                 self._update(item["key"], drop=("integrate_ask",), note="{} did not run: {}: {}".format(
                     item["integrate_ask"]["action"], type(e).__name__, e))
                 self._repo_failed(item.get("repo"), "land", e, item["key"])
-            finally:
-                self.judging.discard(item["key"])
+            self._off_tick(item["key"], item.get("repo"), "land", partial(self._handoff, item["key"]), failed)
 
     def _chat_dones(self) -> None:
-        """Each ticket a chat built and said is done (Hub.ticket_done), one at a time."""
+        """Each ticket a chat built and said is done (Hub.ticket_done), each on a thread of its own."""
         with self.hub._lock:
             asks = [dict(i) for i in self.hub._data["queue"]["items"] if i["kind"] == "ticket" and i["state"] == "running"
                     and i.get("runner") == hub_state.CHAT_RUNNER and i.get("done_ask")]
         for item in asks:
-            self.judging.add(item["key"])
-            hub_base._CHECKING.key = item["key"]  # Stop ends its checks, as those of a worker's ticket
-            try:
-                self._chat_done(item)
-            except hub_base.StopAsked:
-                self._stopped_in_checks(item["key"])
-            except Exception as e:  # back to the chat, which says done again
+            def failed(e: Exception, item: Item = item) -> None:  # back to the chat, which says done again
                 why = "its checks did not run: {}: {}".format(type(e).__name__, e)
                 self._update(item["key"], drop=("done_ask",), chat_back=why, chat_back_at=self.hub.now(),
                              note="back to {}: {}".format(item.get("agent"), why))
-            finally:
-                hub_base._CHECKING.key = None
-                self.judging.discard(item["key"])
+            self._off_tick(item["key"], item.get("repo"), "check", partial(self._chat_done, item["key"]), failed)
 
-    def _chat_done(self, item: Item) -> None:
-        key, chat = item["key"], item.get("agent")
+    def _chat_done(self, key: str) -> bool | None:
+        item = self._asked(key, "done_ask")
+        if item is None:  # its chat left while it waited for its repo's turn
+            return None
+        chat = item.get("agent")
         found, row = self._row(key)
         if not found:  # the tickets could not be read: at the next tick
-            return
+            return False
         if row is None:
             self._end(key, "skipped", note="no longer open: it was resolved or dropped while {} built it".format(chat))
             return
@@ -2563,11 +2610,14 @@ class Supervisor:
         if res["state"] in hub_rebuild.ON_DISK and res["commit"]:
             self.runner.rebuild_after(row["repo"], run.get("landed_on") or run.get("base"), res["commit"])
 
-    def _handoff(self, item: Item) -> None:
-        key, ask = item["key"], item["integrate_ask"]
+    def _handoff(self, key: str) -> bool | None:
+        item = self._asked(key, "integrate_ask")
+        if item is None:
+            return None
+        ask = item["integrate_ask"]
         found, row = self._row(key)
         if not found:  # the tickets could not be read: at the next tick
-            return
+            return False
         if row is None:
             self._end(key, "skipped", note="no longer open: it was resolved or dropped while it waited for its chat")
             return
@@ -2579,7 +2629,7 @@ class Supervisor:
         else:
             lock = hub_git.landing_lock(row["repo"])
             if not self.hub.lock(lock, ask["by"]).get("ok"):
-                return  # someone lands in this repo by hand: at the next tick
+                return False  # someone lands in this repo by hand: at the next tick
             try:
                 res = self.runner.landed_by(item, run, ask)
             finally:
@@ -2609,17 +2659,24 @@ class Supervisor:
                 continue
             if not fix.get("ended") and head == h.get("head"):
                 continue  # the fix run is still at it: its own commit is what the next check judges
-            ok = self.runner.check_main(repo, h, head)
-            if ok:
-                self.runner.build_mark(repo, green=head)
-            elif ok is False and fix.get("ended") and not fix.get("asked"):
-                self._ask_fix(repo, b)
+            self._off_tick("build:" + repo, repo, "build check", partial(self._check_build, repo, b), partial(
+                self._repo_failed, repo, "build check"))
         with self.hub._lock:
             builds = self.hub._data["queue"].get("builds") or {}
             free = [i["key"] for i in self.hub._data["queue"]["items"]
                     if i.get("held") and not (builds.get(i["held"]) or {}).get("held")]
         for key in free:
             self._update(key, held=None, recheck_at=now, note="the build is green again: it lands now")
+
+    def _check_build(self, repo: str, b: dict[str, Any]) -> bool:
+        """Run a held build's failed check again on the checkout's newest commit. False: it could not run."""
+        head = hub_git._git(repo, "rev-parse", "HEAD")
+        ok = self.runner.check_main(repo, b["held"], head) if head else None
+        if ok:
+            self.runner.build_mark(repo, green=head)
+        elif ok is False and b["fix"].get("ended") and not b["fix"].get("asked"):
+            self._ask_fix(repo, b)
+        return ok is not None
 
     def _undo_watch(self) -> None:
         """A landing whose undo failed (hold_undo) stops holding its map and files once the main folder no longer
@@ -4359,6 +4416,13 @@ class Supervisor:
                 q["version"] += 1
                 self.hub._save()
         for item, t, name, inst in picks:
+            if t is not None and item.get("integrate_only"):  # choosing its Unity takes minutes: never in the tick
+                def failed(e: Exception, item: Item = item, t: Row = t, name: str = name) -> None:
+                    if self._launch_crashed(item, t, name, e, befores.get(item["key"])):
+                        self._repo_failed(item.get("repo"), "start", e, item["key"])
+                self._off_tick(item["key"], item.get("repo"), "start", partial(self._launch, item, t, name, inst), failed,
+                               turn=False)
+                continue
             try:
                 if t is None:
                     self._launch_job(item, name, inst)
@@ -4587,7 +4651,7 @@ class Supervisor:
 
     def _track(self, key: str, run: Run) -> None:
         """Hold a started worker; a cost is learned only from a worker no other one of its agent overlapped."""
-        others = [r for r in self.procs.values() if r["agent"] == run["agent"]]
+        others = [r for r in list(self.procs.values()) if r["agent"] == run["agent"]]  # other threads start and end some
         for r in others:
             r["alone"] = False
         run["alone"] = not others
@@ -4605,11 +4669,11 @@ class Supervisor:
             self._apply(item, res, judged=False)
             return
         key, base = item["key"], run["base"]
+        self._track(key, run)  # first: a worker that runs is watched, whatever raises below
         with self.hub._lock:  # the night's first base of each repo, for the final review
             self.hub._data["queue"].setdefault("bases", {}).setdefault(
                 t["repo"], {"sha": base, "project": hub_run._project_of(t["map"])})
             self.hub._save()
-        self._track(key, run)
         p = run["p"]
         sess = {"session": run["session"], "session_dir": run["session_dir"]} if run.get("session") else {}
         gone = ("asks",) if (item.get("asks") or {}).get("answer") is not None else ()

@@ -1546,7 +1546,7 @@ class TicketRun:
         """The result of landing a handed ticket its chat reviewed (ticket 172): landed like any worktree ticket, then
         resolved as the chat's review (no Opus review follows); one that could not land yet waits for the chat again."""
         t, tree = run["t"], run.get("tree")
-        run["no_fixer"] = True  # this runs in the queue's own pass, which never waits for a merge fixer
+        run["no_fixer"] = True  # a conflict is settled by the recheck that follows, not here
         changed = self.done_when_changed(item, run)
         if changed:  # ticket 268: nothing lands while its Done when is not the one its run was handed
             return changed
