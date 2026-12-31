@@ -99,6 +99,7 @@ REACHES = {
     "skills/sb/scripts/hub_sup_mending.py": "supervisor_parts stuck_cases hub_undo hub_unity_checks unlanded hub_unity_stage hub_kinds",
     "skills/sb/scripts/hub_sup_bundles.py": "supervisor_parts bundles wave hub_kinds",
     "skills/sb/scripts/hub_sup_reviews.py": "supervisor_parts reviews review_labels wave hub_kinds",
+    "skills/sb/scripts/hub_start_pass.py": "supervisor_parts queue_rules hub_layers bundles wave hub_kinds safe_restart",
     "skills/sb/scripts/hub_sup_starts.py": "supervisor_parts queue_rules hub_layers hub_pacing hub_kinds start_crash",
     "skills/sb/scripts/hub_undo.py": "hub_undo hub_unity_checks",
     "skills/sb/scripts/hub_unity.py": "hub_unity_checks hub_unity_down hub_unity_dialog hub_unity_stage hub_play",

@@ -46,7 +46,7 @@ class Parts(unittest.TestCase):
         def load(part):
             return part, subprocess.run([sys.executable, "-c", "import " + part], cwd=SCRIPTS, capture_output=True, text=True)
         with ThreadPoolExecutor(4) as pool:
-            for part, r in pool.map(load, PARTS):
+            for part, r in pool.map(load, (*PARTS, "hub_start_pass")):
                 self.assertEqual((part, r.returncode, r.stderr), (part, 0, ""))
 
 

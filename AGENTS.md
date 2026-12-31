@@ -21,7 +21,6 @@ Refresh with `python3 tools/layout.py`; `tests/test_agents_page.py` fails when a
 - hub_state.py: a stuck queue worker 552-4871, Hub 712-4812, Hub.__init__ 713-848, Hub.ticket_action 3814-3923
 - hub_sup_landing.py: Landing 33-839, Landing._apply 301-451
 - hub_sup_reviews.py: Reviews 49-827, Reviews._start_reviews_locked 371-510, Reviews._review_pick 511-586
-- hub_sup_starts.py: Starts 49-984, Starts._start_pass 337-704, Starts._set_waits 756-905
 - hub_supervisor.py: Supervisor 66-809
 - hub_unity.py: the open scenes closed 40-218, the owner working in 655-967, the Unity kind 968-2349, UnityKind 990-2349
 - hub_usage.py: pacing 85-920, session_usage 525-659, session_usage.four 561-659
