@@ -38,6 +38,11 @@ test.beforeAll(async () => {
   expect(first).toBe(`sb hub on http://127.0.0.1:${String(port)}`);
 });
 
+// a route still fetching when its test ends would fail the next one, in whatever file that is
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 test.afterAll(async () => {
   // The hub writes into its home while it shuts down: wait for it to exit (5 s at most) before removing the folder,
   // or rmSync meets a file written mid-removal and fails with ENOTEMPTY (seen under load on 2026-12-10).

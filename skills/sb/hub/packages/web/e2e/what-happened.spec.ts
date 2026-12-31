@@ -34,6 +34,11 @@ test.beforeAll(async () => {
   expect(first).toBe(`sb hub on http://127.0.0.1:${String(port)}`);
 });
 
+// a route still fetching when its test ends would fail the next one, in whatever file that is
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 test.afterAll(async () => {
   // the hub writes into its home while it shuts down: wait for it before the folder goes
   const proc = hub;
