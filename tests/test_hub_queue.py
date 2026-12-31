@@ -21,6 +21,7 @@ import hub_base  # noqa: E402
 import hub_devices  # noqa: E402
 import hub_git  # noqa: E402
 import hub_history  # noqa: E402
+import hub_run  # noqa: E402
 import hub_usage  # noqa: E402
 import sbhub  # noqa: E402
 import sbinbox  # noqa: E402
@@ -1418,6 +1419,24 @@ class WholeMapsTest(unittest.TestCase):
         self.assertEqual({k: self.items()[k]["state"] for k in ("r/a#2", "r/a#3")}, {"r/a#2": "queued", "r/a#3": "queued"})
         self.sup._start()
         self.assertIn("r/a#2", self.started)
+
+    def test_a_skipped_or_failed_ticket_resolved_outside_the_queue_reads_done(self):
+        self.h.queue_map("r/a", self.v())
+        with self.h._lock:
+            for i in self.h._data["queue"]["items"]:
+                i.update(state="failed" if i["key"] == "r/a#3" else "skipped", ended=5, note="claimed: by a chat")
+        closed = {"r/a#1": "resolved: shipped", "r/a#2": "dropped: merged into 9", "r/a#3": "resolved"}
+        with mock.patch.object(hub_run, "closed_note", lambda k: (None, closed.get(k, ""))):
+            self.sup._done_elsewhere()  # every ticket is still open: nothing moves
+            self.assertEqual({i["state"] for k, i in self.items().items() if k != "r/a#3"}, {"skipped"})
+            with mock.patch.object(self.h, "_open_tickets", lambda: []):
+                self.sup._done_elsewhere()  # the list could not be read: nothing is judged closed on that
+            self.assertEqual(self.items()["r/a#1"]["state"], "skipped")
+            with mock.patch.object(self.h, "_open_tickets", lambda: [t for t in self.rows if t["map"] != "r/a"]):
+                self.sup._done_elsewhere()
+        items = self.items()
+        self.assertEqual({k: items[k]["state"] for k in closed}, {"r/a#1": "done", "r/a#2": "skipped", "r/a#3": "done"})
+        self.assertEqual((items["r/a#1"]["outcome"], items["r/a#1"]["ended"]), ("already_done", 5))
 
     def test_a_ticket_the_owner_took_out_is_not_queued_again(self):
         self.h.queue_map("r/a", self.v())
