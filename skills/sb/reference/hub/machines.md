@@ -139,8 +139,9 @@ A command's nonzero exit is returned as such. Infrastructure failures return `st
 **A finished ticket plays there first** (`hub_editors.Rehearsal`, called by the landing). Before a game ticket takes
 the Mac's Unity lock, the hub plays the Play checks of its report on the first switched-on device that takes them, on
 the ticket's own last commit. A check can play there when its `Command` is one plain command of a file in the project
-(no `&&`, `$` or path outside it), it has a `Prints` line, and it names no kind in `stays_here`. It passes on exit 0
-with the `Prints` text in the output; the integrator's brief then lists it as passed and leaves it out. On exit 1, or
+(no `&&`, `$` or path outside it but a probe in the ticket's run folder, which is sent along), it has a `Prints` line, and it names no kind in `stays_here`. It passes on exit 0
+with the `Prints` text in the output; the Mac then leaves it out, and with nothing left it only compiles, with no agent.
+Checks that share one command play once. On exit 1, or
 without that text, it plays there again on the main the ticket started from:
 - it passes on main: the ticket goes back to its worker with both outputs, and takes no turn on the Mac;
 - it fails on main too: that device cannot judge it, and the Mac plays it.

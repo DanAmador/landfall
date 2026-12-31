@@ -91,11 +91,18 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   line lands without one, and without the live compile; it still waits for the Unity lock to land.
   1. **The worker codes without Unity.** It always runs in its own worktree, and its guard refuses any `unity`
      command (`SB_HUB_UNITY=off`). Its brief asks for a `## Play checks` section in its report:
-     for each In Play line the exact command, its probe script (committed or in the run folder, and compiled), the
-     number expected and the minutes it plays, plus, for another computer to play it first, the text it prints when it
-     works. Those checks play there before the work lands (`machines.md`); what passed is not played again here.
-  2. **The integrator plays it on the checkout.** Once the work lands, the hub keeps the lock `unity:<repo>` and
-     starts an integrator (Opus, `templates/integrate.md`) in the checkout. It runs on the account that built the
+     for each In Play line the exact command on one line, its probe script (committed or in the run folder, and
+     compiled), the number expected and the minutes it plays, the text it prints when it works (**Prints**) and the In
+     Play lines it proves (**Covers**). Another computer plays those before the work lands (`machines.md`); what passed
+     is not played again here.
+  2. **The hub plays what it can read** (`hub_play.py`, no agent). Once the work lands, the hub keeps the lock
+     `unity:<repo>`, compiles with the project's `tools/compile`, commits the `.meta` files Unity made for the ticket's
+     new files, and plays each check that is one plain command with a **Prints** line, shortest first, at most 15 minutes.
+     A command several checks share runs once. When all pass and every In Play line is covered it writes
+     `<num>-integrate.md` with `VERDICT: works`, and the stage is over. It never fails a ticket: a check that fails, one it
+     cannot read or an uncovered line hands the turn, with what it found, to an integrator. It does not try on a full
+     build, on a ticket the review judged short, or with no check it can read.
+  3. **An integrator plays the rest on the checkout.** The hub keeps the lock and starts an integrator (Opus, `templates/integrate.md`) in the checkout. It runs on the account that built the
      ticket, or, when that one is at its limit, signed out or cannot run one, on the pool's account with the most room
      (`integrator_for`; the stage's `agent`). With none left nothing is launched: the ticket waits for an integrator. Its brief holds the
      Done when, that section (or says it is missing) and the changed files, so its first command is the compile,
@@ -106,7 +113,7 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
      plus 12 per further ticket (`integrate_minutes`), at most 15 of them in Play, the
      shortest checks first; a longer check is played in part, and a bug the ticket did not cause goes under
      `## Found on the way` in its report.
-  3. **The hub judges when it ends.**
+  4. **The hub judges when it ends.**
      - **The stage's own files** (the landing's and the integrator's commits') that Unity left changed during Play
        are saved to `<num>-unity-leftovers.patch` and restored. Any other file is left as it is.
      - **`works`:** the after-landing lines run with the integrator's fixes in, and the ticket is landed when
