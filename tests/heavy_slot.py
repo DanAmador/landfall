@@ -5,6 +5,9 @@ A full run starts a process per class, a browser and dev servers; three at once 
 minutes, the wait included, so past WAIT it goes on beside the other. The lock is the kernel's: it goes when its
 process ends, however it ends. A run started inside one that holds the slot (check.py starts run_parallel.py) sees
 HELD in its environment and takes nothing.
+
+A full run also gives way to all else that wants the processor (NICE): on 2026-12-31 one beside a Unity stage took the
+load to 80, and the hub's board did not answer for minutes.
 """
 import contextlib
 import fcntl
@@ -16,6 +19,7 @@ from pathlib import Path
 HELD = "SB_HEAVY_SLOT_HELD"
 FILE = "SB_HEAVY_SLOT_FILE"  # another lock file (the slot's own tests)
 WAIT = 600
+NICE = 5  # lower than the hub and Unity, not so low that a busy Mac starves the browser tests past their limits
 
 
 @contextlib.contextmanager
@@ -24,6 +28,8 @@ def slot(needed=True, wait=WAIT, poll=1.0, err=None):
     if not needed or os.environ.get(HELD):
         yield os.environ.get(HELD) == "1"
         return
+    if os.nice(0) < NICE:
+        os.nice(NICE - os.nice(0))  # what it starts has it too; it cannot be taken back, and this process ends with the run
     err = err or sys.stderr
     path = Path(os.environ.get(FILE) or Path.home() / ".sb-hub" / "heavy-tests.lock")
     try:

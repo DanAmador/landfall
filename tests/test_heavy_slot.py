@@ -45,6 +45,15 @@ class SlotTest(unittest.TestCase):
         with heavy_slot.slot(wait=5, poll=0.1) as held:
             self.assertTrue(held)
 
+    def test_a_full_run_gives_way_to_the_rest_of_the_machine_and_a_small_one_does_not(self):
+        for needed, more in ((True, heavy_slot.NICE), (False, 0)):
+            code = ("import heavy_slot, os, subprocess, sys\nwas = os.nice(0)\nwith heavy_slot.slot({}):\n"
+                    "    print(was, subprocess.check_output([sys.executable, '-c', 'import os; print(os.nice(0))'], text=True))"
+                    ).format(needed)  # what it starts has it too
+            was, now = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent, capture_output=True,
+                                      text=True, check=True).stdout.split()
+            self.assertEqual(int(now), max(int(was), more))
+
     def test_a_run_inside_the_holder_and_a_small_run_take_nothing(self):
         with heavy_slot.slot():
             with heavy_slot.slot(wait=0) as held:
