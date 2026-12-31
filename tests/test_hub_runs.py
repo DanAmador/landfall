@@ -1,6 +1,7 @@
 """The run listing behind History (sbruns.py): queue items and the vault's run folders, merged, newest first, paged."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -105,6 +106,49 @@ class RunsTest(unittest.TestCase):
         for bad in ("../7.md", "notes.txt", "a/b.png", "", "..", "missing.png"):
             with self.assertRaises(KeyError, msg=bad):
                 sbruns.media_file(self.vault, [], "proj/one#7", bad)
+
+    def move(self, *names):
+        """What the move out of the vault does to these files of the run: the same path under "<vault> Runs"."""
+        there = self.vault.with_name(self.vault.name + " Runs") / self.folder.relative_to(self.vault)
+        self.addCleanup(shutil.rmtree, self.vault.with_name(self.vault.name + " Runs"), ignore_errors=True)
+        for name in names:
+            (there / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.folder / name).rename(there / name)
+        return there
+
+    def test_a_run_whose_log_and_pictures_moved_out_of_the_vault_reads_the_same(self):
+        (self.folder / "7-media" / "b.png").write_bytes(b"shown in a note, so it stays")
+        for items in ([], [item("proj/one#7", run=str(self.folder), log=str(self.folder / "7.log"))]):
+            with self.subTest(queued=bool(items)):
+                before, page = sbruns.detail(self.vault, items, "proj/one#7"), sbruns.list_runs(self.vault, items)
+                there = self.move("7.log", "7-media/a.png")
+                after = sbruns.detail(self.vault, items, "proj/one#7")
+                self.assertEqual({**after, "run": None}, {**before, "run": None})
+                self.assertEqual(after["run"]["pictures"], ["a.png", "b.png"])
+                # Obsidian opens nothing outside the vault: the page shows the log itself, so only that link goes
+                links = {**before["run"]["links"], "log": None}
+                self.assertEqual(after["run"], {**before["run"], "links": links})
+                self.assertEqual(sbruns.list_runs(self.vault, items), {**page, "runs": [{**page["runs"][0], "links": links}]})
+                self.assertEqual(sbruns.media_file(self.vault, items, "proj/one#7", "a.png"), (there / "7-media" / "a.png").resolve())
+                self.assertEqual(sbruns.media_file(self.vault, items, "proj/one#7", "b.png").read_bytes()[:5], b"shown")
+                with self.assertRaises(KeyError):
+                    sbruns.media_file(self.vault, items, "proj/one#7", "../7.log")
+                for name in ("7.log", "7-media/a.png"):  # back, as the undo does
+                    (there / name).rename(self.folder / name)
+                self.assertEqual(sbruns.detail(self.vault, items, "proj/one#7"), before)
+
+    def test_a_run_with_only_a_log_stays_in_the_list_once_that_moved(self):
+        (self.folder / "8.log").write_text("stderr\n")
+        os.utime(self.folder / "8.log", (700, 700))
+        self.move("8.log")
+        run = next(r for r in sbruns.list_runs(self.vault, [])["runs"] if r["key"] == "proj/one#8")
+        self.assertEqual(run["ended"], 700)
+        self.assertEqual(sbruns.detail(self.vault, [], "proj/one#8")["log"], "stderr")
+
+    def test_a_file_outside_the_vault_has_no_second_place(self):
+        self.assertIsNone(sbruns.moved(self.vault, "/elsewhere/7.log"))
+        self.assertEqual(sbruns.kept(self.vault, "/elsewhere/7.log"), "/elsewhere/7.log")
+        self.assertIsNone(sbruns.kept(self.vault, None))
 
     def test_plain_reasons(self):
         r = sbruns.plain_reason

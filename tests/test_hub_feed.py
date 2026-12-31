@@ -1,11 +1,13 @@
 """The live feed of a running worker (sbruns.feed_events, Hub.feed, GET /api/item/feed): its log read as it grows."""
 import json
+import os
 import shutil
 import sys
 import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"))
 from helpers import HubCase  # noqa: E402
@@ -153,6 +155,21 @@ class HubFeedTest(unittest.TestCase):
     def test_an_unknown_item_is_a_key_error(self):
         with self.assertRaises(KeyError):
             self.hub.feed("proj/one#8")
+
+    def test_an_old_runs_log_and_picture_open_from_beside_the_vault(self):
+        vault, run = self.home / "Vault", "wayfinder/proj/runs/2026-11-12-one"
+        there = self.home / "Vault Runs" / run
+        (there / "7-media").mkdir(parents=True)
+        (there / "7-media" / "a.png").write_bytes(b"png")
+        self.log.rename(there / "7.log")
+        with self.hub._lock:  # the item keeps naming the vault's path
+            self.hub._data["queue"]["items"][0].update(state="done", run=str(vault / run), log=str(vault / run / "7.log"), media=["a.png"])
+        with mock.patch.dict(os.environ, {"SB_VAULT": str(vault)}):
+            self.assertEqual(self.hub.feed("proj/one#7")["events"], [{"k": "say", "text": "First."}])
+            self.assertIn("First.", self.hub.item_file("proj/one#7", "log")[1])
+            self.assertEqual(self.hub.media_file("proj/one#7", "a.png"), ((there / "7-media" / "a.png").resolve(), "image/png"))
+            with self.assertRaises(KeyError):
+                self.hub.media_file("proj/one#7", "b.png")
 
 
 SAMPLE = Path(__file__).resolve().parents[1] / "skills/sb/hub/packages/contract/fixtures/transcript.jsonl"  # cut from a real session, its words replaced

@@ -20,6 +20,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import sbruns
+
 TICKET_REF = re.compile(r"([\w./-]+)#(\d+)")
 TICKET_FILE = re.compile(r"\d+[- ]")
 BARE = re.compile(r"(?:^|[^\w/&#\[])#(\d{2,4})\b")
@@ -236,7 +238,7 @@ def place(name, note, found, folders, repo, sb):
     vault = sb.VAULT.resolve()
     cut = Path(name).expanduser()
     tries = [cut] if cut.is_absolute() else [sb.VAULT / name, Path(note).parent / name, *(d / name for d in folders)]
-    for p in tries:
+    for p in (Path(sbruns.kept(sb.VAULT, p)) for p in tries):  # an old run's picture may be moved beside the vault
         if p.is_file():
             return ("vault" if vault in p.resolve().parents else "outside"), p
     if not cut.is_absolute():
@@ -256,13 +258,15 @@ def source_media(path, sb):
     runs = run_folders(m, sb) if m else []
     found = ticket_media(sb.Ticket(path), runs) if cls == "ticket" else beside(path) if cls == "research" else []
     repo = Path(str(m.props.get("repo") or "")).expanduser() if m and m.props.get("repo") else None
-    inside, outside, nowhere = [(p, False) for p in found], [], []
+    gone = [d for r in runs if (d := sbruns.moved(sb.VAULT, r)) is not None and d.is_dir()]  # old runs' moved pictures
+    inside, nowhere = [(p, False) for p in found], []
+    outside = ticket_media(sb.Ticket(path), gone) if cls == "ticket" else []
     for name in named_media(Path(path).read_text(encoding="utf-8")):
         hit = place(name, path, found, runs, repo, sb)
         if hit is None:
             nowhere.append(name)
         elif hit[0] == "outside":
-            outside.append(hit[1])
+            outside += [hit[1]] if hit[1] not in outside else []
         elif hit[1] not in found and hit[1] not in [p for p, _ in inside]:
             inside.append((hit[1], True))
     return inside, outside, nowhere
@@ -317,7 +321,8 @@ def media(args, sb, wb):
     if outside:
         print("outside the vault (name the path as text, never embed):")
         for path, p in outside:
-            print(f"  {p}  (named in {sb.rel(path)[:-3]})")
+            old = sbruns.moved(sb.VAULT, sb.VAULT) in p.parents
+            print(f"  {p}  ({'moved with its old run, from' if old else 'named in'} {sb.rel(path)[:-3]})")
     if nowhere:
         print("named in a note, found nowhere:")
         for path, name in nowhere:

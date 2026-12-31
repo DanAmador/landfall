@@ -3564,6 +3564,7 @@ class Hub:
             path = item.get("result")
         else:
             path = item.get("run") and str(Path(item["run"]) / "{}.md".format(key.rsplit("#", 1)[-1]))
+        path = sbruns.kept(hub_run._vault(), path)
         if not path or not os.path.isfile(path):
             raise KeyError(key)
         return path, hub_run._tail(path, 0, hub_base.LOG_SERVED) if what == "log" else Path(path).read_text(encoding="utf-8", errors="replace")
@@ -3687,6 +3688,7 @@ class Hub:
                     is_live = run is not None
                 else:
                     return {"log": None, "offset": 0, "events": [], "live": False, "cut": False, "note": "not recorded"}
+        path = sbruns.kept(hub_run._vault(), path)  # an old run's log may lie beside the vault
         if not path or not os.path.isfile(path):
             return {"log": None, "offset": 0, "events": [], "live": is_live, "cut": False}
         name = os.path.basename(path)
@@ -3741,6 +3743,8 @@ class Hub:
         if item is None or not name or name not in (item.get("media") or []) or any(c in name for c in ("/", "\\", "..")):
             raise KeyError(name)
         d = self._media_dir(item)
+        if d is not None:
+            d = Path(sbruns.kept(hub_run._vault(), d / name)).parent
         f = d and (d / name).resolve()
         if not f or f.parent != d.resolve() or f.suffix.lower() not in hub_base.MEDIA_TYPES or not f.is_file():  # pyright: ignore[reportOptionalMemberAccess]  # d is set whenever f is: f = d and ...
             raise KeyError(name)

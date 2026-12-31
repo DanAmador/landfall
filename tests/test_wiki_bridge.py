@@ -1,6 +1,7 @@
 """sb's half of the wiki (wiki_bridge.py): tickets and research notes as sources, which wikibrain no
 longer knows about, all through `sbmap wiki`."""
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -145,6 +146,19 @@ class Bridge(VaultCase):
             self.assertNotIn(rel, out)
         self.assertIn("… 3 more (--limit 4)", self.sb("wiki", "media", "semantra/plugin#7", "--limit", "1").stdout)
         self.assertIn("names no note", self.sb("wiki", "media", "nope", ok=False).stderr)
+
+    def test_media_names_a_picture_that_moved_out_of_the_vault_with_its_run(self):
+        self.media_fixture()
+        self.ticket("semantra/plugin", 7, "Does it read links", status="Project.Planned", answer="See 008-media/next.png.")
+        run, there = "wayfinder/semantra/runs/2026-01-02-plugin", self.vault.with_name(self.vault.name + " Runs")
+        self.addCleanup(shutil.rmtree, there, ignore_errors=True)
+        for rel in (f"{run}/007-media/yard.png", f"{run}/008-media/next.png"):
+            (there / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.vault / rel).rename(there / rel)
+        out = self.sb("wiki", "media", "semantra/plugin#7").stdout
+        self.assertIn("2 in the vault, 2 outside it, 0 found nowhere", out)
+        for rel in ("007-media/yard.png", "008-media/next.png"):
+            self.assertIn(f"  {there}/{run}/{rel}  (moved with its old run, from ", out)
 
     def test_media_of_an_article_covers_its_sources_and_check_accepts_the_section(self):
         self.media_fixture()

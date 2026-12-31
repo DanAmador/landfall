@@ -1,6 +1,7 @@
 """Every run the hub knows of, for History: the queue's finished ticket items plus the vault's run folders
 (wayfinder/<project>/runs/<folder>/<NNN>.md, <NNN>.log, <NNN>-media/). sbhub.py serves the answers at api/runs and
-api/run; this file only reads, it writes nothing."""
+api/run; this file only reads, it writes nothing. A log or picture of an old run may lie beside the vault, in the
+same layout (`kept`)."""
 import json
 import os
 import re
@@ -15,6 +16,26 @@ MEDIA_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm"}
 MEDIA_MAX = 6
 MEDIA_BYTES = 8 << 20
 LOG_SHOWN = 256 << 10  # the end of a log that api/run carries
+
+
+def moved(vault, path):
+    """Where `path`, a file or folder of the vault, lies once moved out: "<vault> Runs", beside the vault, in the same
+    layout. None for a path that is not in the vault. Items and notes keep naming the vault's path."""
+    vault = Path(vault)
+    for root in (vault, vault.resolve()):
+        try:
+            return root.with_name(root.name + " Runs") / Path(path).relative_to(root)
+        except ValueError:
+            continue
+    return None
+
+
+def kept(vault, path):
+    """Where a run's file is now: `path` itself, or where it was moved; `path` when it is at neither."""
+    if not path or os.path.exists(path):
+        return path
+    there = moved(vault, path)
+    return str(there) if there is not None and there.exists() else path
 
 
 def plain_reason(note, outcome):
@@ -51,11 +72,11 @@ def plain_reason(note, outcome):
     return first if len(first) <= 140 else first[:139] + "…"
 
 
-def media_in(folder, num):
+def media_in(vault, folder, num):
+    """The sorted names of a run's pictures and clips. Some may be moved while one that a note shows stays: both count."""
     d = Path(folder) / "{}-media".format(int(num))
-    if not d.is_dir():
-        return []
-    return sorted(p.name for p in d.iterdir() if p.suffix.lower() in MEDIA_TYPES and p.is_file() and p.stat().st_size <= MEDIA_BYTES)[:MEDIA_MAX]
+    return sorted({p.name for at in (d, moved(vault, d)) if at is not None and at.is_dir() for p in at.iterdir()
+                   if p.suffix.lower() in MEDIA_TYPES and p.is_file() and p.stat().st_size <= MEDIA_BYTES})[:MEDIA_MAX]
 
 
 def _uri(path):
@@ -122,18 +143,20 @@ def _vault_runs(vault):
             continue
         project = folder.parent.parent.name
         effort = re.sub(r"^\d{4}-\d\d-\d\d-", "", folder.name)
-        nums = {int(m[1]) for p in folder.iterdir() if (m := re.fullmatch(r"(\d+)\.(?:md|log)", p.name))}
+        there = moved(vault, folder)
+        nums = {int(m[1]) for d in (folder, there) if d is not None and d.is_dir() for p in d.iterdir()
+                if (m := re.fullmatch(r"(\d+)\.(?:md|log)", p.name))}
         for n in nums:
             md, log = folder / "{}.md".format(n), folder / "{}.log".format(n)
             try:
                 text = md.read_text(encoding="utf-8", errors="replace") if md.is_file() else ""
-                end = (md if md.is_file() else log).stat().st_mtime
+                end = (md if md.is_file() else Path(kept(vault, log))).stat().st_mtime
             except OSError:
                 continue
             title, sha, outcome, reason = _from_report(text)
             key = "{}/{}#{}".format(project, effort, n)
             out[key] = {"key": key, "folder": str(folder), "num": n, "title": title, "commit": sha, "outcome": outcome,
-                        "reason": reason, "ended": end, "log": str(log) if log.is_file() else None, "md": text}
+                        "reason": reason, "ended": end, "log": str(log) if os.path.isfile(kept(vault, log)) else None, "md": text}
     return out
 
 
@@ -156,7 +179,7 @@ def _run(vault, key, item, vr):
             "landed_at": item.get("landed_at"),  # its work is in the code, whatever its outcome says
             "refused": item.get("refused", 0), "refused_lines": item.get("refused_lines", []),
             "commit": item.get("commit") or vr.get("commit"), "tries": item.get("tries") or (1 if vr else 0),
-            "pictures": item.get("media") or (media_in(folder, num) if folder and num else []),
+            "pictures": item.get("media") or (media_in(vault, folder, num) if folder and num else []),
             "links": _links(vault, key, folder, log)}
 
 
@@ -434,6 +457,7 @@ def detail(vault, items, key):
         report = (Path(folder) / "{}.md".format(num)).read_text(encoding="utf-8", errors="replace")
     checks = (item or {}).get("checks") or _hub_checks(report)
     text = None
+    log = kept(vault, log)
     if log and Path(log).is_file():
         with open(log, "rb") as f:
             f.seek(0, 2)
@@ -450,10 +474,10 @@ def media_file(vault, items, key, name):
     if got is None or not name or any(c in name for c in ("/", "\\", "..")):
         raise KeyError(name)
     run, folder, _, _ = got
-    if not folder or name not in media_in(folder, int(key.rsplit("#", 1)[-1])):
+    if not folder or name not in media_in(vault, folder, int(key.rsplit("#", 1)[-1])):
         raise KeyError(name)
-    d = (Path(folder) / "{}-media".format(int(key.rsplit("#", 1)[-1]))).resolve()
-    f = (d / name).resolve()
+    at = Path(kept(vault, Path(folder) / "{}-media".format(int(key.rsplit("#", 1)[-1])) / name))
+    d, f = at.parent.resolve(), at.resolve()
     if f.parent != d or not f.is_file():
         raise KeyError(name)
     return f
