@@ -49,7 +49,7 @@ class StuckCases(SupCase):
         self.held()
         with mock.patch.object(self.hub, "_queue_job", side_effect=ValueError("the night is stopping")):
             self.assertFalse(self.sup._start_fix(str(self.repo), self.build()))
-        self.assertEqual(self.build()["fix"], {"key": None, "ended": True, "later": True})
+        self.assertEqual(self.build()["fix"], {"key": None, "ended": False})
         with mock.patch.object(self.hub, "_queue_job", side_effect=ValueError("duplicate of job:1:1 (x), queued")):
             self.sup._start_fix(str(self.repo), self.build())
         self.assertEqual(self.build()["fix"], {"key": None, "ended": True})
@@ -61,9 +61,13 @@ class StuckCases(SupCase):
             self.sup._held_builds()
             self.sup._held_builds()
         self.assertEqual(ran.call_count, 1)
+        with mock.patch.object(hub_git, "_git", return_value="b" * 40), mock.patch.object(self.sup, "_ask_fix") as asked, \
+                mock.patch.object(self.sup.runner, "check_main", return_value=False):
+            self.sup._check_build(str(self.repo), self.build())
+        asked.assert_called_once()  # and one still broken is the owner's to know of
 
     def test_a_queue_that_takes_jobs_again_gets_the_fix_run_it_refused(self):
-        self.held(key=None, ended=True, later=True, asked="q1")
+        self.held(key=None, ended=False, asked="q1")
         with mock.patch.object(self.hub, "_queue_job", return_value={"key": "job:2:1"}), \
                 mock.patch.object(hub_git, "_git", return_value="b" * 40), mock.patch.object(self.sup, "_off_tick") as ran:
             self.sup._held_builds()

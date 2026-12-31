@@ -211,9 +211,9 @@ class Mending(Below):
             head = hub_git._git(repo, "rev-parse", "HEAD")
             if not head or head == h.get("head") and now < (h.get("at") or 0) + hub_git.HELD_EVERY:
                 continue
-            if not fix.get("ended") and head == h.get("head"):
+            if fix.get("key") and not fix.get("ended") and head == h.get("head"):
                 continue  # the fix run is still at it: its own commit is what the next check judges
-            if fix.get("later") and self._start_fix(repo, b):
+            if not fix.get("key") and not fix.get("ended") and self._start_fix(repo, b):
                 continue  # the queue takes jobs again
             self._off_tick("build:" + repo, repo, "build check", partial(self._check_build, repo, b), partial(
                 self._repo_failed, repo, "build check"))
@@ -230,7 +230,7 @@ class Mending(Below):
         ok = self.runner.check_main(repo, b["held"], head) if head else None
         if ok:
             self.runner.build_mark(repo, green=head)
-        elif ok is False and b["fix"].get("ended") and not b["fix"].get("asked"):
+        elif ok is False and (b["fix"].get("ended") or not b["fix"].get("key")) and not b["fix"].get("asked"):
             self._ask_fix(repo, b)
         return ok is not None
 
@@ -297,21 +297,22 @@ class Mending(Below):
     def _start_fix(self, repo: str, b: Mapping[str, Any]) -> bool:
         """Queue the one fix run of this break, first in the queue, briefed with the check and its errors. False when
         none could be queued: its check runs on all the same, so a build mended by hand frees its tickets, and a queue
-        that refused it only for now (it was stopping: `later`) is asked again with the next check."""
+        that refused it only for now (it was stopping: no key, not ended) is asked again with the next check."""
         h = b["held"]
         name = Path(repo).name
+        later = False
         try:
-            template = sbqueue.template_text(hub_base.FIX_BUILD)
-        except OSError as e:
+            prompt = sbqueue.template_text(hub_base.FIX_BUILD)
+        except OSError as e:  # the queue is asked again with the next check
             print("sb hub queue: fix-build template: {}".format(e), file=sys.stderr, flush=True)
-            return False
-        prompt, later = template, False
+            prompt, later = "", True
         for k, v in (("{repo_name}", name), ("{repo}", repo), ("{cmd}", h["cmd"]), ("{head}", h["head"][:12]),
                      ("{since}", b.get("errors_by") or "a landing"), ("{files}", ", ".join(h.get("files") or [])),
                      ("{errors}", "\n".join(b.get("errors") or []) or "(none recorded)"), ("{lock}", self.kinds.of(repo).lock(repo))):
             prompt = prompt.replace(k, v)
         try:
-            key = self.hub._queue_job(repo, repo, prompt, None, hub_base.FIX_MODEL, "fix-build-" + name, hub=True)["key"]
+            key = None if later else self.hub._queue_job(
+                repo, repo, prompt, None, hub_base.FIX_MODEL, "fix-build-" + name, hub=True)["key"]
         except ValueError as e:
             key, later = None, not str(e).startswith("duplicate of ")  # else handed to a fix run less than a day ago
             print("sb hub queue: fix run for {}: {}".format(name, e), file=sys.stderr, flush=True)
@@ -319,8 +320,7 @@ class Mending(Below):
             got = (self.hub._data["queue"].get("builds") or {}).get(repo)
             if got is not None and got.get("held"):
                 asked = (got.get("fix") or {}).get("asked")  # the owner is asked once a break
-                got["fix"] = {"key": key, "ended": key is None, **({"later": True} if later else {}),
-                              **({"asked": asked} if asked else {})}
+                got["fix"] = {"key": key, "ended": key is None and not later, **({"asked": asked} if asked else {})}
                 self.hub._data["queue"]["version"] += 1
                 self.hub._save()
         if key:
