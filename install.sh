@@ -44,11 +44,13 @@ if command -v obsidian >/dev/null 2>&1 || [ -d /Applications/Obsidian.app ] || [
     obsidian=1
 fi
 node_pnpm=""
-if command -v node >/dev/null 2>&1 && command -v pnpm >/dev/null 2>&1; then node_pnpm=1; fi
+if node -e 'process.exit(parseInt(process.versions.node) < 24 ? 1 : 0)' >/dev/null 2>&1 && command -v pnpm >/dev/null 2>&1; then
+    node_pnpm=1
+fi
 echo "Optional, the install goes on without them:"
 optional claude "$claude" "Claude Code: the vault-link mods, and the workers the hub runs"
 optional Obsidian "$obsidian" "opens your maps and tickets; its command line tool adds link checks and search"
-optional "node and pnpm" "$node_pnpm" "the TypeScript hub (landfall service install --ts, node 24 or later)"
+optional "node 24 or later, with pnpm" "$node_pnpm" "the board page in your browser; without them the hub runs its queue but has no page"
 
 link() {  # link <target> <link path>
     if [ -L "$2" ]; then rm "$2"
@@ -263,7 +265,11 @@ case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) landfall="~/.local/bin/landfall"
 echo
 echo "Done. Three commands to try next:"
 echo "  $landfall map maps    # the maps in your vault"
-echo "  $landfall hub serve   # the board, at http://127.0.0.1:8765"
+# Only the --ts hub serves the board page: `landfall hub serve` answers /api/ and nothing else.
+# --no-lan: no page on the WiFi until someone asks for one.
+needs=""
+[ -n "$node_pnpm" ] || needs=" (first install node 24 or later, and pnpm: the page needs them)"
+echo "  $landfall service install --ts --no-lan   # the hub and its board, at http://127.0.0.1:8765$needs"
 if [ -n "$claude" ]; then
     echo "  claude \"/landfall chart <what you want to build>\"   # plans it as a map of tickets"
 else

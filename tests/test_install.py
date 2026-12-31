@@ -75,16 +75,46 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(installed, [m + "@sb-workflow" for m in
                                      ("obsidian-links", "vault-link-check", "hub-report", "hub-board")])
         self.assertFalse((self.home / ".claude" / "output-styles").exists())
-        for name in ("claude (found)", "Obsidian (", "node and pnpm (not found)"):
+        for name in ("claude (found)", "Obsidian (", "node 24 or later, with pnpm (not found)"):
             self.assertIn(name, r.stdout)
         last = r.stdout.split("Three commands to try next:\n")[1].splitlines()
         self.assertEqual(len(last), 3, last)
         self.assertIn("~/.local/bin/landfall map maps", last[0])
+        self.assertIn("landfall service install --ts", last[1])
+        self.assertIn("first install node 24 or later, and pnpm", last[1])
         self.assertIn("/landfall chart", last[2])
         # the first of them, as install.sh left it
         first = subprocess.run([str(self.home / ".local" / "bin" / "landfall"), "map", "maps"], capture_output=True,
                                text=True, env={"HOME": str(self.home), "PATH": str(self.stubs)}, timeout=60)
         self.assertEqual(first.returncode, 0, first.stderr)
+
+    def test_the_board_command_starts_the_hub_that_has_the_page(self):
+        self.stub("node", "#!/bin/sh\nexit 0\n")
+        self.stub("pnpm", "#!/bin/sh\nexit 0\n")
+        for tool in ("id", "sed", "uname"):  # what the service script runs besides
+            (self.stubs / tool).symlink_to(shutil.which(tool))
+        r = self.install("--yes")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("node 24 or later, with pnpm (found)", r.stdout)
+        board = r.stdout.split("Three commands to try next:\n")[1].splitlines()[1]
+        self.assertNotIn("first install", board)
+        command = board.split("#")[0].split()
+        self.assertEqual(command[1:3], ["service", "install"])
+        # `plist` prints the service `install` would start, with the same options, and starts nothing
+        service = subprocess.run([str(self.home / ".local" / "bin" / "landfall"), "service", "plist", *command[3:]],
+                                 capture_output=True, text=True, timeout=60,
+                                 env={"HOME": str(self.home), "PATH": str(self.stubs)})
+        self.assertEqual(service.returncode, 0, service.stderr)
+        self.assertIn("packages/server/src/index.ts", service.stdout)
+        self.assertNotIn("sbhub.py", service.stdout)
+
+    def test_an_old_node_counts_as_missing(self):
+        self.stub("node", "#!/bin/sh\nexit 1\n")  # what the version test answers on one older than 24
+        self.stub("pnpm", "#!/bin/sh\nexit 0\n")
+        r = self.install("--yes")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("node 24 or later, with pnpm (not found)", r.stdout)
+        self.assertIn("first install node 24 or later", r.stdout)
 
     def test_without_claude_it_still_ends_with_what_to_try(self):
         (self.stubs / "claude").unlink()
