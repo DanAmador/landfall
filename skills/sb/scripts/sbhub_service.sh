@@ -18,6 +18,8 @@
 # `caffeinate -i`, so the Mac does not idle-sleep while it runs (closing the lid on battery still
 # sleeps). PATH, SB_HUB_HOME, SB_VAULT and SB_CODE are copied from the shell that runs install, so the
 # workers find claude, git, pnpm, the vault and the repos; run it again after those change.
+# ProcessType Interactive: without it macOS holds back the processor and the disk of the hub and of all it
+# starts, and on a busy Mac the board got no answer for minutes (2027-01-01).
 #
 # Linux: the same two services as systemd user units in ~/.config/systemd/user, with the same restart,
 # environment and log behaviour (KillMode=process plays AbandonProcessGroup's part). A third unit,
@@ -100,6 +102,7 @@ $env
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
+  <key>ProcessType</key><string>Interactive</string>
   <key>AbandonProcessGroup</key><true/>
   <key>StandardOutPath</key><string>$(esc "$HUB_HOME/$label.log")</string>
   <key>StandardErrorPath</key><string>$(esc "$HUB_HOME/$label.log")</string>

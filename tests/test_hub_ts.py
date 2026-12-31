@@ -153,6 +153,9 @@ class ServicePlistTest(unittest.TestCase):
         self.assertIn("<string>--port</string>\n    <string>8765</string>", out)
         self.assertNotIn("sbhub.py", out)
 
+    def test_macos_does_not_hold_the_hub_back(self):
+        self.assertIn("<key>ProcessType</key><string>Interactive</string>", self.plist())
+
     def test_plain_still_starts_sbhub_py(self):
         out = self.plist()
         self.assertIn("/skills/sb/scripts/sbhub.py</string>\n    <string>serve</string>", out)
