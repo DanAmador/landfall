@@ -160,6 +160,12 @@ def _ran_on(name: str, model: str | None, item: Mapping[str, Any]) -> str:
 STUCK_BEHIND = re.compile(r"^blocked: after .*\(([^\s(),]+#\d+), [^()]*\): the map is stuck on it$")
 
 
+def resolved_in_vault(key: str) -> bool:
+    """Whether the ticket's note says it was resolved; a closed map is archived under <repo>/archive/<map>."""
+    project, _, rest = key.partition("/")
+    return any(hub_run.closed_note(k)[1].startswith("resolved") for k in (key, "{}/archive/{}".format(project, rest)))
+
+
 UNREAD_EVERY = 60  # seconds until an ended worker whose ticket could not be read is judged again
 LEFT_LANDING = 600  # seconds a landing's lock outlives its ended ticket before it is backed out and let go
 
@@ -484,6 +490,7 @@ class Supervisor:
             # settle failed: a stopping night's queued items would start, the one thing the settle is there to stop
             if step(self._settle_night, False):
                 step(self._start)
+        step(self._done_elsewhere)  # after _free_chains: what waited on a ticket closed by hand is queued first
         step(self._sample_usage)
         step(self._set_waits)
         step(self._stall)
@@ -526,6 +533,21 @@ class Supervisor:
         out = self.hub.queue_add(free)
         print("sb hub queue: queued again, their blocker no longer open: {}".format(
             ", ".join(out.get("added") or []) or "none (left out)"), file=sys.stderr, flush=True)
+
+    def _done_elsewhere(self) -> None:
+        """A skipped or failed item whose ticket was resolved since, by a chat or by hand, reads done: the board shows
+        how the ticket stands, not that this queue once left it out. It keeps the time it ended, so an old one does
+        not count as today's work. A dropped ticket's item stays as it is."""
+        with self.hub._lock:
+            left = [i["key"] for i in self.hub._data["queue"]["items"]
+                    if i.get("kind") == "ticket" and i["state"] in ("skipped", "failed")]
+        rows = self.hub._open_tickets() if left else None
+        if not rows:  # nothing to look at, or sbmap failed or read nothing: never judge a ticket closed on that
+            return
+        open_ = {sbqueue.key(t) for t in rows}
+        for key in left:
+            if key not in open_ and resolved_in_vault(key):
+                self._update(key, state="done", already=True, note="finished outside the queue: its ticket is resolved")
 
     def _worker_rows(self) -> None:
         """A queue worker's row follows its item (Hub.worker_rows): the pid of each key whose worker process lives."""
@@ -812,11 +834,6 @@ class Supervisor:
         `kept_folders`, which api/state carries. Never raises."""
         at: float = self.hub.now() if now is None else now
 
-        def resolved(key: str) -> bool:
-            project, _, rest = key.partition("/")  # a closed map is archived under <repo>/archive/<map>
-            return any(hub_run.closed_note(k)[1].startswith("resolved")
-                       for k in (key, "{}/archive/{}".format(project, rest)))
-
         def held() -> set[str]:  # a landed, failed or ended item holds nothing of a resolved ticket
             with self.hub._lock:
                 live = [i for i in self.hub._data["queue"]["items"]
@@ -827,7 +844,7 @@ class Supervisor:
 
         try:
             self.hub.kept_folders = hub_git.sweep_resolved(
-                self.hub.home, resolved, held, self.folder_sizes, at,
+                self.hub.home, resolved_in_vault, held, self.folder_sizes, at,
                 lambda line: print("sb hub sweep: " + line, file=sys.stderr, flush=True))
         except Exception as e:  # housekeeping, as the tidy: told, and the next pass tries again
             print("sb hub sweep: the pass failed: {}: {}".format(type(e).__name__, e), file=sys.stderr, flush=True)
