@@ -666,8 +666,10 @@ export const Build = z.strictObject({
     .strictObject({ cmd: z.string(), after: z.boolean(), files: z.array(z.string()), head: z.string(), at: Seconds })
     .optional(),
   /** The one fix run of this break: its job's key (null when it could not be queued), whether it ended, and the id of
-   * the question put to the owner when it could not mend it. */
-  fix: z.strictObject({ key: z.string().nullable(), ended: z.boolean(), asked: z.string().optional() }).optional(),
+   * the question put to the owner when it could not mend it. `later`: the queue took no job then; it is asked again. */
+  fix: z
+    .strictObject({ key: z.string().nullable(), ended: z.boolean(), later: z.boolean().optional(), asked: z.string().optional() })
+    .optional(),
 });
 export type Build = z.infer<typeof Build>;
 

@@ -790,6 +790,7 @@ class Supervisor(Starts, Reviews, Bundles, Mending, Landing, Accounts, Base):
             except OSError as e:
                 print("sb hub queue: digest for {}: {}".format(m, e), file=sys.stderr, flush=True)
         with self.hub._lock:  # after the boards: a hub that stops in between writes one twice rather than never
+            q = self.hub._data["queue"]  # read again: a refused write put a copy in its place (Hub._queue_write)
             told = {i["key"]: i["state"] for i in ended}
             for i in q["items"]:
                 if told.get(i["key"]) == i["state"]:

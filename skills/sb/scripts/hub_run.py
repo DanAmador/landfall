@@ -995,6 +995,7 @@ class TicketRun:
                  stopping: Callable[[], bool] = lambda: False) -> None:
         self.hub, self.port, self.limit, self.stopping = hub, port, limit, stopping
         self.rebuild = hub_rebuild.Rebuild(hub)
+        self.undoing: Callable[[str], AbstractContextManager[None]] | None = None  # the Supervisor's: no review closes a ticket while its landing is undone
         self.backed_out: Callable[[dict[str, Any]], object] | None = None  # the Supervisor's: an earlier landing was backed out for a later one's compile
         # (key, sha): its checks passed and its work goes into the checkout or its layer now. The Supervisor saves
         # the item as `landing` with the commit, so a restart knows a landing that already happened
@@ -2435,19 +2436,20 @@ class TicketRun:
         culprit = landing_of(repo, files, landing["before"], since)
         if culprit is None or culprit["key"] == landing["key"]:
             return failed
-        err, revert = hub_undo.revert_landing(repo, culprit["before"], culprit["sha"], "its files do not compile once {} "
-                                     "landed on top: {}".format(landing["key"], lines[0] if lines else hub_base.firstline(failed)))
-        if err or not revert:
-            return failed
-        again = self.run_checks(cmds, repo, self.recording(checks),
-                                hub_git._git(repo, "diff", "--name-only", landing["before"], landing["sha"]), landing)
-        if again:  # backing it out did not mend the build: it was not that landing, so it goes back in
-            hub_undo.revert_landing(repo, hub_git._git(repo, "rev-parse", revert + "^"), revert,
-                           "backing out {} did not mend the build".format(culprit["key"]))
-            return again
-        if self.backed_out:
-            self.backed_out({**culprit, "repo": repo, "revert": revert, "files": files, "errors": lines,
-                             "after": landing["key"]})
+        with self.undoing(culprit["key"]) if self.undoing else nullcontext():
+            err, revert = hub_undo.revert_landing(repo, culprit["before"], culprit["sha"], "its files do not compile once {} "
+                                         "landed on top: {}".format(landing["key"], lines[0] if lines else hub_base.firstline(failed)))
+            if err or not revert:
+                return failed
+            again = self.run_checks(cmds, repo, self.recording(checks),
+                                    hub_git._git(repo, "diff", "--name-only", landing["before"], landing["sha"]), landing)
+            if again:  # backing it out did not mend the build: it was not that landing, so it goes back in
+                hub_undo.revert_landing(repo, hub_git._git(repo, "rev-parse", revert + "^"), revert,
+                               "backing out {} did not mend the build".format(culprit["key"]))
+                return again
+            if self.backed_out:
+                self.backed_out({**culprit, "repo": repo, "revert": revert, "files": files, "errors": lines,
+                                 "after": landing["key"]})
         return None
 
     def build_of(self, repo: str | Path) -> BuildRecord:

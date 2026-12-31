@@ -8,9 +8,10 @@ import re
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping, NotRequired, Sequence, TypedDict
+from typing import TYPE_CHECKING, Any, Iterator, Mapping, NotRequired, Sequence, TypedDict
 
 
 if TYPE_CHECKING:
@@ -30,6 +31,7 @@ class StallRecord(TypedDict):
     paused: NotRequired[bool]  # the owner's answer paused the queue
 
 
+UNDO_WAIT = 120  # seconds an undo waits for a review that is closing the same ticket
 LEFT_LANDING = 600  # seconds a landing's lock outlives its ended ticket before it is backed out and let go
 
 
@@ -67,11 +69,28 @@ class Mending(Below):
             print("sb hub queue: {} ended and still held {}: backed out, the lock is free".format(item["key"], k),
                   file=sys.stderr, flush=True)
 
+    @contextmanager
+    def _undoing(self, key: str) -> Iterator[None]:
+        """While `key`'s landing is backed out for a later one (TicketRun._blame_earlier, through _backed_out), no review
+        closes it (_judge_reviewed); a review closing it right now, a matter of seconds, is waited for first."""
+        end = time.time() + UNDO_WAIT
+        while True:
+            with self.hub._lock:
+                if key not in self.closing or time.time() >= end:
+                    self.undoing.add(key)
+                    break
+            time.sleep(0.2)
+        try:
+            yield
+        finally:
+            with self.hub._lock:
+                self.undoing.discard(key)
+
     def _backed_out(self, c: Mapping[str, Any]) -> None:
         """A landed ticket whose files broke the build once a later ticket landed on top: its landing was reverted
         (TicketRun._blame_earlier). It goes back to the front of the queue as its next try, its commits put back on
-        its branch on top of the revert and its worker told why, also while its review runs: what that judged is no
-        longer on main, so its verdict is dropped (_judge_reviewed). One already closed is left as it is and the owner
+        its branch on top of the revert and its worker told why, also while its review runs or waits to run again: what
+        that judged is no longer on main, so its verdict is dropped (_undoing, _judge_reviewed). One already closed is left as it is and the owner
         is told."""
         key, repo = c["key"], c["repo"]
         with self.hub._lock:
@@ -79,7 +98,7 @@ class Mending(Below):
         why = ("after {} landed on top, the build did not compile in your files, so the hub backed your landing "
                "out (revert {}):\n{}").format(c["after"], c["revert"][:9], "\n".join(c["errors"][:5]))
         note = "backed out: its files broke the build ({}); queued again".format(", ".join(c["files"][:3]))
-        if item is None or item.get("state") not in ("landed", "review") or item.get("kind") != "ticket":
+        if item is None or item.get("state") not in ("landed", "review", "recheck") or item.get("kind") != "ticket":
             threading.Thread(target=hub_http.notify, daemon=True, args=("sb hub: needs you", "{}: backed out, its files broke "
                              "the build; it was {}, so it is not queued again".format(
                                  key, item.get("state") if item else "not in the queue"))).start()
@@ -194,6 +213,8 @@ class Mending(Below):
                 continue
             if not fix.get("ended") and head == h.get("head"):
                 continue  # the fix run is still at it: its own commit is what the next check judges
+            if fix.get("later") and self._start_fix(repo, b):
+                continue  # the queue takes jobs again
             self._off_tick("build:" + repo, repo, "build check", partial(self._check_build, repo, b), partial(
                 self._repo_failed, repo, "build check"))
         with self.hub._lock:
@@ -273,16 +294,18 @@ class Mending(Below):
         finally:
             self.hub.unlock(lock, by)
 
-    def _start_fix(self, repo: str, b: Mapping[str, Any]) -> None:
-        """Queue the one fix run of this break, first in the queue, briefed with the check and its errors."""
+    def _start_fix(self, repo: str, b: Mapping[str, Any]) -> bool:
+        """Queue the one fix run of this break, first in the queue, briefed with the check and its errors. False when
+        none could be queued: its check runs on all the same, so a build mended by hand frees its tickets, and a queue
+        that refused it only for now (it was stopping: `later`) is asked again with the next check."""
         h = b["held"]
         name = Path(repo).name
         try:
             template = sbqueue.template_text(hub_base.FIX_BUILD)
         except OSError as e:
             print("sb hub queue: fix-build template: {}".format(e), file=sys.stderr, flush=True)
-            return
-        prompt = template
+            return False
+        prompt, later = template, False
         for k, v in (("{repo_name}", name), ("{repo}", repo), ("{cmd}", h["cmd"]), ("{head}", h["head"][:12]),
                      ("{since}", b.get("errors_by") or "a landing"), ("{files}", ", ".join(h.get("files") or [])),
                      ("{errors}", "\n".join(b.get("errors") or []) or "(none recorded)"), ("{lock}", self.kinds.of(repo).lock(repo))):
@@ -290,18 +313,19 @@ class Mending(Below):
         try:
             key = self.hub._queue_job(repo, repo, prompt, None, hub_base.FIX_MODEL, "fix-build-" + name, hub=True)["key"]
         except ValueError as e:
-            if not str(e).startswith("duplicate of "):  # the queue takes nothing now (it is stopping): asked again later
-                return
-            key = None  # the same break was handed to a fix run less than a day ago
+            key, later = None, not str(e).startswith("duplicate of ")  # else handed to a fix run less than a day ago
             print("sb hub queue: fix run for {}: {}".format(name, e), file=sys.stderr, flush=True)
         with self.hub._lock:
             got = (self.hub._data["queue"].get("builds") or {}).get(repo)
             if got is not None and got.get("held"):
-                got["fix"] = {"key": key, "ended": key is None}
+                asked = (got.get("fix") or {}).get("asked")  # the owner is asked once a break
+                got["fix"] = {"key": key, "ended": key is None, **({"later": True} if later else {}),
+                              **({"asked": asked} if asked else {})}
                 self.hub._data["queue"]["version"] += 1
                 self.hub._save()
         if key:
             self._update(key, front=True, fix_build=repo, title="mend {}'s build".format(name))
+        return key is not None
 
     def _fix_ended(self, item: Item, run: Run, result: Path, ok: bool) -> None:
         """A fix run ended: its cost goes on its run board, and the check runs again at the next pass."""
@@ -334,7 +358,7 @@ class Mending(Below):
     def _ask_fix(self, repo: str, b: Mapping[str, Any]) -> None:
         """The fix run could not mend it: the owner is asked once, and the tickets keep waiting."""
         name, h = Path(repo).name, b["held"]
-        q = ("{}'s build is broken in {} and the fix run could not mend it. Its tickets wait, with no try spent, "
+        q = ("{}'s build is broken in {} and no fix run mended it. Its tickets wait, with no try spent, "
              "until the check passes on the main folder: `{}`. The fix run's report is on its run board.").format(
             name, ", ".join(Path(f).name for f in h.get("files") or []) or "files the hub could not name", h["cmd"])
         got = self.hub.ask(b["fix"].get("key") or "sb-hub", q, ["I'll mend it by hand", "Leave it until morning"],

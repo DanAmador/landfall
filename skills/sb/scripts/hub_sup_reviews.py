@@ -40,10 +40,10 @@ class ReviewFailure(TypedDict):
 
 
 class TicketsUnread(OSError):
-    """The open tickets could not be read just now, so an ended review cannot be judged yet."""
+    """An ended review cannot be judged yet: the open tickets could not be read, or one's landing is being undone."""
 
-    def __init__(self) -> None:
-        super().__init__("the tickets could not be read")
+    def __init__(self, why: str = "the tickets could not be read") -> None:
+        super().__init__(why)
 
 
 class Reviews(Below):
@@ -732,21 +732,34 @@ class Reviews(Below):
             with self.hub._lock:
                 item = next((dict(i) for i in self.hub._data["queue"]["items"]
                              if i["key"] == key and i["state"] == "review"), None)
+                if item is not None:
+                    if key in self.undoing:  # its landing is being backed out: judged later, if it stays
+                        raise TicketsUnread("its landing is being backed out for a later one")
+                    self.closing.add(key)
             if item is None:
                 continue
-            found, row = self._row(key)
-            if not found:
-                raise TicketsUnread
-            if row is None:
-                self._end(key, "skipped", note="no longer open: it was resolved or dropped while its review ran")
-                continue
-            run = self._review_run(item, row)
-            res = self.runner.review_end(item, run, item.get("commit"), item.get("checked") or "",
-                                         item.get("checks") or [], rv, over, moved.get(key))
-            self._apply(item, res)
-            if (res["state"] == "done" or res.get("flagged")) and res["commit"]:  # after a second try, both tries' changes count
-                self.runner.rebuild_after(row["repo"], (item.get("redo") or {}).get("base") or item.get("base_sha"),
-                                          res["commit"])
+            try:
+                self._judge_one(item, rv, over, moved.get(key))
+            finally:
+                with self.hub._lock:
+                    self.closing.discard(key)
+
+    def _judge_one(self, item: Item, rv: Review, over: bool, moved: int | None) -> None:
+        """Put the ended review's verdict on one of its tickets."""
+        key = item["key"]
+        found, row = self._row(key)
+        if not found:
+            raise TicketsUnread
+        if row is None:
+            self._end(key, "skipped", note="no longer open: it was resolved or dropped while its review ran")
+            return
+        run = self._review_run(item, row)
+        res = self.runner.review_end(item, run, item.get("commit"), item.get("checked") or "",
+                                     item.get("checks") or [], rv, over, moved)
+        self._apply(item, res)
+        if (res["state"] == "done" or res.get("flagged")) and res["commit"]:  # after a second try, both tries' changes count
+            self.runner.rebuild_after(row["repo"], (item.get("redo") or {}).get("base") or item.get("base_sha"),
+                                      res["commit"])
 
     def _close_off(self) -> None:
         """Once a day, while the queue holds anything besides close-off jobs, queue the morning close-off for

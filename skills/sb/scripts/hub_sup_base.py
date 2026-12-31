@@ -107,6 +107,10 @@ class Base:
         # the (repo, step) pairs that failed this pass: one that did not is forgotten at the pass's end
         self.repo_errors: dict[tuple[str, str], StepError] = {}
         self.pass_repo_fails: set[tuple[str, str]] = set()
+        # tickets whose landing is being backed out for a later one, and those a review closes now: never both at once
+        self.undoing: set[str] = set()
+        self.closing: set[str] = set()
+        self.runner.undoing = self._undoing
         self.undo_tried: dict[str, float] = {}  # failed-undo key -> when its undo was last tried again (on an index.lock)
         self.unlanded = False  # the landings an earlier hub left half done are undone at the first tick
         self.freed: set[tuple[str, str]] = set()  # (ticket, the ticket it was stuck on) _free_chains queued once
@@ -596,6 +600,10 @@ class Base:
         return cast("Supervisor", self)
 
     # ---- called here or in a lower part, written in a higher one (the file is named) ----
+
+    @contextmanager
+    def _undoing(self, key: str) -> Iterator[None]:
+        raise NotImplementedError("hub_sup_mending")
 
     def _backed_out(self, c: Mapping[str, Any]) -> None:
         raise NotImplementedError("hub_sup_mending")

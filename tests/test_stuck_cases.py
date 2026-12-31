@@ -1,10 +1,13 @@
 """Ends that left a ticket waiting for good, or closed one whose work was gone: a fix run stopped or dropped, a job the
 queue refused, a landing undone while its review ran, a hub that failed or stopped between two undone landings."""
+import copy
+import threading
 import unittest
 from unittest import mock
 
 from test_hub_unity_stage import SupCase
 import hub_git
+import hub_sup_reviews
 import hub_undo
 
 
@@ -45,11 +48,57 @@ class StuckCases(SupCase):
     def test_a_fix_run_the_queue_refuses_for_now_is_asked_for_again(self):
         self.held()
         with mock.patch.object(self.hub, "_queue_job", side_effect=ValueError("the night is stopping")):
-            self.sup._start_fix(str(self.repo), self.build())
-        self.assertNotIn("fix", self.build())
+            self.assertFalse(self.sup._start_fix(str(self.repo), self.build()))
+        self.assertEqual(self.build()["fix"], {"key": None, "ended": True, "later": True})
         with mock.patch.object(self.hub, "_queue_job", side_effect=ValueError("duplicate of job:1:1 (x), queued")):
             self.sup._start_fix(str(self.repo), self.build())
         self.assertEqual(self.build()["fix"], {"key": None, "ended": True})
+
+    def test_a_stopping_night_still_checks_a_held_build_so_one_mended_by_hand_frees_it(self):
+        self.held()
+        with mock.patch.object(self.hub, "_queue_job", side_effect=ValueError("the night is stopping")), \
+                mock.patch.object(hub_git, "_git", return_value="b" * 40), mock.patch.object(self.sup, "_off_tick") as ran:
+            self.sup._held_builds()
+            self.sup._held_builds()
+        self.assertEqual(ran.call_count, 1)
+
+    def test_a_queue_that_takes_jobs_again_gets_the_fix_run_it_refused(self):
+        self.held(key=None, ended=True, later=True, asked="q1")
+        with mock.patch.object(self.hub, "_queue_job", return_value={"key": "job:2:1"}), \
+                mock.patch.object(hub_git, "_git", return_value="b" * 40), mock.patch.object(self.sup, "_off_tick") as ran:
+            self.sup._held_builds()
+        self.assertEqual(ran.call_count, 0)
+        self.assertEqual(self.build()["fix"], {"key": "job:2:1", "ended": False, "asked": "q1"})
+
+    def test_a_review_never_closes_a_ticket_while_its_landing_is_undone(self):
+        self.item("game/m#1", "review")
+        with mock.patch.object(self.sup, "_judge_one") as judged:
+            with self.sup._undoing("game/m#1"), self.assertRaises(hub_sup_reviews.TicketsUnread):
+                self.sup._judge_reviewed({"keys": ["game/m#1"]}, False, {})
+            judged.assert_not_called()
+            self.sup._judge_reviewed({"keys": ["game/m#1"]}, False, {})
+            judged.assert_called_once()
+        self.assertEqual((self.sup.undoing, self.sup.closing), (set(), set()))
+
+    def test_an_undo_waits_for_a_review_that_is_closing_the_ticket(self):
+        self.item("game/m#1", "review")
+        order, begun = [], threading.Event()
+
+        def undo():
+            begun.set()
+            with self.sup._undoing("game/m#1"):
+                order.append("undone")
+        t = threading.Thread(target=undo)
+
+        def judge(*a):
+            t.start()
+            begun.wait(5)
+            t.join(0.5)
+            order.append("closed")
+        with mock.patch.object(self.sup, "_judge_one", side_effect=judge):
+            self.sup._judge_reviewed({"keys": ["game/m#1"]}, False, {})
+        t.join(5)
+        self.assertEqual(order, ["closed", "undone"])
 
     def test_work_undone_while_its_review_runs_is_built_again_not_closed(self):
         it = self.item("game/m#1", "review", tree=str(self.root / "t"), branch="b")
@@ -87,8 +136,16 @@ class StuckCases(SupCase):
         with mock.patch("builtins.open", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.sup._digest()
         self.assertFalse(it.get("digested"))
-        self.sup._digest()
-        self.sup._digest()
+        q = self.hub._data["queue"]
+        self.hub._data["queue"]["runs"] = {}
+
+        def swapped(m, **k):  # a refused write puts a copy of the queue in its place meanwhile
+            self.hub._data["queue"] = copy.deepcopy(q)
+            return str(board)
+        with mock.patch.object(self.sup, "_board", side_effect=swapped):
+            self.sup._digest()
+            self.sup._digest()
+        it = self.hub._data["queue"]["items"][0]
         self.assertEqual(board.read_text().count("Jump: done"), 1)
         self.assertTrue(it["digested"])
 
