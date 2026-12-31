@@ -379,30 +379,36 @@ UNITY_WORKER = ("\n\n## Unity is the last stage, not yours\n\nThis is a Unity pr
                 "command, or the repo has `tools/compile-here`, it works in this folder without the Editor: write the code, "
                 "run it, fix what it names, and read only the members your change needs. Without one you cannot compile, so "
                 "read the source of every type and member you call before you use it.\n\n"
-                "In your report, add a section `## Play checks`: checks the integrator runs as they are, because every "
-                "minute it spends writing one the Editor sits idle. Write one numbered check for each In Play line of "
-                "the Done when (with no such line, for what your change does in Play), each with:\n"
-                "- **Command**: the exact command, whole, to run from the main folder (the repo's own Play command, such "
-                "as `tools/play` with its setup, or a `unity command`), never a description of what to do;\n"
+                "In your report, add a section `## Play checks`. The hub plays them itself in about a minute when it can "
+                "read them; one it cannot read waits for an agent, which holds the one Editor for ten. Write only what "
+                "this ticket's change needs, never a wider test run: one numbered check for each In Play line of the Done "
+                "when, or one check that judges several (with no such line, for what your change does in Play), each with:\n"
+                "- **Command**: the exact command, whole, on one line in backticks, to run from the main folder: one program "
+                "of the repo with its arguments (`tools/play ...`), or one of the project's own `unity command`s, with no "
+                "`&&`, `;` or variable outside single quotes, never a description of what to do. A check that reads another "
+                "one's output says `as check 1`: they play once;\n"
                 "- **Probe**: any script the command runs, already written: committed when the repo keeps such scripts, "
                 "else saved in the run folder and named by its full path. Never name a file in your own worktree: it is "
                 "gone by then. Compile it first: `tools/compile-here` only sees C# under `Assets`, so for a probe that "
                 "is a bare method body, wrap it in a method of a throwaway class there, compile, and delete that file "
                 "before you commit. Say in the check that it compiled, or why it could not;\n"
                 "- **Expect**: the number the command prints when it works, with its unit and its limits;\n"
+                "- **Prints**: in backticks, one fixed text the output holds only when it works. The probe compares the "
+                "numbers itself: it returns a line that starts with that text when all are within their limits, and with "
+                "another when not, with the numbers after it either way;\n"
+                "- **Covers**: the In Play lines it judges, by their number counted from the first one: `1, 3`. Leave out a "
+                "line only a person can judge by eye: an agent looks at it;\n"
                 "- **Minutes**: how many minutes it plays. All checks together play at most 15.\n\n"
                 "A test the ticket asks for is met when it is written and compiles: "
                 "nobody runs a test in the night, because Unity's save-scenes box would freeze the Editor.\n")
 
 UNITY_ELSEWHERE = ("\n**Another computer's Editor plays your checks first**, on your last commit, before the ticket takes its turn here. "
                    "It takes a check only when all of this holds; any other is played here:\n"
-                   "- its **Command** is one line in backticks: one program of the repo with its arguments (`tools/play ...`), "
-                   "with no `&&`, `;` or variable outside single quotes, and no path outside the repo;\n"
-                   "- its **Probe** is committed, or inline in the command (`--code '...'`). It compares the numbers itself: it "
-                   "returns a line that starts with one fixed text when all are within their limits, and another when not, with "
-                   "the numbers after it either way;\n"
-                   "- it has one more line, `- **Prints**:` and that fixed text in backticks, exactly as the output holds it "
-                   "when it works;\n"
+                   "- its **Command** is a program of the repo (`tools/play ...`), not a `unity command`, and names no file "
+                   "outside the repo and the run folder;\n"
+                   "- its **Probe** is committed, inline in the command (`--code '...'`), or in the run folder, and opens no "
+                   "file by a full path of this computer;\n"
+                   "- it has its **Prints** line;\n"
                    "- it judges none of these, which only this Mac can: {stays}. Give each of those a check of its own and name "
                    "it by that word.\n")
 
@@ -791,6 +797,31 @@ def play_checks(report: str | Path) -> str:
     return "\n".join(found).strip() or "**Missing**: the worker's report has no `## Play checks` section. " + NO_PLAY_CHECKS
 
 
+def hub_found(found: Mapping[str, Any]) -> str:
+    """What the hub's own turn (hub_play) found, for the agent that takes over: it starts from there. "" for no turn."""
+    if not found:
+        return ""
+    lines = ["", "", "### What the hub already did in this Editor", ""]
+    broken = found.get("compile")
+    if broken:
+        lines += ["It compiled the work, and that failed (exit {}). Start from this, then compile again:".format(broken["code"]),
+                  "", "~~~~", broken["output"] or "(nothing)", "~~~~"]
+    elif found.get("compiled"):
+        lines.append("It compiled `{}` clean, so skip step 1's compile until you commit something.".format(found["commit"][:12]))
+    if found.get("error"):
+        lines += ["", "It stopped on: " + found["error"]]
+    if found.get("passed"):
+        lines += ["", "These checks passed on that commit. Do not play them again, unless you change code one of them runs:", ""]
+        lines += ["- " + hub_editors.title_of(p["check"]) for p in found["passed"]]
+    for p in found.get("failed") or []:
+        lines += ["", "This check failed (exit {}): **{}**. It printed:".format(p["code"], hub_editors.title_of(p["check"])),
+                  "", "~~~~", p["output"] or "(nothing)", "~~~~"]
+    if found.get("uncovered"):
+        lines += ["", "No passed check says it covers In Play line {} of the Done when: judge {} yourself.".format(
+            ", ".join(str(n) for n in found["uncovered"]), "it" if len(found["uncovered"]) == 1 else "them")]
+    return "\n".join(lines)
+
+
 def play_checks_left(report: str | Path, there: Mapping[str, Any] | None) -> str:
     """play_checks without those that passed on another computer (`there`: device, commit, passed), and a word on them."""
     text = play_checks(report)
@@ -1130,6 +1161,14 @@ class UnityKind(hub_kinds.PlainKind):
         folder = Path(stage.get("folder") or run.get("folder") or Path(run["log"]).parent)
         report = folder / "{}-integrate.md".format(num)
         hub_undo.tidy_stage(repo, stage, folder / "{}-unity-leftovers.patch".format(num))
+        if stage.get("hub_plays") and (over or not hub_play.read(folder, num).get("works")):
+            for sha in hub_run.clean_compiles(hub_run.compiles_file(folder, num)):
+                runner.keep_compile(repo, sha, "the hub, for {}".format(stage["key"]))
+            if device:  # its turn there ends; the agent's start picks a free Editor again
+                hub_editors.release_stage(runner.hub.home, device, repo, by=hub_git._landing_by(stage), hub=runner.hub)
+            return {**runner.result(item, "integrate", "the hub played its plain checks; an agent does the rest", run,
+                                    stage["sha"], []), "t": t, "integrate": {
+                **{k: v for k, v in stage.items() if k not in ("hub_plays", "device", "mac_checks")}, "hub_played": True}}
         head = hub_git._git(repo, "rev-parse", "HEAD") or stage["sha"]
         landing = cast("Landing", {**{k: stage.get(k) for k in ("key", "repo", "before", "tree", "branch", "sha")},  # cast: the stage is _land's Landing
                                  "own": hub_undo.stage_commits(repo, stage["sha"], stage["key"])})
@@ -1172,7 +1211,7 @@ class UnityKind(hub_kinds.PlainKind):
                 return unity_failed(runner.stage_again(item, run, landing, "{}; its landing was backed out.{}".format(why, tell),  # pyright: ignore[reportArgumentType, reportReturnType]  # unity_failed takes and returns the result as dict[str, Any]
                                                        checks))
             for sha in hub_run.clean_compiles(hub_run.compiles_file(folder, num)):
-                runner.keep_compile(repo, sha, "the integrator of {}".format(stage["key"]))
+                runner.keep_compile(repo, sha, ("the hub, for {}" if stage.get("hub_plays") else "the integrator of {}").format(stage["key"]))
             unjudged = stage.get("not_judged")  # its worktree compile could not judge it: no kept compile is trusted
             after_kw: dict[str, Any] = {}
             if device:
@@ -1224,9 +1263,10 @@ class UnityKind(hub_kinds.PlainKind):
                         "unplayed": mac_why, "mac_only": True, "checked": checked, "compiled": compiled}
             if verdict == "works":
                 where = " on {}".format(device) if device else ""
-                checked = "the integrator's verdict: works{}".format(where) + said + live
+                checked = ("the hub played its checks: works{}" if stage.get("hub_plays") else
+                           "the integrator's verdict: works{}").format(where) + said + live
                 runner.report_after(t, run, checked, checks)
-                played: dict[str, Any] = {"sha": head, "at": now, "by": "integrator",
+                played: dict[str, Any] = {"sha": head, "at": now, "by": "hub" if stage.get("hub_plays") else "integrator",
                                           "report": str(report) if report.is_file() else None}
                 if device:
                     played["device"] = device
@@ -1251,6 +1291,54 @@ class UnityKind(hub_kinds.PlainKind):
             if device:
                 hub_editors.release_stage(runner.hub.home, device, repo, by=hub_git._landing_by(stage), hub=runner.hub)
 
+    def _hub_plays(self, sup: Supervisor, item: dict[str, Any], res: Mapping[str, Any], stage: dict[str, Any],
+                   report: Path) -> bool:
+        """Start the hub's own turn in the stage (hub_play), with no agent, and say whether it started. Not when it has
+        had its turn, when the repo has no `tools/compile`, when the review judged the work short (its findings are for
+        an agent), for a full build, or when no check of the worker is one the hub can play."""
+        t, repo, folder, device = res["t"], stage["repo"], Path(stage["folder"]), stage.get("device") or ""
+        num = int(t["num"])
+        if (stage.get("hub_played") or stage.get("build") or stage.get("only") and not stage.get("unplayed_before")
+                or hub_git._git(repo, "cat-file", "-t", "HEAD:" + hub_play.COMPILE) != "blob"):
+            return False
+        text = play_checks(report)
+        stays = ((hub_project.load_project(repo) or {}).get("elsewhere", {}).get("stays_here") or []) if device else []
+        passed = list((stage.get("elsewhere") or {}).get("passed") or [])  # before it landed, on another computer
+        skip = passed + list(stage.get("mac_checks") or [])
+        plain = [c for c, p in hub_editors.plain_checks(repo, "HEAD", text, stays, str(folder), here=not device)
+                 if p and c not in skip]
+        if not plain and not passed:
+            return False
+        prefix = [sys.executable, str(hub_base.SBHUB), "editor-run", "--port", str(sup.runner.port), "--repo", repo,
+                  "--timeout", "1200", device, "--"] if device else []
+        spec = folder / "{}-hub-play.spec.json".format(num)
+        hub_play.path(folder, num).unlink(missing_ok=True)
+        spec.write_text(json.dumps({
+            "repo": repo, "folder": str(folder), "num": num, "map": t["map"], "before": stage["before"], "sha": stage["sha"],
+            "report": str(report), "out": str(folder / "{}-integrate.md".format(num)), "prefix": prefix, "device": device,
+            "compiles": str(hub_run.compiles_file(folder, num)), "skip": skip, "passed_before": len(passed), "stays_here": stays,
+            "lines": len(sbqueue.play_lines(t.get("done_when")))}, indent=1), encoding="utf-8")
+        env = {"SB_HUB_AGENT": item["key"], "SB_HUB_PARENT": "queue", "SB_HUB_PORT": str(sup.runner.port),
+               "SB_HUB_RUN": str(folder), "SB_HUB_UNITY": "integrator", hub_base.LOCK_BY_ENV: hub_git._landing_by(stage)}
+        try:
+            start = os.path.getsize(stage["log"])
+        except OSError:
+            start = 0
+        if sup.runner.stopping():
+            return False
+        with open(stage["log"], "ab") as log:
+            p = subprocess.Popen([sys.executable, str(Path(hub_play.__file__)), str(spec)], cwd=repo,
+                                 env=hub_agents.worker_env(repo, env), stdin=subprocess.DEVNULL, stdout=log,
+                                 stderr=subprocess.STDOUT, start_new_session=True)
+        stage.update(log_start=start, hub_plays=True)
+        sup._track(item["key"], {"t": t, "agent": item.get("runner"), "inst": {}, "base": res["base"], "p": p,
+                                 "first_base": item.get("first_base"), "log": stage["log"], "start": start,
+                                 "folder": str(folder), "tree": stage["tree"], "branch": stage["branch"], "integrate": stage})
+        sup._update(item["key"], state="running", integrate=stage, commit=res["commit"], started=sup.hub.now(), pid=p.pid,
+                    pid_start=hub_agents._proc_start(p.pid), note="{}{}, with no agent".format(
+                        hub_events.HUB_PLAYS, " on " + device if device else ""))
+        return True
+
     def start_stage(self, sup: Supervisor, item: dict[str, Any], res: Mapping[str, Any]) -> None:
         """A Unity project's ticket landed in the main folder and holds the repo's Unity lock: its integrator starts
         there (templates/integrate.md) and the item runs until it ends; _finish judges it (TicketRun.integrated).
@@ -1259,7 +1347,7 @@ class UnityKind(hub_kinds.PlainKind):
         stays landed and waits. One whose integrator cannot start (or whose agent cannot run one: Codex) is judged at
         once on its checks, and nothing is marked played (ticket 257)."""
         key, t = item["key"], res["t"]
-        num, folder = int(t["num"]), Path(res["run"])
+        num, folder = int(t["num"]), Path(res.get("run") or res["integrate"]["folder"])
         stage = {**res["integrate"], "folder": str(folder), "log": str(folder / "{}-integrate.log".format(num)),
                  **({"build": True} if makes_build(t) else {})}
         repo, nnn = stage["repo"], "{:03d}".format(num)
@@ -1345,6 +1433,11 @@ class UnityKind(hub_kinds.PlainKind):
                 sup._apply(item, got)
                 return
         try:
+            if self._hub_plays(sup, item, res, stage, Path(report)):
+                return
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:  # an agent does all of it, as before
+            print("sb hub queue: {}: the hub could not play its checks itself: {}".format(key, e), file=sys.stderr, flush=True)
+        try:
             start = os.path.getsize(stage["log"])
         except OSError:
             start = 0
@@ -1370,7 +1463,8 @@ class UnityKind(hub_kinds.PlainKind):
                 shlex.quote(sys.executable), shlex.quote(str(hub_base.SBHUB)),
                 shlex.quote(str(hub_run.compiles_file(folder, num))))
             done_when_text = (t.get("done_when") or "(none written)") + handed_over(
-                report, repo, spans, stage.get("elsewhere"), stage.get("mac_checks") or ())
+                report, repo, spans, stage.get("elsewhere"), stage.get("mac_checks") or ()) + (
+                    hub_found(hub_play.read(folder, num)) if stage.get("hub_played") else "")
             device = stage.get("device")
             if device:
                 sbhub_base = "{} {}".format(shlex.quote(sys.executable), shlex.quote(str(hub_base.SBHUB)))
@@ -2242,8 +2336,10 @@ import hub_base  # noqa: E402
 import hub_usage  # noqa: E402
 import hub_agents  # noqa: E402
 import hub_editors  # noqa: E402
+import hub_events  # noqa: E402
 import hub_git  # noqa: E402
 import hub_http  # noqa: E402
+import hub_play  # noqa: E402
 import hub_project  # noqa: E402
 import hub_rebuild  # noqa: E402
 import hub_run  # noqa: E402

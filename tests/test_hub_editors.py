@@ -1371,6 +1371,10 @@ class FirstThereTest(LandingCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.mac = "unity:" + self.repo.name
+        self.really = sbhub.UnityKind._hub_plays
+        alone = mock.patch.object(sbhub.UnityKind, "_hub_plays", return_value=False)  # these are about what an agent is handed
+        self.hub_plays = alone.start()
+        self.addCleanup(alone.stop)
 
     def write(self, name, body):
         path = self.repo / name
@@ -1421,6 +1425,19 @@ class FirstThereTest(LandingCase):
     def mac_plays_all(self, *checks):
         _, handed = self.lands()
         self.assertEqual(handed, "\n\n".join(checks))
+
+    def test_with_all_its_checks_passed_there_the_mac_only_compiles_and_no_agent_runs(self):
+        real = type(self.sup.kinds.get(sbhub.UnityKind))
+        self.sb("set", "repo/one", "001", "done_when=1. In Play: it jumps.", "--no-sync")
+        self.hub_plays.side_effect = lambda *a, **kw: self.really(self.sup.kinds.get(real), *a, **kw)
+        self.report(check(1, "It lands", LANDS) + "\n   - **Covers**: 1")
+        self.only(1)
+        self.until(lambda: self.state_of("repo/one#1") == "done")
+        item = self.items()["repo/one#1"]
+        self.assertEqual([code for _, code in self.played()], [LANDS])  # once, on the laptop
+        self.assertEqual([l for l in self.launched if l["brief"].startswith("# Bring ")], [])
+        self.assertEqual(item["played"]["by"], "hub")
+        self.assertIn("1 had already passed on another computer", Path(item["played"]["report"]).read_text())
 
     def test_its_checks_run_there_on_its_own_commit_and_its_mac_turn_leaves_them_out(self):
         stays = check(2, "The frame time holds", "echo PASS: 8 ms")

@@ -1361,8 +1361,13 @@ class Supervisor:
         with self.hub._lock:
             cur = next((i for i in self.hub._data["queue"]["items"] if i["key"] == item["key"]), None)
             prev = dict((cur or {}).get("spend") or {})
-        self.hub.keep_session([item["key"]], self._session_of(item, run))
+        self._keep_session(item, run)
         self._update(item["key"], spend=self._spend_of(item, run, res, prev))
+
+    def _keep_session(self, item: Item, run: Run) -> None:
+        """Keep an agent's session on its item; the hub's own turn in a stage (hub_play) is no agent's."""
+        if not (item.get("integrate") or {}).get("hub_plays"):
+            self.hub.keep_session([item["key"]], self._session_of(item, run))
 
     def _session_of(self, item: Item, run: Run) -> dict[str, Any]:
         """One worker's or integrator's session as the item keeps it (hub_usage.session_record)."""
@@ -1567,7 +1572,7 @@ class Supervisor:
         note = ("its checks run again: the hub restarted while they ran" if resumed else
                 "its checks run again" if recheck else "its worker ended; its checks run")
         if not (recheck or resumed):  # before the state turns, so its `worker ended` line carries the cost
-            self.hub.keep_session([key], self._session_of(item, run))
+            self._keep_session(item, run)
         if not self._update(key, state="checking", check=check, pid=None, pid_start=None, note=note):
             return None
         th = threading.Thread(target=self._checked, args=(item, run, over, recheck, check["id"]), daemon=True,
@@ -1891,7 +1896,7 @@ class Supervisor:
                     pass
         if item.get("bundle") and item.get("base_sha"):  # what it finished lands, the rest go back as single runs
             if run is not None and run.get("log"):
-                self.hub.keep_session([key], self._session_of(item, run))
+                self._keep_session(item, run)
                 self.hub.session_line("worker ended", key, "worker", reason="stopped by you")
             self._finish_bundle(item, self._bundle_run(item, run), False, cut="stopped by you: " + asked["reason"])
             return

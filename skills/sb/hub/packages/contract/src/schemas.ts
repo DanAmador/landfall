@@ -515,7 +515,7 @@ export const TicketItem = z.strictObject({
   unplayed: z.string().optional(),
   /** Its Unity stage's after-landing checks passed: the commit they compiled and when. Kept apart from `played`. */
   compiled: z.strictObject({ sha: z.string(), at: Seconds }).nullable().optional(),
-  /** Its integrator played it and said it works: the commit it played, when, who and the report. Null or absent:
+  /** Its integrator, or the hub itself (`by` "hub"), played it and it works: the commit it played, when, who and the report. Null or absent:
    * nothing was played, whatever compiled. */
   played: z
     .strictObject({ sha: z.string(), at: Seconds, by: z.string(), device: z.string().optional(), report: z.string().nullable() })

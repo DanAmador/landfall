@@ -1133,12 +1133,53 @@ def _field(check: str, name: str) -> str:
     code = re.fullmatch(r"(`+)(.+?)\1[.;]?", m[1].strip()) if m else None
     if code and code[1] in code[2]:  # two pieces of code on the line: which one is meant cannot be told
         return ""
-    return code[2].strip() if code else m[1].strip() if m and "`" not in m[1] and name == "Minutes" else ""
+    return code[2].strip() if code else m[1].strip() if m and "`" not in m[1] and name in PLAIN_FIELDS else ""
 
 
-def plain_args(command: str) -> list[str] | None:
+PLAIN_FIELDS = ("Minutes", "Covers")  # the fields written as they are, not in code marks
+SAME_RUN = re.compile(r"^\s*(?:[-*]\s+)?\*\*Command(?::\*\*|\*\*:?)[ \t]*(?:the )?(?:same (?:run )?|as |run of )+(?:as |of |in )*(?:check )?(\d+)\b[^`\n]*$",
+                      re.M | re.I)
+BLOCK = re.compile(r"^\s*(?:[-*]\s+)?\*\*Command(?::\*\*|\*\*:?)[ \t]*\n\s*\n?[ \t]*(`{3,}|~{3,})[^\n]*\n(.*?)\n[ \t]*\1", re.M | re.S | re.I)
+
+
+def command_of(check: str) -> str:
+    """The one command a check runs: on its **Command** line in code marks, or alone in a code block right under it."""
+    block = BLOCK.search(check)
+    return _field(check, "Command") or (re.sub(r"\\\n\s*", " ", block[2]).strip() if block else "")
+
+
+def title_of(check: str) -> str:
+    return check.splitlines()[0].strip("#* ")
+
+
+def minutes_of(check: str) -> float:
+    minutes = re.match(r"[\d.]*\d", _field(check, "Minutes"))
+    return float(minutes[0]) if minutes else 1.0
+
+
+def covers(check: str) -> set[int]:
+    """The In Play lines a check says it judges, by their number in the worker's brief: `1, 3 to 5`."""
+    out: set[int] = set()
+    for a, b in re.findall(r"(\d+)(?:\s*(?:-|–|to)\s*(\d+))?", _field(check, "Covers")):
+        out.update(range(int(a), min(int(b or a), int(a) + 50) + 1))
+    return out
+
+
+def checks_text(report: str | os.PathLike[str]) -> str:
+    import hub_unity  # late: hub_unity loads this module
+    return hub_unity.play_checks(report)
+
+
+def inside(path: str, folder: str) -> bool:
+    """`path` is a file that is really in `folder`, whatever links or `..` it holds."""
+    real, top = os.path.realpath(path), os.path.realpath(folder)
+    return bool(folder) and os.path.isfile(real) and real.startswith(top + os.sep)
+
+
+def plain_args(command: str, folder: str = "") -> list[str] | None:
     """The words of one plain command, or None when only a shell on this computer can run it as it is written: more than
-    one command, a variable, a pattern, a redirection, or a path outside the project."""
+    one command, a variable, a pattern, a redirection, or a path outside the project. A word that is the full path of a
+    file in `folder`, the ticket's run folder, may stay: that is where a worker saves a probe it does not commit."""
     quote, skip = "", False
     for c in command:
         if skip:
@@ -1159,6 +1200,8 @@ def plain_args(command: str) -> list[str] | None:
     except ValueError:
         return None
     for a in args:
+        if a.startswith("/") and inside(a, folder):
+            continue
         value = a.split("=", 1)[1] if re.match(r"--?[\w-]+=", a) else a
         if value.startswith(("/", "~")) or ".." in value.split("/") or re.search(r"(?<![\w.])/(?:Users|home|tmp|private|var)/", a):
             return None
@@ -1181,18 +1224,60 @@ def stays_on_mac(check: str, stays_here: Sequence[str]) -> bool:
     return False
 
 
-def playable(repo: str, commit: str, check: str, stays_here: Sequence[str]) -> Check | None:
-    """`check` when the other computer can play it on `commit` and its output says whether it worked, else None."""
-    if stays_on_mac(check, stays_here):
+OWN_COMMAND = re.compile(r"[a-z0-9]+_[a-z0-9_]+")  # a project's own `unity command`: Unity's own have no underscore
+
+
+def playable(repo: str, commit: str, check: str, stays_here: Sequence[str], folder: str = "", command: str | None = None,
+             here: bool = False) -> Check | None:
+    """`check` when it can be played on `commit` with no agent and its output says whether it worked, else None: on the
+    other computer, or (`here`) on this one, which also has the project's own `unity command`s. `folder`: the ticket's
+    run folder, whose probes travel along. `command`: what it runs when it only names another check's run."""
+    if not here and stays_on_mac(check, stays_here):
         return None
-    prints, args = _field(check, "Prints"), plain_args(_field(check, "Command"))
+    prints, args = _field(check, "Prints"), plain_args(command_of(check) if command is None else command, folder)
     if not prints or not args:
         return None
     args[0] = args[0].removeprefix("./")
-    if hub_git._git(repo, "cat-file", "-t", "{}:{}".format(commit, args[0])) != "blob":
+    if args[:2] == ["unity", "command"]:
+        if not here or len(args) < 3 or not OWN_COMMAND.fullmatch(args[2]):
+            return None
+    elif hub_git._git(repo, "cat-file", "-t", "{}:{}".format(commit, args[0])) != "blob":
         return None
-    minutes = re.match(r"[\d.]*\d", _field(check, "Minutes"))
-    return Check(check, args, prints, min(1200.0, 180 + 90 * float(minutes[0] if minutes else 1)))
+    elif not here and folder and any(names_this_mac(a) for a in args if a.startswith("/")):
+        return None
+    return Check(check, args, prints, min(1200.0, 180 + 90 * minutes_of(check)))
+
+
+def names_this_mac(probe: str) -> bool:
+    """A probe that itself opens a file by its path on this computer finds nothing on another one."""
+    try:
+        return re.search(rb"/(?:Users|home|private|var|tmp)/", Path(probe).read_bytes()) is not None
+    except OSError:
+        return True
+
+
+def plain_checks(repo: str, commit: str, text: str, stays_here: Sequence[str], folder: str = "",
+                 here: bool = False) -> list[tuple[str, Check | None]]:
+    """Each numbered check of `text` with how to play it (playable), None for one that needs an agent. A check that says
+    it is the run of an earlier one has that one's command: they play once and each reads its own line of the output."""
+    commands: dict[int, str] = {}
+    out: list[tuple[str, Check | None]] = []
+    for numbered, chunk in split_checks(text):
+        if not numbered:
+            continue
+        number = re.search(r"\d+", chunk)
+        same = SAME_RUN.search(chunk)
+        command = commands.get(int(same[1]), "") if same else command_of(chunk)
+        if number:
+            commands[int(number[0])] = command
+        out.append((chunk, playable(repo, commit, chunk, stays_here, folder, command, here)))
+    return out
+
+
+def probes_of(args: Sequence[str]) -> dict[str, list[str]]:
+    """The run folder's files among `args`, as run_elsewhere sends them: {position: [name, content, ""]}."""
+    return {str(i): [Path(a).name, base64.b64encode(Path(a).read_bytes()).decode("ascii"), ""]
+            for i, a in enumerate(args) if i and a.startswith("/")}
 
 
 class Rehearsal:
@@ -1251,8 +1336,8 @@ class Rehearsal:
     def left(self, text: str) -> list[Check]:
         """The checks in `text` another computer can judge and has not judged yet."""
         stays = (hub_project.load_project(self.repo) or {}).get("elsewhere", {}).get("stays_here") or []
-        return [p for numbered, c in split_checks(text) if numbered and c not in self.seen["found"]
-                and (p := playable(self.repo, self.seen["commit"], c, stays))]
+        return [p for c, p in plain_checks(self.repo, self.seen["commit"], text, stays, str(self.file.parent))
+                if p and c not in self.seen["found"]]
 
     def play(self, checks: Sequence[Check], devices: Sequence[str], going: Callable[[], object] = lambda: None) -> list[dict[str, Any]]:
         """Play `checks` on the ticket's last commit, on the first of `devices` that takes them; one that fails is played
@@ -1260,11 +1345,21 @@ class Rehearsal:
         args, ticket, main, secs}: the ticket broke them. One that fails there too is kept as this computer's to
         play; one that did not play is not kept. `going` is called before each play and may raise."""
         failed: list[tuple[Check, dict[str, Any]]] = []
+        ran: dict[tuple[str, str], dict[str, Any]] = {}  # (commit, command) -> its answer: checks may share one run
         device = ""
+
+        def one(name: str, commit: str, check: Check, again: bool) -> dict[str, Any]:
+            key = (commit, json.dumps(check.args))
+            if key in ran:
+                return self._judged(ran[key], check)
+            got = self._one(name, commit, check, again=again)
+            if got["status"] == "played":
+                ran[key] = got
+            return got
         for check in checks:
             for name in [device] if device else devices:
                 going()
-                got = self._one(name, self.seen["commit"], check, again=bool(device))
+                got = one(name, self.seen["commit"], check, again=bool(device))
                 if got["status"] == "played":
                     device = name
                     break
@@ -1279,7 +1374,7 @@ class Rehearsal:
         broke: list[dict[str, Any]] = []
         for check, got in failed:
             going()
-            main = self._one(device, self.seen["base"], check, again=True)
+            main = one(device, self.seen["base"], check, again=True)
             if main["status"] != "played":
                 break
             if main["works"]:
@@ -1297,7 +1392,7 @@ class Rehearsal:
 
         def run() -> dict[str, Any]:
             return run_elsewhere(self.home, name, self.repo, commit, check.args, by=self.by, port=self.port,
-                                 timeout=check.timeout, wait=60 if again else 0)
+                                 timeout=check.timeout, wait=60 if again else 0, probes=probes_of(check.args))
         got = run()
         if again and got["status"] != "played" and "content differs" in got["reason"]:
             try:
@@ -1308,14 +1403,17 @@ class Rehearsal:
                 got = run()
             except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
                 got = {"status": "not played", "reason": str(exc)}
-        works = (got["status"] == "played" and got["exit_code"] == 0
-                 and prints_in_output(got.get("output") or "", check.args, check.prints))
-        return {**got, "works": works, "secs": round(time.monotonic() - began, 1)}
+        return self._judged({**got, "secs": round(time.monotonic() - began, 1)}, check)
+
+    @staticmethod
+    def _judged(got: dict[str, Any], check: Check) -> dict[str, Any]:
+        return {**got, "works": got["status"] == "played" and got["exit_code"] == 0
+                and prints_in_output(got.get("output") or "", check.args, check.prints)}
 
 
 def broke_text(broke: Sequence[Mapping[str, Any]], commit: str, base: str) -> str:
     """What the writer gets back: each check with its output on the ticket's commit and on main."""
-    title = lambda b: b["check"].splitlines()[0].strip("#* ")
+    title = lambda b: title_of(b["check"])
     lines = ["a Play check that works on main fails with this work, played on {}: {}".format(
         broke[0]["device"], "; ".join(title(b) for b in broke)),
         "Nothing landed and nothing was played on this computer. Keep each check's numbers as they are unless the ticket changes them."]

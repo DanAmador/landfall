@@ -4,10 +4,10 @@ Nothing deletes it and nothing rewrites it: clearing the board and trimming stat
 record only: nothing in the hub reads it to decide anything (the events the hub reacts to are sbinbox's).
 
 A line: {"time", "step", and when known "ticket", "try", "outcome", "reason"}. Steps: queued, started,
-worker ended, integrator ended, fixer ended, check, check run, review, landing, closed; waiting, error; hub start, hub stop; unity down, unity up, dialog
+worker ended, hub play ended, integrator ended, fixer ended, check, check run, review, landing, closed; waiting, error; hub start, hub stop; unity down, unity up, dialog
 seen; lock wait begun, lock wait ended, next turn lost, next turn over time; and the hand actions (queue add, queue rm, ..., board clear).
 
-The line that ends a session (worker ended, integrator ended, fixer ended, review) carries what that one session used:
+The line that ends a session (worker ended, hub play ended, integrator ended, fixer ended, review) carries what that one session used:
 "cost_usd", "tokens_in", "tokens_out", "cache_read", "cache_write", "model", and whose and when it was: "account",
 "began", "ended" (epoch seconds). A "usage" line (every 10 minutes, per account with a running 5-hour window) has
 "account", "share" (of the window used), "window_end" and "queued" (tickets then open). Each session is on one line, so the
@@ -30,6 +30,7 @@ import hub_outcomes
 
 NAME = "events.jsonl"
 ENDED = ("done", "failed", "skipped")
+HUB_PLAYS = "in its Unity stage: the hub compiles it and plays its checks"  # a running item's note during hub_play's turn
 USE = ("cost_usd", "tokens_in", "tokens_out", "cache_read", "cache_write", "model")
 OUTCOMES_AFTER = ("checking", "review", "landing", "landed", "done", "handed")  # a step that led here went well
 
@@ -128,6 +129,8 @@ def moved(home: str | os.PathLike[str], item: Mapping[str, Any], was: Mapping[st
     if ended and (state != before or cur.get("try") != (was or {}).get("try")):
         kinds = {"running": ("worker", "integrator"), "review": ("review",)}.get(str(before))
         use = unreported(item, kinds, (was or {}).get("at") or 0, set() if reported is None else reported) if kinds else None
+        if before == "running" and str((was or {}).get("note") or "").startswith(HUB_PLAYS):
+            ended = "hub play ended"
         line("integrator ended" if use and use["kind"] == "integrator" else ended, try_=(was or {}).get("try"),
              outcome=_outcome(item, str(state)), reason=note, use=use)
     if state == "queued":
