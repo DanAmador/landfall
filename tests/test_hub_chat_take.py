@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from test_hub_runner import TEMPLATES, RunnerCase, git
+import hub_base
 import sbhub
 from sbhub import _sent_back, back_lines
 
@@ -154,6 +155,23 @@ class ChatTakeTest(RunnerCase):
         self.until(lambda: self.state_of("repo/one#1") == "skipped")
         self.assertIn("stopped by you: not tonight", self.items()["repo/one#1"]["note"])
         self.assertEqual(self.open_tickets()[1]["status"], "open")
+
+    def test_the_owners_stop_during_its_checks_ends_the_ticket_and_the_queue_goes_on(self):
+        self.start(1)
+        self.hub.join("chat-a", "implementer")
+        self.build(self.hub.take_ticket("chat-a", "repo/one#1"))
+        self.hub.ticket_done("chat-a", "repo/one#1")
+
+        def stopped_in_play(item, run, by):  # what TicketRun._play_there does once Stop is pressed
+            self.hub.queue_stop(item["key"], "not tonight", self.hub.state()["queue"]["version"])
+            self.assertEqual(hub_base._CHECKING.key, item["key"])  # so Stop ends a check that runs here too
+            raise hub_base.StopAsked(item["key"])
+        self.sup.runner.chat_done = stopped_in_play
+        self.sup.tick()  # raised StopAsked, no Exception, out of the queue's loop: nothing ran until a restart
+        self.assertEqual(self.state_of("repo/one#1"), "skipped")
+        self.assertIn("stopped by you: not tonight", self.items()["repo/one#1"]["note"])
+        self.assertIsNone(hub_base._CHECKING.key)
+        self.assertNotIn("repo/one#1", hub_base._STOP_ASKED)
 
 
 if __name__ == "__main__":

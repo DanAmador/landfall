@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"))
 from helpers import NODE  # noqa: E402
+import hub_base  # noqa: E402
 import sbhub  # noqa: E402
 from sbhub import Hub, Supervisor  # noqa: E402
 from test_hub_runner import state_fixture  # noqa: E402
@@ -75,6 +76,12 @@ class TickStepsTest(unittest.TestCase):
         self.assertEqual(self.ran, ["_reap"] + PASS)  # every step after it ran, in order
         self.assertIn("step reap failed (the other steps go on): KeyError: 'repo'", self.err.getvalue())
         self.assertIn("Traceback", self.err.getvalue())
+
+    def test_a_stop_that_leaves_a_step_never_ends_the_loop(self):
+        self.fail("_handoffs", hub_base.StopAsked("repo/one#1"))
+        self.sup.tick()
+        self.assertEqual(self.ran[-1], PASS[-1])
+        self.assertIn("step handoffs failed (the other steps go on): StopAsked", self.err.getvalue())
 
     def test_a_hundred_passes_of_the_same_error_write_one_traceback_and_one_question(self):
         self.fail("_set_waits", KeyError("repo"))

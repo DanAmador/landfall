@@ -546,14 +546,14 @@ class Supervisor:
         step = name or str(getattr(fn, "__name__", "step")).lstrip("_")
         try:
             fn(*args)
-        except Exception as e:  # one failing step never stops the others (ticket 239)
+        except (Exception, hub_base.StopAsked) as e:  # one failing step never stops the others (ticket 239), nor the loop
             self.pass_steps[0].add(step)
             self._step_failed(step, e)
             return False
         self.pass_steps[1].add(step)
         return True
 
-    def _step_failed(self, name: str, e: Exception) -> None:
+    def _step_failed(self, name: str, e: BaseException) -> None:
         """A step raised. A new error of the step prints once with its traceback; the same one TICK_FAILS passes in a
         row puts the step on the board and tells the owner once (_step_stuck). Never raises itself."""
         try:
@@ -2507,13 +2507,17 @@ class Supervisor:
                     and i.get("runner") == hub_state.CHAT_RUNNER and i.get("done_ask")]
         for item in asks:
             self.judging.add(item["key"])
+            hub_base._CHECKING.key = item["key"]  # Stop ends its checks, as those of a worker's ticket
             try:
                 self._chat_done(item)
+            except hub_base.StopAsked:
+                self._stopped_in_checks(item["key"])
             except Exception as e:  # back to the chat, which says done again
                 why = "its checks did not run: {}: {}".format(type(e).__name__, e)
                 self._update(item["key"], drop=("done_ask",), chat_back=why, chat_back_at=self.hub.now(),
                              note="back to {}: {}".format(item.get("agent"), why))
             finally:
+                hub_base._CHECKING.key = None
                 self.judging.discard(item["key"])
 
     def _chat_done(self, item: Item) -> None:
