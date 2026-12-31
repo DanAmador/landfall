@@ -37,7 +37,7 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   CodeGraph finds, else the fast suite:
   `t=$(printf "%s\n" "$SB_CHANGED" | codegraph affected --stdin -q 2>/dev/null); if [ -n "$t" ]; then <runner> $t; else <fast suite>; fi`
   **Whole suites run after landing only.** This repo's `.sb/check.py` runs the tests a change reaches before landing
-  and the full set once after it (`after-landing: … --all`); what only the full set catches is backed out then. A
+  and the full set once after it (`after-landing: … --landed`: the whole of each half the change can break); what only the full set catches is backed out then. A
   worker's brief names the after-landing lines as the hub's and says never to run them (`sbqueue.checks_brief`). A
   layer ticket runs no after-landing line, so in such a repo its layer has had only the narrow checks: run the full
   set by hand before the stack is merged. Full runs take turns on one machine (`tests/heavy_slot.py`: a second waits

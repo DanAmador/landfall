@@ -14,9 +14,12 @@ process.env.SB_E2E_WEB_PORT ??= freePort();
 /** The board against a fixture hub: the Vite dev server's /api goes to e2e/fixture-server.ts. */
 const FIXTURE = Number(process.env.SB_E2E_FIXTURE_PORT);
 const WEB = Number(process.env.SB_E2E_WEB_PORT);
+/** Set when two runs of this folder go side by side (.sb/check.py): each keeps its own results and dev server cache. */
+const PART = process.env.SB_E2E_PART ?? "";
 
 export default defineConfig({
   testDir: "e2e",
+  outputDir: PART === "" ? "test-results" : `test-results/${PART}`,
   timeout: 60_000, // the machine ran at load 40-70 while this ran: 30 s timed out unrelated tests
   // One more go for a test that fails once: on 2026-11-16 the map view's box-drag test failed two unrelated hub
   // tickets while Unity and three workers loaded the machine, and passed on main. A real break fails twice.
@@ -35,7 +38,7 @@ export default defineConfig({
     {
       command: `vite --port ${String(WEB)} --strictPort --host 127.0.0.1`,
       url: `http://127.0.0.1:${String(WEB)}/next/`,
-      env: { SB_HUB_URL: `http://127.0.0.1:${String(FIXTURE)}` },
+      env: { SB_HUB_URL: `http://127.0.0.1:${String(FIXTURE)}`, SB_VITE_CACHE: PART === "" ? ".vite" : `.vite/${PART}` },
       reuseExistingServer: false,
     },
   ],

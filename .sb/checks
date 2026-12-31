@@ -1,5 +1,5 @@
 # The repo's fast loop: sb runs these, one per line, for any ticket with no checks of its own or its map's.
 # Before landing: only what the changed paths can break (SB_CHANGED); see .sb/check.py for the rules.
 python3 .sb/check.py
-# After landing, in the main folder: the full set.
-after-landing: python3 .sb/check.py --all
+# After landing, in the main folder: the whole of each half the landing can break.
+after-landing: python3 .sb/check.py --landed

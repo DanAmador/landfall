@@ -97,7 +97,7 @@ class ChangedPathsChooseChecksTest(VaultCase):
         self.assertEqual(len(script), 1)
         self.assertIn("test_hub_undo.py", script[0])
         self.assertFalse(self.check.heavy(web + script))
-        for whole in (self.check.commands(["--all"], {}), self.check.choose(""), self.check.choose("tests/helpers.py")):
+        for whole in (self.check.commands(["--all"], {}), self.check.commands(["--landed"], {}), self.check.choose(""), self.check.choose("tests/helpers.py")):
             self.assertTrue(self.check.heavy(whole))
 
     def test_a_changed_test_runs_itself_and_a_changed_spec_too(self):
@@ -159,9 +159,41 @@ class ChangedPathsChooseChecksTest(VaultCase):
         cmds = []
         self.check.main(["--all"], env={"SB_CHANGED": "README.md"}, run=lambda c, shell: cmds.append(c) or type("R", (), {"returncode": 0})(),
                         out=__import__("io").StringIO())
-        self.assertEqual(sorted(cmds), sorted(self.check.PNPM + self.check.PYTHON_INSTALLS))
+        self.assertEqual(sorted(cmds), sorted(self.check.PNPM + self.check.browser() + self.check.PYTHON_INSTALLS))
         pnpm = [c for c in cmds if c in self.check.PNPM]
         self.assertEqual(pnpm, self.check.PNPM)  # the pnpm lines keep their order
+
+    def test_the_two_browser_runs_hold_every_spec_once(self):
+        big, rest = self.check.browser()
+        there = sorted(p.name for p in (Path(__file__).resolve().parents[1] / self.check.E2E).glob("*.spec.ts"))
+        self.assertEqual(sorted(w for c in (big, rest) for w in c.split() if w.endswith(".spec.ts")), there)
+        self.assertNotEqual(big.split()[0], rest.split()[0])  # each its own results and cache
+
+    def test_a_changed_page_runs_the_specs_that_look_for_its_words(self):
+        web = "skills/sb/hub/packages/web/src/components/"
+        for page, spec in {"AskBox.tsx": "home.spec.ts", "Devices.tsx": "devices.spec.ts"}.items():
+            got = self.check.specs_for([web + page])
+            self.assertIn(spec, got)
+            self.assertLessEqual(len(got), self.check.SPECS_MAX)
+            self.assertNotIn("board.spec.ts", got)
+        self.assertEqual(self.check.specs_for([web + "gone.tsx", "README.md"]), [])
+
+    def test_after_landing_only_the_half_it_can_break_runs_whole(self):
+        def ran(*paths):
+            cmds = self.check.landed("\n".join(paths))
+            browser = [c for c in cmds if "playwright" in c]
+            return ("board" if any("board.spec.ts" in c for c in browser) else "some" if browser else "none",
+                    "all" if any(c in self.check.PYTHON + self.check.PYTHON_INSTALLS for c in cmds) else
+                    "some" if any("run_parallel" in c for c in cmds) else "none")
+        web, script = "skills/sb/hub/packages/web/src/a.tsx", "skills/sb/scripts/hub_undo.py"
+        self.assertEqual(ran(script), ("some", "all"))  # the specs that start the real hub
+        self.assertEqual(ran(web), ("board", "some"))
+        self.assertEqual(ran(web, script), ("board", "all"))
+        self.assertEqual(ran("skills/sb/hub/packages/contract/src/schemas.ts"), ("board", "all"))
+        self.assertEqual(ran("README.md"), ("none", "none"))
+        for whole in ("", ".sb/check.py", "package.json", "skills/sb/hub/pnpm-lock.yaml"):
+            self.assertEqual(self.check.landed(whole), self.check.everything(), whole)
+        self.assertIn("test_hub_ts.py", self.check.landed(web)[-1])
 
     def test_the_python_suite_runs_beside_the_pnpm_lines_not_after_them(self):
         # the hub gives `check.py --all` one time limit as one line; one after the other overran it under load
@@ -236,7 +268,7 @@ class ChangedPathsChooseChecksTest(VaultCase):
             if "run_parallel" in cmd:
                 py_done.set()
                 return type("R", (), {"returncode": 1, "stdout": py_output})()
-            if cmd.endswith(" test"):
+            if cmd.endswith(" vitest run"):
                 py_done.wait(5)
             if cmd.endswith(" build"):
                 return type("R", (), {"returncode": 0, "stdout": web_lines})()
@@ -276,7 +308,7 @@ class ChangedPathsChooseChecksTest(VaultCase):
         py_noise = "\n".join(f"python output line {i}" for i in range(60)) + "\n"
 
         def run(cmd, shell):
-            if cmd.endswith(" test"):
+            if "SB_E2E_PART=rest" in cmd:
                 browser_done.set()
                 return type("R", (), {"returncode": 1, "stdout": browser_out})()
             if "run_parallel" in cmd:

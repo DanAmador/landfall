@@ -13,7 +13,7 @@ export default defineConfig(({ command }) => ({
   // this folder's own pre-bundled deps, not node_modules/.vite: a work folder's node_modules links the main checkout's,
   // so every folder's dev server shared one cache, and one rewriting it served another's page "504 Outdated Optimize
   // Dep" (2026-12-07: answers.spec's first card never drew while a second checkout's e2e ran)
-  cacheDir: path.resolve(import.meta.dirname, ".vite"),
+  cacheDir: path.resolve(import.meta.dirname, process.env.SB_VITE_CACHE ?? ".vite"),
   plugins: [
     react(),
     // the compiler on every component and hook of this package's source, and the build fails on anything it cannot
