@@ -2198,15 +2198,16 @@ class Supervisor:
     def _backed_out(self, c: Mapping[str, Any]) -> None:
         """A landed ticket whose files broke the build once a later ticket landed on top: its landing was reverted
         (TicketRun._blame_earlier). It goes back to the front of the queue as its next try, its commits put back on
-        its branch on top of the revert and its worker told why; one that was no longer waiting for its review is left
-        as it is and the owner is told."""
+        its branch on top of the revert and its worker told why, also while its review runs: what that judged is no
+        longer on main, so its verdict is dropped (_judge_reviewed). One already closed is left as it is and the owner
+        is told."""
         key, repo = c["key"], c["repo"]
         with self.hub._lock:
             item = next((dict(i) for i in self.hub._data["queue"]["items"] if i["key"] == key), None)
         why = ("after {} landed on top, the build did not compile in your files, so the hub backed your landing "
                "out (revert {}):\n{}").format(c["after"], c["revert"][:9], "\n".join(c["errors"][:5]))
         note = "backed out: its files broke the build ({}); queued again".format(", ".join(c["files"][:3]))
-        if item is None or item.get("state") != "landed" or item.get("kind") != "ticket":
+        if item is None or item.get("state") not in ("landed", "review") or item.get("kind") != "ticket":
             threading.Thread(target=hub_http.notify, daemon=True, args=("sb hub: needs you", "{}: backed out, its files broke "
                              "the build; it was {}, so it is not queued again".format(
                                  key, item.get("state") if item else "not in the queue"))).start()
@@ -2247,36 +2248,53 @@ class Supervisor:
                     self.hub._data["queue"]["version"] += 1
             held = [(k, dict(v)) for k, v in self.hub._data["locks"].items() if v.get("landing")]
             checking = dict(self.hub._data["queue"].get("checking") or {})
-            self.hub._data["queue"].pop("checking", None)
             self.hub._save()
         keys = {v["landing"]["key"] for _, v in held}
         held += [(None, {"landing": l, "by": None}) for k, l in checking.items() if k not in keys]
+        failed: Exception | None = None
         for k, v in held:
-            landing = v["landing"]
-            with self.hub._lock:
-                it = next((dict(i) for i in self.hub._data["queue"]["items"] if i["key"] == landing["key"]), None)
-            if it and it.get("integrate"):
-                if stage_still_runs(it) or it.get("state") == "recheck" or (
-                        it.get("state") in hub_base.CHECKING and (it.get("check") or {}).get("from") == "recheck"):
-                    continue  # its integrator still runs (_recover adopts it) or waits for a free Editor (stays landed)
-                kind = self.kinds.of(landing["repo"])
-                kind.undo_stage(self, it, "the hub stopped during its {} stage".format(kind.name), landing.get("tree"))
-                continue
-            err = hub_undo.undo_landing(landing, "the hub stopped before its after-landing checks passed")
-            if err:  # its map and its files wait for the owner; the rest of the repo goes on (ticket 192)
-                print("sb hub: could not undo the landing of {}: {}".format(landing["key"], err), file=sys.stderr,
+            key = v["landing"]["key"]
+            try:
+                self._unland_one(k, v)
+            except Exception as e:  # the others are backed out all the same
+                failed = e
+                print("sb hub: could not undo the landing of {}: {}: {}".format(key, type(e).__name__, e), file=sys.stderr,
                       flush=True)
-                if k is not None and k != self.kinds.of(landing["repo"]).lock(landing["repo"]):
-                    self.hub.unlock(k, v["by"])
-                hub_undo.hold_undo(self.hub, landing, err)
-                continue
-            if k is not None:
+                hub_undo.hold_undo(self.hub, v["landing"], "{}: {}".format(type(e).__name__, e))
+            with self.hub._lock:  # only now: a hub that stops before this finds it again
+                (self.hub._data["queue"].get("checking") or {}).pop(key, None)
+                if not self.hub._data["queue"].get("checking"):
+                    self.hub._data["queue"].pop("checking", None)
+                self.hub._save()
+        if failed:
+            raise failed
+
+    def _unland_one(self, k: str | None, v: Mapping[str, Any]) -> None:
+        """One half landing backed out (_unland): `v` its lock `k`, or a landing whose checks ran with none."""
+        landing = v["landing"]
+        with self.hub._lock:
+            it = next((dict(i) for i in self.hub._data["queue"]["items"] if i["key"] == landing["key"]), None)
+        if it and it.get("integrate"):
+            if stage_still_runs(it) or it.get("state") == "recheck" or (
+                    it.get("state") in hub_base.CHECKING and (it.get("check") or {}).get("from") == "recheck"):
+                return  # its integrator still runs (_recover adopts it) or waits for a free Editor (stays landed)
+            kind = self.kinds.of(landing["repo"])
+            kind.undo_stage(self, it, "the hub stopped during its {} stage".format(kind.name), landing.get("tree"))
+            return
+        err = hub_undo.undo_landing(landing, "the hub stopped before its after-landing checks passed")
+        if err:  # its map and its files wait for the owner; the rest of the repo goes on (ticket 192)
+            print("sb hub: could not undo the landing of {}: {}".format(landing["key"], err), file=sys.stderr, flush=True)
+            if k is not None and k != self.kinds.of(landing["repo"]).lock(landing["repo"]):
                 self.hub.unlock(k, v["by"])
-            with self.hub._lock:
-                item = next((dict(i) for i in self.hub._data["queue"]["items"] if i["key"] == landing["key"]), None)
-            if item and item["state"] in ("running", "recheck") + hub_base.CHECKING:
-                self._update(item["key"], state="recheck", recheck_at=self.hub.now(), pid=None, pid_start=None,
-                             note="the hub stopped while it landed: backed out, it lands again")
+            hub_undo.hold_undo(self.hub, landing, err)
+            return
+        if k is not None:
+            self.hub.unlock(k, v["by"])
+        with self.hub._lock:
+            item = next((dict(i) for i in self.hub._data["queue"]["items"] if i["key"] == landing["key"]), None)
+        if item and item["state"] in ("running", "recheck") + hub_base.CHECKING:
+            self._update(item["key"], state="recheck", recheck_at=self.hub.now(), pid=None, pid_start=None,
+                         note="the hub stopped while it landed: backed out, it lands again")
 
     def _paused(self, item: Item, run: Run, asks: Mapping[str, Any]) -> None:
         """A worker that asked the owner (sb_ask, ticket 134) ended its turn: it is not judged and spends no try. Its
@@ -2745,7 +2763,13 @@ class Supervisor:
         with self.hub._lock:
             builds = {r: json.loads(json.dumps(b)) for r, b in (self.hub._data["queue"].get("builds") or {}).items()
                       if b.get("held")}
+            live = {i["key"] for i in self.hub._data["queue"]["items"] if i["state"] not in hub_events.ENDED}
         for repo, b in builds.items():
+            fix = b.get("fix") or {}
+            if fix.get("key") and not fix.get("ended") and fix["key"] not in live:
+                # stopped, dropped or never started: nothing said it ended, and its tickets would wait for it for good
+                self._fix_over(repo, fix["key"])
+                b["fix"]["ended"], b["held"]["at"] = True, 0
             if "fix" not in b:
                 self._start_fix(repo, b)
                 continue  # its check runs again once the fix run ended (or the checkout moved)
@@ -2850,8 +2874,10 @@ class Supervisor:
             prompt = prompt.replace(k, v)
         try:
             key = self.hub._queue_job(repo, repo, prompt, None, hub_base.FIX_MODEL, "fix-build-" + name, hub=True)["key"]
-        except ValueError as e:  # the same break was handed to a fix run less than a day ago
-            key = None
+        except ValueError as e:
+            if not str(e).startswith("duplicate of "):  # the queue takes nothing now (it is stopping): asked again later
+                return
+            key = None  # the same break was handed to a fix run less than a day ago
             print("sb hub queue: fix run for {}: {}".format(name, e), file=sys.stderr, flush=True)
         with self.hub._lock:
             got = (self.hub._data["queue"].get("builds") or {}).get(repo)
@@ -2877,9 +2903,13 @@ class Supervisor:
                     spend.get("cost_usd") or 0, minutes, item.get("model") or hub_base.FIX_MODEL))
         except OSError as e:
             print("sb hub queue: fix run board: {}".format(e), file=sys.stderr, flush=True)
+        self._fix_over(repo, item["key"])
+
+    def _fix_over(self, repo: str, key: str) -> None:
+        """The fix run `key` is over, however it ended: the check that failed runs again at the next pass."""
         with self.hub._lock:
             b = (self.hub._data["queue"].get("builds") or {}).get(repo)
-            if b and b.get("fix", {}).get("key") == item["key"]:
+            if b and (b.get("fix") or {}).get("key") == key:
                 b["fix"]["ended"] = True
                 if b.get("held"):
                     b["held"]["at"] = 0  # judged again at the next pass, whatever the checkout's commit
@@ -4861,12 +4891,8 @@ class Supervisor:
                      and not i.get("digested")]
             if not ended:
                 return
-            for i in ended:
-                i["digested"] = True
             ended = [dict(i) for i in ended]
-            runs, q["runs"] = q.get("runs", {}), {}
-            q["version"] += 1
-            self.hub._save()
+            runs = dict(q.get("runs") or {})
         by_map = {}
         for i in ended:
             by_map.setdefault(i.get("map") or i["key"].rsplit("#", 1)[0], []).append(i)
@@ -4888,6 +4914,14 @@ class Supervisor:
                     f.write("\n".join(lines) + "\n")
             except OSError as e:
                 print("sb hub queue: digest for {}: {}".format(m, e), file=sys.stderr, flush=True)
+        with self.hub._lock:  # after the boards: a hub that stops in between writes one twice rather than never
+            told = {i["key"]: i["state"] for i in ended}
+            for i in q["items"]:
+                if told.get(i["key"]) == i["state"]:
+                    i["digested"] = True
+            q["runs"] = {m: b for m, b in (q.get("runs") or {}).items() if m not in runs}
+            q["version"] += 1
+            self.hub._save()
 
 
 # The modules below are used only once the hub runs, never while this file loads, and some of them use this one in
