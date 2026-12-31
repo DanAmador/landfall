@@ -89,6 +89,21 @@ class NotesOpenedTest(VaultCase):
     def titles(self):
         return [t["title"] for t in json.loads(self.count()[0])]
 
+    def test_the_maps_of_one_repo_open_no_other_repos_tickets(self):
+        self.sb("init", "far/away", "--title", "Away", "--why", "Why.", "--destination", "There.",
+                "--repo", str(Path(self._tmp.name) / "far"))
+        new(self.sb, "far/away", "Elsewhere")
+        log = Path(self._tmp.name) / "opened"
+        r = subprocess.run([sys.executable, "-c", COUNTER, str(log), str(SBMAP), "maps", "--repo",
+                            str(Path(self._tmp.name) / "repo")],
+                           capture_output=True, text=True, env=self.env(), cwd=self.vault, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("3 open", r.stdout)
+        self.assertNotIn("far/away", r.stdout)
+        opened = log.read_text()
+        self.assertIn("repo/one/issues/", opened)
+        self.assertNotIn("far/away/issues/", opened)
+
     def test_a_run_opens_only_what_changed(self):
         first = self.read_ok()
         self.assertEqual(len(first), len(set(first)), "a note was opened twice in one run")

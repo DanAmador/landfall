@@ -296,11 +296,16 @@ def side_by_side(paths: Sequence[Iterable[str] | None]) -> int:
             count += 1
         return count
 
-    def best(left: int) -> int:
-        if not left:
-            return 0
-        i = (left & -left).bit_length() - 1
-        return max(best(left & ~(1 << i)), 1 + best(left & ~(1 << i) & ~clash[i]))
+    known: dict[int, int] = {0: 0}
+
+    def best(left: int) -> int:  # it runs under the hub's lock: a set is counted once, and only a clash is tried both ways
+        if left not in known:
+            i = (left & -left).bit_length() - 1
+            rest = left & ~(1 << i)
+            known[left] = 1 + best(rest & ~clash[i])
+            if clash[i] & rest:
+                known[left] = max(known[left], best(rest))
+        return known[left]
     return best((1 << n) - 1)
 
 
@@ -776,6 +781,11 @@ def commits_ahead(repo: str | Path, branch: str, onto: str) -> int | None:
     counts as landed); None when git cannot say. 0 means all of its work is on `onto`."""
     if _git_run(repo, "merge-base", "--is-ancestor", branch, onto)[0] == 0:
         return 0
+    return _unmatched(repo, branch, onto)
+
+
+def _unmatched(repo: str | Path, branch: str, onto: str) -> int | None:
+    """How many commits of `branch` have no commit with the same patch on `onto`; None when git cannot say."""
     rc, out, _ = _git_run(repo, "cherry", onto, branch)
     if rc != 0:
         return None
@@ -1202,11 +1212,44 @@ class UnlandedRow(TypedDict):
     reason: str
 
 
+# repo -> {(a branch's commit, HEAD's commit): commits_ahead of the two}, those of its last scan: two commits never
+# change what they answer, and `git cherry` compares every patch between them
+_AHEAD: dict[str, dict[tuple[str, str], int]] = {}
+
+
+def _hub_branches(repo: str) -> dict[str, tuple[int | None, str]]:
+    """{branch: (commits_ahead of HEAD, its newest commit's message)} of every `sb/` branch of `repo`, from one git
+    command and a `git cherry` for each branch that moved, or that HEAD moved under, since the last scan. {} when git
+    cannot say so in one (older than 2.41, or HEAD has no commit): the caller asks branch by branch."""
+    rc, head, _ = _git_run(repo, "rev-parse", "--verify", "-q", "HEAD")
+    if rc != 0:
+        return {}
+    rc, out, _ = _git_run(repo, "for-each-ref", "--format=%(refname:short)%00%(objectname)%00%(ahead-behind:{})%00"
+                          "%(contents)%01".format(head), "refs/heads/sb/", strip=False)
+    if rc != 0:
+        return {}
+    was, now = _AHEAD.get(repo, {}), dict[tuple[str, str], int]()
+    got: dict[str, tuple[int | None, str]] = {}
+    for entry in out.split("\x01"):
+        f = entry.lstrip("\n").split("\x00", 3)
+        if len(f) != 4:
+            continue
+        branch, sha, ahead, message = f
+        n: int | None = 0
+        if ahead.split()[:1] != ["0"]:
+            n = was[(sha, head)] if (sha, head) in was else _unmatched(repo, sha, head)
+            if n is not None:
+                now[(sha, head)] = n
+        got[branch] = (n, message)
+    _AHEAD[repo] = now
+    return got
+
+
 def unlanded_scan(repos: Iterable[str | Path | None], home: str | Path | None = None) -> list[UnlandedBranch]:
     """What git says of each hub branch or worktree whose commits are not on the session branch (the checkout's
     HEAD): {repo, branch, tree, commits, trailer (the ticket its newest commit names, or None)}. `repos`: the repos to
-    look in (the hub's home adds those that have worktrees under it). Slow (several git commands a branch):
-    Hub._unlanded_scan keeps it between polls."""
+    look in (the hub's home adds those that have worktrees under it). Slow after a landing (a git command for each
+    unlanded branch): Hub._unlanded_scan keeps it between polls."""
     found = [str(r) for r in repos if r]
     if home:
         for g in sorted(Path(home, "worktrees").glob("*/*/.git")):
@@ -1229,15 +1272,17 @@ def unlanded_scan(repos: Iterable[str | Path | None], home: str | Path | None = 
             elif line.startswith("branch refs/heads/") and cur:
                 here[line[18:]] = cur
         main = _git_run(repo, "symbolic-ref", "--short", "-q", "HEAD")[1]
-        for b in _git_run(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/sb/")[1].split():
+        facts = _hub_branches(repo)
+        for b in facts or _git_run(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/sb/")[1].split():
             here.setdefault(b, None)
         for branch, tree in sorted(here.items()):
             if not branch.startswith("sb/") or branch == main:
                 continue
-            n = commits_ahead(repo, branch, "HEAD")
+            n, msg = facts.get(branch) or (commits_ahead(repo, branch, "HEAD"), None)
             if n == 0:
                 continue
-            msg = _git_run(repo, "log", "-1", "--format=%B", branch)[1]
+            if msg is None:
+                msg = _git_run(repo, "log", "-1", "--format=%B", branch)[1]
             trailer = re.search(r"^Ticket: (\S+)", msg, re.M)
             rows.append({"repo": repo, "branch": branch, "tree": tree, "commits": n or 0,
                          "trailer": trailer.group(1) if trailer else None})

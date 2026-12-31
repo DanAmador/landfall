@@ -7,6 +7,7 @@ import re
 import subprocess
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from test_hub_runner import RunnerCase, git
@@ -273,6 +274,16 @@ class AcrossMapsTest(WaveCase):
         self.assertFalse(sbqueue.unlanded(held, ONE + "#2"))
         self.assertTrue(sbqueue.unlanded(held, "repo/two#4"))
         self.assertFalse(sbqueue.unlanded({"state": "landed"}, "repo/two#4"))
+
+    def test_a_held_ticket_with_one_still_going_behind_it_reads_no_tickets(self):
+        self.only(1, 2)
+        with self.hub._lock:
+            items = {i["key"]: i for i in self.hub._data["queue"]["items"]}
+            items[ONE + "#1"].update(state="landed", wave_held=True, wave_clean=True, wave=[ONE + "#1", ONE + "#2"])
+        with mock.patch.object(self.sup, "_row") as row:  # each _row reads every ticket, and this is asked each pass
+            self.sup._wave_release()
+        row.assert_not_called()
+        self.assertEqual(self.item(1)["state"], "landed")
 
     def test_the_other_maps_ticket_starts_only_once_the_wave_landed(self):
         self.sb("block", ONE, "002", "1", "--no-sync")

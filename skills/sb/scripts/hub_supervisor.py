@@ -1973,8 +1973,10 @@ class Supervisor:
                 continue
             for k in wave[wave.index(key) + 1:]:
                 if k in items:
+                    if items[k]["state"] in sbqueue.LIVE:
+                        break  # asked first: _row reads every ticket, and this is looked at each pass
                     found, row = self._row(k)
-                    if items[k]["state"] in sbqueue.LIVE or not found or row is not None:
+                    if not found or row is not None:
                         break
             else:
                 self._update(key, drop=("wave_held", "wave_clean", "wave_look", "wave_flag"), state="recheck", checked=None,
@@ -3977,8 +3979,25 @@ class Supervisor:
             for repo, key, e in fails:
                 self._repo_failed(repo, "start", e, key)
 
+    @staticmethod
+    def _project_error(repo: str | None) -> str:
+        """Why no ticket of `repo` can start: its project file cannot be read; "" when it can, or there is none."""
+        if not repo or not hub_providers.usable_project(repo):
+            return ""
+        try:
+            hub_project.load_project(repo)
+        except hub_project.ProjectError as error:
+            return "waits: " + str(error)
+        return ""
+
     def _start_pass(self, holds: Mapping[str, RepoHold], fails: list[tuple[str | None, str, Exception]]) -> None:
         now = self.hub.now()
+        with self.hub._lock:
+            rows_now = {sbqueue.key(t): t for t in self.hub._tcache[1] or []}
+            wanted = {(rows_now.get(i["key"]) or {}).get("repo") or i.get("repo")
+                      for i in self.hub._data["queue"]["items"] if i["state"] == "queued" and i["kind"] == "ticket"}
+        # a project file is read by a git command, and none runs under the lock api/state needs (ticket 241)
+        project_errors: dict[str | None, str] = {r: self._project_error(r) for r in wanted}
         with self.hub._lock:
             q = self.hub._data["queue"]
             if q.get("stop_due"):  # the stop timer fired; also what waits for an agent's reset
@@ -3998,18 +4017,10 @@ class Supervisor:
             cached = {sbqueue.key(t): t for t in self.hub._tcache[1] or []}
             load = self._load([i for i in q["items"] if i["state"] == "running"])
             startable, noted = [], False
-            project_errors: dict[str, str] = {}
 
             def project_error(repo: str | None) -> str:
-                if not repo or not hub_providers.usable_project(repo):
-                    return ""
-                if repo not in project_errors:
-                    try:
-                        hub_project.load_project(repo)
-                    except hub_project.ProjectError as error:
-                        project_errors[repo] = "waits: " + str(error)
-                    else:
-                        project_errors[repo] = ""
+                if repo not in project_errors:  # queued since the lock was let go
+                    project_errors[repo] = self._project_error(repo)
                 return project_errors[repo]
             repo_of = lambda i: (cached.get(i["key"]) or {}).get("repo") or i.get("repo")
             for i in q["items"]:
@@ -4065,6 +4076,8 @@ class Supervisor:
         mine = {k: ({**t, "status": "open", "claimed_by": None} if hub_run._hub_holds(t) else t) for k, t in by.items()}
         picks, changed = [], False
         known = self._parallel_now([t.get("repo") for t in rows])
+        for r in {by[k].get("repo") for k in free if k in by} - project_errors.keys():  # its map moved to another repo
+            project_errors[r] = self._project_error(r)
         rebuild = self.runner.rebuild
         restarts = rebuild.first()  # nothing starts that a waiting restart of the hub would then wait for
         with self.hub._lock:

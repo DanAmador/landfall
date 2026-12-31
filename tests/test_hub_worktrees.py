@@ -781,6 +781,15 @@ class SidePathsTest(unittest.TestCase):
         self.assertEqual(sbhub.shared_path(a, c), "one/sub")
         self.assertTrue(sbhub.paths_overlap(a, []))  # a ticket naming no path meets all
 
+    def test_many_tickets_that_share_nothing_are_counted_without_trying_every_set(self):
+        # it runs under the hub's lock at each pass: 24 took seconds when each ticket was tried both ways
+        real, calls = hub_git.paths_overlap, []
+        with mock.patch.object(hub_git, "paths_overlap", side_effect=lambda x, y: calls.append(1) or real(x, y)):
+            start = time.process_time()
+            self.assertEqual(hub_git.side_by_side([["d{}/".format(n)] for n in range(24)]), 24)
+            self.assertLess(time.process_time() - start, 0.5)
+        self.assertEqual(len(calls), 24 * 23)
+
 
 class LandingDecisionTest(unittest.TestCase):
     """The decisions of a landing, on a bare temp repo: rebase, session branch, the checkout's index.lock, quick landing."""

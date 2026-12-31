@@ -967,9 +967,10 @@ def counts(m):
 
 def cmd_maps(args):
     repo = opt(args, "--repo")
-    for m in all_maps():
+    for m in all_maps(tickets=False):  # another repo's tickets are never read: most of the vault's notes
         if repo and not belongs(m, repo):
             continue
+        m.read_tickets()
         print(f"{m.rel_name:32} {m.status:9} {len(m.frontier()):2} on frontier · {counts(m)}"
               + (" · archived" if m.archived else ""))
         print(f"{'':32} {m.title}")
@@ -1032,7 +1033,7 @@ def cmd_info(args):
         return
     repo = opt(args, "--repo") or subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
                                                  text=True).stdout.strip() or sys.exit("sbmap: info needs a map, --repo, or a git repo")
-    for m in all_maps():
+    for m in all_maps(tickets=False):
         if m.archived or m.status == "resolved" or not belongs(m, repo):
             continue
         words = " ".join(l for l in plain_words(m).splitlines() if not l.startswith(">")).strip()

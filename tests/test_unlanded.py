@@ -3,8 +3,10 @@ once their commits are on the session branch (by id or by patch), and `unlanded`
 fresh Hub on the same home (a restart)."""
 import subprocess, sys, tempfile, time, unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"))
+import hub_git  # noqa: E402
 import sbhub  # noqa: E402
 
 ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
@@ -80,6 +82,42 @@ class Unlanded(unittest.TestCase):
         self.assertEqual(sbhub.unlanded([str(self.repo)], [], self.home), [])
         self.assertTrue(sbhub.drop_tree(str(self.repo), t, b))
         self.assertFalse(Path(t).exists())
+
+    def test_a_scan_compares_a_branch_again_only_when_it_or_the_session_branch_moved(self):
+        self.ticket(8, "eight.txt")
+        t9, b9 = self.ticket(9, "nine.txt")
+        asked, real = [], hub_git._git_run
+
+        def spy(repo, *a, **k):
+            asked.append(a)
+            return real(repo, *a, **k)
+
+        def scan():
+            asked.clear()
+            rows = hub_git.unlanded_scan([str(self.repo)], self.home)
+            return {r["branch"]: (r["commits"], r["trailer"]) for r in rows}, [a for a in asked if a[0] == "cherry"]
+        with mock.patch.object(hub_git, "_git_run", spy):
+            first, compared = scan()
+            self.assertEqual(sorted(first.values()), [(1, "m/p#8"), (1, "m/p#9")])
+            self.assertEqual(len(compared), 2)
+            self.assertEqual(scan(), (first, []))  # nothing moved: no branch is compared again
+            (Path(t9) / "more.txt").write_text("more\n")
+            git(t9, "add", "more.txt")
+            git(t9, "commit", "-q", "-m", "more\n\nTicket: m/p#9")
+            moved, compared = scan()
+            self.assertEqual((moved[b9], len(compared)), ((2, "m/p#9"), 1))
+            (self.repo / "other.txt").write_text("o\n")
+            git(self.repo, "add", ".")
+            git(self.repo, "commit", "-q", "-m", "other")
+            for sha in git(self.repo, "rev-list", "--reverse", "main~1.." + b9).split():
+                git(self.repo, "cherry-pick", sha)  # ticket 9 lands under other commit ids
+            landed, _ = scan()
+            self.assertEqual([t for _, t in landed.values()], ["m/p#8"])
+
+            def old_git(repo, *a, **k):  # git before 2.41 has no ahead-behind
+                return (128, "", "fatal: unknown field name") if "ahead-behind" in " ".join(map(str, a)) else spy(repo, *a, **k)
+            with mock.patch.object(hub_git, "_git_run", old_git):
+                self.assertEqual(scan()[0], landed)
 
     def test_no_queue_item_waiting_and_stopped_reasons_and_restart(self):
         t4, b4 = self.ticket(4, "four.txt")

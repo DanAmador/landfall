@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"))
+import hub_project  # noqa: E402
 import hub_state  # noqa: E402
 import sbhub  # noqa: E402
 
@@ -71,6 +72,31 @@ class StateFast(unittest.TestCase):
         self.gate.set()
         self.assertTrue(self.hub.flush(5))
         self.assertIn('"paused": false', (self.home / "state.json").read_text())
+
+    def test_starting_tickets_reads_a_project_file_with_the_lock_free(self):
+        sup = sbhub.Supervisor(self.hub, port=4321)
+        self.addCleanup(sup.stop)
+        with self.hub._lock:
+            self.hub._data["queue"].update(paused=True, items=[
+                {"key": "m/p#1", "kind": "ticket", "repo": self.tmp.name, "state": "queued", "night": "n"}])
+        reading, held = threading.Event(), []
+
+        def slow_file(repo):
+            held.append(self.hub._lock.holder)
+            reading.set()
+            self.gate.wait(30)
+            raise hub_project.ProjectError(repo, 3, "no such field")
+        with mock.patch.object(hub_project, "load_project", slow_file):
+            starts = threading.Thread(target=sup._start_pass, args=({}, []))
+            starts.start()
+            self.assertTrue(reading.wait(5))
+            out, took = timed(self.hub.state)
+            self.assertLess(took, 0.5)
+            self.assertNotIn("stale", out)
+            self.gate.set()
+            starts.join(5)
+        self.assertEqual(held, [None])  # read once, and not under the lock
+        self.assertIn("no such field", self.hub.state()["queue"]["items"][0]["note"])  # and the ticket still says why it waits
 
     def test_a_lock_held_by_a_slow_write_is_not_waited_out_and_is_named(self):
         self.hub.state()
