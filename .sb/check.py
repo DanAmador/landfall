@@ -180,12 +180,16 @@ def closing_lines(text, limit=SUMMARY_LINES):
     if not lines:
         return []
     for i in range(len(lines) - 1, -1, -1):
-        m = re.match(r"^(\s*)\d+ failed$", lines[i])
+        m = re.match(r"^(packages/[^\s]+ test: )?(\s*)\d+ failed$", lines[i])
         if m:
-            indent = len(m.group(1))
+            prefix = m.group(1) or ""
+            indent = len(m.group(2))
             block = [lines[i]]
             for line in lines[i + 1:]:
-                if len(line) - len(line.lstrip()) > indent:
+                if not line.startswith(prefix):
+                    break
+                body = line[len(prefix):]
+                if len(body) - len(body.lstrip()) > indent:
                     block.append(line)
                 else:
                     break

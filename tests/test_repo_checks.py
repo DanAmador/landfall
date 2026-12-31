@@ -252,25 +252,24 @@ class ChangedPathsChooseChecksTest(VaultCase):
 
     def test_failed_browser_spec_and_title_stay_in_last_40_lines_and_passing_adds_none(self):
         import io
-        import subprocess
-        import tempfile
         import threading
 
-        root = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as d:
-            spec = Path(d) / "board_fail.spec.ts"
-            spec.write_text('import { test, expect } from "@playwright/test";\n'
-                            'test("shows the board", async () => { expect(1).toBe(2); });\n')
-            pw = subprocess.run(
-                ["pnpm", "--dir", str(root / "skills/sb/hub/packages/web"), "exec", "playwright", "test",
-                 "--reporter=list", "--no-deps", "--output", str(Path(d) / "out"), "-c", d, str(spec)],
-                capture_output=True, text=True,
-            )
-        self.assertNotEqual(pw.returncode, 0)
-        browser_out = pw.stdout + pw.stderr + (
-            "ELIFECYCLE Test failed. See above for more details.\n"
-            "ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL @sb-hub/web@0.0.0 test: `vitest run && playwright test`\n"
+        # Recorded pnpm -r test footer from ticket 392, 2026-12-28 (first try).
+        browser_out = (
+            "packages/web test:   1 failed\n"
+            "packages/web test:     e2e/usage.spec.ts:85:5 › the Agents view explains itself: who can work, a box for each ticket that fits, the last days in words (dark, 375 px) \n"
+            "packages/web test:   3 flaky\n"
+            "packages/web test:     e2e/agents.spec.ts:19:1 › picks another model for one account and size, sees it, then goes back to the newest \n"
+            "packages/web test:     e2e/usage.spec.ts:13:1 › shows the agy quota limit and reset time on the account when limited_until is active \n"
+            "packages/web test:     e2e/wifi-link.spec.ts:52:1 › reopening Settings reads the new Wi-Fi address and shows the start command when the phone server is down \n"
+            "packages/web test:   7 skipped\n"
+            "packages/web test:   1 did not run\n"
+            "packages/web test:   184 passed (17.2m)\n"
+            "packages/web test: Failed\n"
+            "/worktree/skills/sb/hub/packages/web:\n"
+            "\u2009ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL\u2009 @sb-hub/web@0.0.0 test: `vitest run && playwright test`\n"
             "Exit status 1\n"
+            "\u2009ELIFECYCLE\u2009 Test failed. See above for more details.\n"
         )
 
         browser_done = threading.Event()
@@ -289,8 +288,10 @@ class ChangedPathsChooseChecksTest(VaultCase):
         code = self.check.main(["--all"], env={}, run=run, out=out, err=err)
         self.assertEqual(code, 1)
         tail = "\n".join((out.getvalue() + err.getvalue()).splitlines()[-40:])
-        self.assertIn("board_fail.spec.ts", tail)
-        self.assertIn("shows the board", tail)
+        self.assertIn("e2e/usage.spec.ts:85:5 › the Agents view explains itself", tail)
+        self.assertNotIn("e2e/usage.spec.ts:13:1", err.getvalue())
+        self.assertNotIn("3 flaky", err.getvalue())
+        self.assertIn("e2e/usage.spec.ts:85:5 › the Agents view explains itself", err.getvalue())
         self.assertLessEqual(len(err.getvalue().splitlines()), 1 + self.check.SUMMARY_LINES)
 
         out_ok, err_ok = io.StringIO(), io.StringIO()
@@ -302,4 +303,6 @@ class ChangedPathsChooseChecksTest(VaultCase):
 
         many_pw = "  15 failed\n" + "".join(f"    s{i}.spec.ts:1:1 › test {i}\n" for i in range(15)) + "  1 passed\n"
         self.assertEqual(len(self.check.closing_lines(many_pw)), self.check.SUMMARY_LINES)
+        prefixed = "\n".join("packages/web test: " + line for line in many_pw.splitlines())
+        self.assertEqual(len(self.check.closing_lines(prefixed)), self.check.SUMMARY_LINES)
         self.assertEqual(len(self.check.closing_lines("\n".join(f"err {i}" for i in range(25)))), self.check.SUMMARY_LINES)
