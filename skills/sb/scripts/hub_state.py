@@ -1165,11 +1165,14 @@ class Hub:
                 del self._trails[k]
         self._start_editor_recovery()
         self._next_turns()
+        landings = {held["by"] for held in self._data["locks"].values() if held.get("landing")}
         for k, held in list(self._data["locks"].items()):
             if str(held.get("by") or "").startswith(hub_editors.REMOTE_HOLDER):
                 continue  # only a successful remote idle probe may recover an abandoned editor
             if held.get("landing"):
                 continue  # the hub's own landing: it lets go when the landing ends, a restarted hub undoes it
+            if held.get("by") in landings:
+                continue  # that landing's stage plays on another computer (`<lock>@<name>`): kept as long as the landing
             if str(held.get("by") or "").startswith((hub_run.REVIEW_BY, hub_run.PLAY_BY)):
                 continue  # the hub's own review playing In Play lines: its hold frees it, else Supervisor._play_free
             holder = self._data["agents"].get(self._resolve(held["by"]))

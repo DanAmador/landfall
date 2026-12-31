@@ -372,6 +372,15 @@ class HubTest(unittest.TestCase):
         self.t += 3600
         self.assertEqual(set(h.state()["locks"]), {"unity:sk4te"})
 
+    def test_a_landings_turn_on_another_computer_lasts_as_long_as_the_landing(self):
+        h, by = self.h, "sb-hub landing sk4te/m#1"  # on 2026-12-31 it went after ten minutes, and 19 stages started over
+        h.lock("unity:sk4te", by, landing={"key": "sk4te/m#1", "repo": "/r", "before": "a", "sha": "b"})
+        h.lock("unity:sk4te@laptop", by)
+        self.t += 3600
+        self.assertEqual(set(h.state()["locks"]), {"unity:sk4te", "unity:sk4te@laptop"})
+        h.unlock("unity:sk4te", by)  # the landing ended without letting go of the other computer
+        self.assertEqual(set(h.state()["locks"]), set())
+
     def test_a_lock_held_through_an_alias_does_not_expire(self):
         h = self.h
         h.report({"agent": "s1", "alias": "night-run", "state": "working"})
