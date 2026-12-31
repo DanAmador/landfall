@@ -21,5 +21,5 @@ at it.
 
    Chat: one line of counts ("✅ 6 landed · 🎮 2 to play · 👤 1 call · ⚠️ 1 didn't"), the board's
    link, then the 👤 calls with their ➡️ defaults. `obsidian open` the board.
-4. Delete the run folders (`<project>/runs/<run>/`, and `wayfinder/runs/<run>/` across projects) of
-   runs older than the one you just read: a run is read once, and the tickets keep what lasts.
+4. Leave the run folders alone: History reads them. Once a day the hub moves the logs, pictures and videos of
+   runs quiet for a week to "<vault> Runs", beside the vault, and links them from the run's note (`hub_runfiles.py`).

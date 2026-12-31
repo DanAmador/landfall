@@ -9,6 +9,7 @@ data: LandingDecisionTest, PlaceTreeTest, RekeyTest, HeldBuildsTest, BlameEarlie
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -1049,6 +1050,41 @@ class HeldBuildsTest(unittest.TestCase):
             time.sleep(0.01)
         self.sup.runner.check_main.assert_called_once()
         self.assertFalse(self.sup.hub.queue_kick.is_set())  # it is asked again at the next pass, not at once
+
+
+class WorkDoneTest(unittest.TestCase):
+    """TicketRun.work_done on a real repo: what a worker that must be stopped left decides whether it is judged."""
+
+    def test_only_a_reported_commit_of_this_try_with_nothing_unsaved_is_finished_work(self):
+        tree, folder = temp_repo(self), Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        report, base = folder / "7.md", git(tree, "rev-parse", "HEAD")
+        item = {"key": "repo/one#7", "kind": "ticket", "started": time.time() - 60}
+        run = {"tree": str(tree), "base": base, "first_base": base, "log": str(folder / "7.log")}
+        done = lambda **over: hub_run.TicketRun.work_done(runner, {**item, **over}, run)
+        runner = object.__new__(hub_run.TicketRun)
+        report.write_text("## In plain words\n\nIt works.\n")
+        self.assertFalse(done())  # a report and no commit
+        (Path(tree) / "new.txt").write_text("x\n")
+        git(tree, "add", "new.txt")
+        git(tree, "commit", "-qm", "work\n\nTicket: repo/one/008")
+        self.assertFalse(done())  # another ticket's
+        git(tree, "commit", "-q", "--amend", "-m", "work\n\nTicket: repo/one/007")
+        self.assertTrue(done())
+        self.assertFalse(done(bundle={"keys": ["repo/one#7"]}))
+        self.assertFalse(done(started=time.time() + 60))  # an earlier try's report
+        (Path(tree) / "half.txt").write_text("x\n")
+        self.assertFalse(done())  # still at it
+        (Path(tree) / "half.txt").unlink()
+        with mock.patch.object(hub_run.hub_git, "_git_run", return_value=(128, "", "a lock")):
+            self.assertIsNone(hub_run.unsaved_or_unknown(tree))
+        with mock.patch.object(hub_run, "unsaved_or_unknown", return_value=None):
+            self.assertFalse(done())  # git cannot say
+        report.unlink()
+        self.assertFalse(done())
+        git(tree, "reset", "-q", "--hard", base)
+        report.write_text("## No change needed\n\nIt was fixed before.\n")
+        self.assertTrue(done())
 
 
 class AfterLandingDecisionTest(unittest.TestCase):

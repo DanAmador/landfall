@@ -26,6 +26,11 @@ STATUSES = ("pending", "running", "done", "failed")
 ENDED = ("done", "failed")
 MAX_TRIES = 3  # a row the hub died applying this many times is failed, so one bad row never wedges the loop
 KEEP_FOR = 14 * 86400  # ended rows are pruned after this long
+# An answer can carry the whole queue, about 1 MB: two weeks of them made a file of 500 MB. Whoever asked reads it within
+# minutes (the CLI waits 10), so after ANSWER_FOR only its small values stay: whether it worked, and why not.
+ANSWER_FOR = 3600
+ANSWER_BIG = 2000  # characters of one value
+VACUUM_OVER = 20 << 20  # bytes of free pages worth giving back to the disk
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -278,6 +283,32 @@ class Inbox:
                     out["pending"] += 1
             db.execute("DELETE FROM events WHERE status IN ('done', 'failed') AND ended < ?", (self.now() - KEEP_FOR,))
         return out
+
+    def trim(self) -> tuple[int, int]:
+        """Cut the answers of rows that ended ANSWER_FOR ago down to their small values, one row at a time so nobody waits,
+        then give the freed space back when it is much. (rows cut, bytes the file shrank by)."""
+        with self._lock:
+            ids = [r[0] for r in self._conn().execute("SELECT id FROM events WHERE status IN ('done', 'failed') AND ended < ? "
+                                                      "AND length(answer) > ?", (self.now() - ANSWER_FOR, ANSWER_BIG))]
+        n = 0
+        for rid in ids:
+            with self._lock:
+                r = self._conn().execute("SELECT answer FROM events WHERE id = ?", (rid,)).fetchone()
+                was = json.loads(r[0]) if r is not None else {}
+                cut = {k: v[:ANSWER_BIG // 2] if isinstance(v, str) and len(v) > ANSWER_BIG else v for k, v in was.items()}
+                small = {k: v for k, v in cut.items() if isinstance(v, str) or len(json.dumps(v)) <= ANSWER_BIG}
+                if small != was:
+                    self._conn().execute("UPDATE events SET answer = ? WHERE id = ?", (json.dumps(small), rid))
+                    n += 1
+        with self._lock:
+            db = self._conn()
+            size, free, pages = (int(db.execute("PRAGMA " + p).fetchone()[0]) for p in ("page_size", "freelist_count", "page_count"))
+            if size * free < VACUUM_OVER:
+                return n, 0
+            db.execute("VACUUM")
+            left = int(db.execute("PRAGMA page_count").fetchone()[0])
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # the file itself shrinks only now
+        return n, size * (pages - left)
 
     def wait(self, rid: int, timeout: float, poll: float = 0.25) -> Event | None:
         """The row once it has ended, or as it is when `timeout` seconds have passed. Rows another process applies

@@ -250,6 +250,12 @@ class HookCommandTest(HubCase):
         a = self.get("/api/state")["agents"]["c1234567-89ab"]
         self.assertEqual((a["state"], a["note"]), ("working", "read_file: /work/proj/a.py"))
 
+    def test_the_hubs_own_word_to_a_worker_is_never_said_to_be_the_owners(self):
+        hubs = sbhub.hub_base.HUB_SAYS + "time is short"
+        got = sbhub.delivery(ev("PostToolUse"), [hubs, "try the other file"])["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(got, hubs + "\n\nMessage from the owner, sent from the sb hub page:\ntry the other file")
+        self.assertEqual(sbhub.agy_delivery("Stop", [hubs])["reason"], hubs)
+
     def test_antigravity_hook_delivers_owner_messages_mid_turn_and_at_stop(self):
         self.hub("hook", "--event", "SessionStart", stdin=json.dumps(agy()))
         self.assertEqual(self.hub("send", "--to", "c1234567-89ab", "check tests first").returncode, 0)

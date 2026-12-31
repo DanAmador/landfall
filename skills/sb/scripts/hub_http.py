@@ -307,7 +307,7 @@ def make_handler(hub: hub_state.Hub, on_restart: Callable[[], None] | None = Non
                     try:
                         found = hub.media_file(key, name)
                     except KeyError:  # a run the queue never had: its folder in the vault; a queue item's media stay as it recorded them
-                        items = hub._run_items()
+                        items = hub._run_items(key)
                         if any(i["key"] == key for i in items):
                             raise
                         f = sbruns.media_file(hub_run._vault(), items, key, name)
@@ -589,7 +589,7 @@ def serve(port: int) -> int:
         supervisor.agy_list_on = supervisor.agy_usage  # `agy models`, once an hour, for the page's list (ticket 367)
         supervisor.tidy_on = supervisor.tidy_async = True  # the hourly tidy of old work folders (ticket 251)
         # the daily clearing of sem's and npx's leftovers (hub_caches): the user's own, so only by the user's own hub
-        supervisor.caches_on = Path(home).resolve() == (Path.home() / ".sb-hub").resolve()
+        supervisor.caches_on = supervisor.run_files_on = Path(home).resolve() == (Path.home() / ".sb-hub").resolve()
         if (hub_run._vault() / "wayfinder").is_dir():
             hub.hand_reviews = True  # each ended night's list goes beside the run notes (ticket 165)
             supervisor.note_path = hub_run._vault() / "wayfinder" / "runs" / "hub-now.md"  # pyright: ignore[reportAttributeAccessIssue]  # Supervisor.note_path is None in untyped hub_supervisor

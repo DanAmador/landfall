@@ -612,14 +612,14 @@ class FeatureFixTest(ReviewUnitCase):
                     self.marked_down("{}#{}".format(ONE, n))
                     self.assertNotIn("moved to #", self.note(n))
 
-    def unread_end(self):
-        """The review ends, and the one read right after the fix ticket was written fails."""
+    def unread_end(self, blind=True):
+        """The review ends, and the one read right after the fix ticket was written does not hold it (or fails)."""
         real, broke = self.read, []
 
         def once():
             if self.written() and not broke:
                 broke.append(1)
-                return None
+                return [t for t in real() if not t.get("fixes")] if blind else None
             return real()
         self.read = once
         self.end()
@@ -631,6 +631,14 @@ class FeatureFixTest(ReviewUnitCase):
         self.unread_end()
         self.assertEqual(sorted(self.open()), [1, 2, 4, 5])
         self.assertIn("status: Project.Dropped", self.note(6))
+
+    def test_a_list_that_cannot_be_read_after_it_was_written_waits_and_then_finds_it(self):
+        self.review(self.LINES, 1, 2, 3)
+        self.unread_end(blind=False)
+        self.assertEqual((sorted(self.open()), self.queued()), ([1, 2, 3, 4, 5, 6], []))  # nothing judged, nothing dropped
+        self.clock.t += 60  # past hub_base.REVIEW_REREAD
+        self.end()
+        self.assertEqual((sorted(self.open()), len(self.written()), self.queued()), ([4, 5, 6], 1, [6]))
 
     def test_one_with_a_four_digit_number_is_taken_off_and_no_other_ticket(self):
         issues = Path(os.environ["SB_VAULT"]) / "wayfinder" / ONE / "issues"
@@ -688,14 +696,20 @@ class FeatureFixTest(ReviewUnitCase):
                 self.assertEqual((sorted(self.open()), len(self.written()), self.queued()), ([4, 5, 6], 1, [6]))
                 self.assertEqual({self.item("{}#{}".format(ONE, n))["state"] for n in (1, 2, 3)}, {"done"})
 
-    def test_a_dead_review_with_no_fix_ticket_is_started_afresh(self):
-        self.review(self.LINES, 1, 2, 3)
-        with self.hub._lock:
-            for i in self.hub._data["queue"]["items"]:
-                i["review_run"].update(pid=2 ** 22 + 7, pid_start="Mon Dec 1 00:00:00 2026")
-        self.sup.reviews.clear()
-        self.sup._start_reviews()
-        self.assertEqual(len(self.started), 2)
+    def test_a_dead_review_is_judged_from_its_files_when_all_are_there_and_else_started_afresh(self):
+        """The fit file is written last: with the verdicts alone, what it had to say on the seams would be lost."""
+        for cut in (False, True):
+            with self.subTest(cut=cut):
+                self.setUp()
+                self.review(self.LINES, 1, 2, 3, fit=self.FIT)
+                if cut:
+                    Path(self.fit).unlink()
+                with self.hub._lock:
+                    for i in self.hub._data["queue"]["items"]:
+                        i["review_run"].update(pid=2 ** 22 + 7, pid_start="Mon Dec 1 00:00:00 2026")
+                self.sup.reviews.clear()
+                self.sup._start_reviews()
+                self.assertEqual(len(self.started), 2 if cut else 1)
 
     def test_a_fix_ticket_judged_short_is_marked_down_and_makes_none(self):
         self.review(self.LINES, 1, 2, 3)

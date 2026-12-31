@@ -82,6 +82,7 @@ REACHES = {
     "skills/sb/scripts/hub_quick.py": "hub_quick",
     "skills/sb/scripts/hub_rebuild.py": "hub_rebuild safe_restart hub_stops",
     "skills/sb/scripts/hub_run.py": "check_setup_wrong check_dirties_tracked sbmap_show_last hub_lock unlanded review_labels",
+    "skills/sb/scripts/hub_runfiles.py": "hub_runfiles",
     "skills/sb/scripts/hub_state.py": "contract_keys hub_land_sweep hub_branches state_fast hub_stages hub_try_feed bundles hub_answers",
     "skills/sb/scripts/hub_supervisor.py": "contract_keys hub_land_sweep tick_steps hub_rows hub_pacing hub_kinds hub_integrator",
     "skills/sb/scripts/hub_undo.py": "hub_undo hub_unity_checks",
@@ -94,6 +95,7 @@ REACHES = {
     "skills/sb/scripts/sbmap.py": "tracker ticket_fields sbmap_ready sbmap_areas sbmap_guess_paths sbmap_names "
                                   "sbmap_show_last sbmap_check_repo sorting move uri close info map_blockers route "
                                   "lanes cross_map_blockers start_here",
+    "skills/sb/scripts/sbinbox.py": "hub_queue hub_cli",
     "skills/sb/scripts/sbqueue.py": "queue_rules queue_ready queue_facts ready reviews check_setup_wrong repo_checks",
     "skills/sb/scripts/sbruns.py": "hub_runs hub_feed",
     "skills/sb/scripts/wiki_bridge.py": "wiki_bridge wiki_tickets",

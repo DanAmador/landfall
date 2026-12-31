@@ -240,6 +240,18 @@ class History:
     def all_items(self) -> list[Record]:
         return self.items()
 
+    def heads(self) -> list[Record]:
+        """Every item as `all_items` orders them, but only {row, key, kind, state, ended}: a list that shows one page of
+        thousands sorts by these and reads the page's own items whole (`whole`)."""
+        return [{"row": row, "key": key, "kind": kind, "state": state, "ended": ended} for row, key, kind, state, ended in self._read(
+            "SELECT rowid, key, json_extract(json, '$.kind'), state, ended FROM items "
+            "ORDER BY COALESCE(night_ended, ended, 0) DESC, night IS NULL, pos, rowid DESC")]
+
+    def whole(self, rows: Sequence[int]) -> list[Record]:
+        """The items of these rows (`heads` names them)."""
+        return [json.loads(b) for (b,) in self._read(
+            "SELECT json FROM items WHERE rowid IN ({})".format(",".join("?" * len(rows))), tuple(rows))] if rows else []
+
     def ended_since(self, since: float) -> list[Record]:
         """Every item that ended at or after `since` (one with no end of its own: its night's)."""
         return [json.loads(b) for (b,) in self._read(

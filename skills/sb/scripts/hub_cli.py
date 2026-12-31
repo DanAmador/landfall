@@ -593,12 +593,18 @@ DELIVERS = {"UserPromptSubmit": "context", "PostToolUse": "context", "Stop": "bl
 AGY_DELIVERS = {"PreInvocation": "inject", "PostInvocation": "inject", "Stop": "continue"}
 
 
+def _said_by(messages: Sequence[str]) -> str:
+    """The messages as the session reads them, each naming who sent it: the owner, unless the hub's own words say so."""
+    return "\n\n".join(m if m.startswith(hub_base.HUB_SAYS) else "Message from the owner, sent from the sb hub page:\n" + m
+                       for m in messages)
+
+
 def delivery(e: Mapping[str, Any], messages: Sequence[str]) -> BlockDelivery | ContextDelivery | None:
     """The hook output that hands queued owner messages to the session or worker, or None."""
     name = e.get("hook_event_name")
     if not messages or name not in DELIVERS:
         return None
-    text = "\n\n".join("Message from the owner, sent from the sb hub page:\n" + m for m in messages)
+    text = _said_by(messages)
     if DELIVERS[name] == "block":
         return {"decision": "block", "reason": text}
     return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}
@@ -608,7 +614,7 @@ def agy_delivery(event: str | None, messages: Sequence[str]) -> AgyContinueDeliv
     """The Antigravity hook output that hands queued owner messages to the session or worker, or None."""
     if not messages or event not in AGY_DELIVERS:
         return None
-    text = "\n\n".join("Message from the owner, sent from the sb hub page:\n" + m for m in messages)
+    text = _said_by(messages)
     if AGY_DELIVERS[event] == "continue":
         return {"decision": "continue", "reason": text}
     return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}

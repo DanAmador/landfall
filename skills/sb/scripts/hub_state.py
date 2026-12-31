@@ -3710,20 +3710,26 @@ class Hub:
         return {"log": name, "offset": begin + max(end, skip), "live": is_live, "cut": cut,  # pyright: ignore[reportOptionalOperand]  # begin is an int: after is not None whenever fresh is False
                 "events": sbruns.feed_events(body.decode("utf-8", "replace"))}
 
-    def _run_items(self) -> list[QueueItem]:
-        """Every item the hub knows, a copy: the live line, the finished ones the live state still holds, then
-        history.db's (read outside the hub's lock)."""
+    def _run_items(self, key: str | None = None) -> list[QueueItem]:
+        """Every item the hub knows (of `key` alone, when given), a copy: the live line, the finished ones the live state
+        still holds, then history.db's (read outside the hub's lock)."""
         with self._lock:
-            live = json.loads(json.dumps(self._data["queue"]["items"] + self._past_live()))
-        return live + self.history.all_items()
+            live = json.loads(json.dumps([i for i in self._data["queue"]["items"] + self._past_live()
+                                          if key is None or i["key"] == key]))
+        return live + self.history.items(key=key)
 
     def runs(self, since: float = 0, offset: int = 0, limit: int = 100) -> dict[str, Any]:  # sbruns.list_runs's page
         """Every run for History: the queue's finished ticket items and the vault's run folders, newest first."""
-        return sbruns.list_runs(hub_run._vault(), self._run_items(), since, offset, limit)  # pyright: ignore[reportArgumentType]  # untyped sbruns: since read as int off its default 0
+        with self._lock:
+            live = json.loads(json.dumps(self._data["queue"]["items"] + self._past_live()))
+
+        def full(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:  # history.db's, read whole for the page alone
+            return {i["key"]: i for i in self.history.whole([i["row"] for i in items if "row" in i])}
+        return sbruns.list_runs(hub_run._vault(), live + self.history.heads(), since, offset, limit, full)  # pyright: ignore[reportArgumentType]  # untyped sbruns: since read as int off its default 0
 
     def run(self, key: str) -> dict[str, Any]:  # sbruns.detail's run, checks, report and log
         """One run with its checks, report and the end of its log; KeyError when nobody knows it."""
-        return sbruns.detail(hub_run._vault(), self._run_items(), key)
+        return sbruns.detail(hub_run._vault(), self._run_items(key), key)
 
     def _media_dir(self, item: Mapping[str, Any]) -> Path | None:
         """A ticket item's media folder, <run folder>/<num>-media, or None for a job or an item that never ran."""

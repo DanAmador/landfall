@@ -6,9 +6,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"))
 import hub_base  # noqa: E402
+import hub_run  # noqa: E402
 import sbruns  # noqa: E402
 
 REPORT = ("# 7: An older run\n\nCommit: abc1234 (branch sb/one)\n\n## Hub checks\n\n"
@@ -79,6 +81,41 @@ class RunsTest(unittest.TestCase):
         items = [item("proj/one#8", "failed", landed_at=850.0), item("proj/one#9", "failed", ended=800.0)]
         runs = {r["key"]: (r["outcome"], r["landed_at"]) for r in sbruns.list_runs(self.vault, items)["runs"]}
         self.assertEqual((runs["proj/one#8"], runs["proj/one#9"], runs["proj/one#7"]), (("failed", 850.0), ("failed", None), ("failed", None)))
+
+    def test_a_report_is_read_once_and_again_when_it_changed(self):
+        reads, real = [], sbruns._from_report
+        with mock.patch.object(sbruns, "_from_report", lambda text: reads.append(1) or real(text)):
+            before = sbruns.list_runs(self.vault, [])
+            self.assertEqual((sbruns.list_runs(self.vault, []), len(reads)), (before, 1))
+            (self.folder / "7.md").write_text(REPORT.replace("An older run", "Told anew"), encoding="utf-8")
+            self.assertEqual(sbruns.list_runs(self.vault, [])["runs"][0]["title"], "Told anew")
+            (self.folder / "7.md").unlink()  # its log is left
+            self.assertEqual([(r["title"], r["outcome"]) for r in sbruns.list_runs(self.vault, [])["runs"]],
+                             [("proj/one ticket 7", "unknown")])
+
+    def test_only_the_items_of_the_page_are_read_whole(self):
+        items = [item("proj/one#%d" % n, ended=1000.0 + n, title="Ticket %d" % n) for n in range(10, 15)]
+        heads = [{k: i[k] for k in ("key", "kind", "state", "ended")} for i in items]
+        asked = []
+
+        def full(got):
+            asked.append([i["key"] for i in got])
+            return {i["key"]: i for i in items if i["key"] in asked[-1]}
+        self.assertEqual(sbruns.list_runs(self.vault, heads, offset=1, limit=2, full=full),
+                         sbruns.list_runs(self.vault, items, offset=1, limit=2))
+        self.assertEqual(asked, [["proj/one#13", "proj/one#12"]])
+
+    def test_a_run_checked_again_keeps_the_pictures_that_were_moved_out(self):
+        there = sbruns.moved(self.vault, self.folder / "7-media")
+        there.mkdir(parents=True)
+        (there / "a.png").write_bytes(b"x")
+        (self.folder / "7-media" / "a.png").unlink()
+        (self.folder / "7-media" / "notes.txt").unlink()
+        with mock.patch.dict(os.environ, {"SB_VAULT": str(self.vault)}):
+            self.assertEqual(hub_run.media_in(self.folder, 7), ["a.png"])
+        self.assertEqual(sbruns.media_folder(self.vault, self.folder, 7), there)
+        (self.folder / "7-media" / "b.png").write_bytes(b"x")
+        self.assertEqual(sbruns.media_folder(self.vault, self.folder, 7), self.folder / "7-media")
 
     def test_since_and_paging(self):
         items = [item("proj/one#%d" % n, ended=1000.0 + n) for n in range(10, 15)]

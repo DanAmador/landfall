@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict, TypeVar, cast
 
 import sbqueue
+import sbruns
 import hub_base
 
 if TYPE_CHECKING:
@@ -808,11 +809,16 @@ UNSAVED_WORK = "no commit, but the worker left unsaved work"  # a try's note: wh
 
 
 def unsaved_files(where: str | Path) -> list[str]:
-    """Every file with unsaved changes in `where`, tracked or new (gitignored ones aside), sorted; [] when git cannot
+    """unsaved_or_unknown, with [] when git cannot tell."""
+    return unsaved_or_unknown(where) or []
+
+
+def unsaved_or_unknown(where: str | Path) -> list[str] | None:
+    """Every file with unsaved changes in `where`, tracked or new (gitignored ones aside), sorted; None when git cannot
     tell."""
     rc, out, _ = hub_git._git_run(where, "status", "--porcelain", "-z", "--untracked-files=all", timeout=60, strip=False)
     if rc != 0:
-        return []
+        return None
     files, parts = set(), out.split("\0")
     i = 0
     while i < len(parts):
@@ -916,12 +922,8 @@ def hub_commit(tree: str | Path, tickets: Sequence[Mapping[str, Any]], folder: s
 
 def media_in(run_folder: str | Path | None, num: int | str) -> list[str]:
     """The sorted names of the pictures and clips a worker left in <run folder>/<num>-media: known kinds, at most
-    MEDIA_MAX, none over MEDIA_BYTES (the phone page forwards a file whole)."""
-    d = Path(run_folder) / "{}-media".format(int(num)) if run_folder else None
-    if not d or not d.is_dir():
-        return []
-    return sorted(p.name for p in d.iterdir()
-                  if p.suffix.lower() in hub_base.MEDIA_TYPES and p.is_file() and p.stat().st_size <= hub_base.MEDIA_BYTES)[:hub_base.MEDIA_MAX]
+    MEDIA_MAX, none over MEDIA_BYTES (the phone page forwards a file whole); those moved out of the vault count."""
+    return sbruns.media_in(_vault(), run_folder, num) if run_folder else []
 
 
 # ---- one ticket from its claim to its end: `sbhub.py run-ticket` and the queue's Supervisor both run a ticket
@@ -1441,6 +1443,25 @@ class TicketRun:
             return bool(report and report.is_file() and sbqueue.NO_CHANGE.search(report.read_text(encoding="utf-8", errors="replace")))
         except OSError:
             return False
+
+    def work_done(self, item: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
+        """Whether a worker that still runs has nothing left to do: this try wrote its report, a commit in its worktree
+        names its ticket (or the report says no change was needed) and nothing there is unsaved. Stopped then, by its
+        time or while it waits for a command it left behind, it is judged as one that ended by itself. Only for a
+        ticket's own run in a worktree here: a bundle's commits are judged one by one anyway (_finish_bundle)."""
+        tree, base, log = run.get("tree"), run.get("first_base") or run.get("base"), run.get("log")
+        if (item.get("kind") != "ticket" or item.get("bundle") or item.get("integrate") or run.get("machine")
+                or not (tree and base and log and Path(tree).is_dir())):
+            return False
+        name, _, num = item["key"].rpartition("#")
+        t = {"map": name, "num": int(num)}
+        report = Path(log).parent / "{}.md".format(int(num))
+        try:
+            if not report.stat().st_size or report.stat().st_mtime < (item.get("started") or 0):
+                return False  # none, or an earlier try's
+        except OSError:
+            return False
+        return bool(sbqueue.ticket_commit(tree, base + "..HEAD", t) or self.no_commit_meant(t, run)) and unsaved_or_unknown(tree) == []
 
     def unsaved(self, t: Mapping[str, Any], run: Mapping[str, Any]) -> list[str]:
         """The files a try that made no commit left unsaved in its folder (ticket 270): its worktree's every changed
@@ -2726,7 +2747,7 @@ class TicketRun:
             sections.append(sbqueue.review_section(
                 shown if rc == 0 else "", t["repo"], shas, diff, report, report_text, review, redo=redo or None,
                 second=sha, diff_max=cap, play=sbqueue.play_lines(t.get("done_when")),
-                media=folder / "{}-media".format(int(t["num"])), by_hand=by_hand,
+                media=sbruns.media_folder(_vault(), folder, t["num"]), by_hand=by_hand,
                 contracts=self.wave_contracts(item, t) if item.get("wave") else t.get("contracts")))
             layer = sbqueue.layer_of(t) or item.get("layer")
             if layer:  # the main folder is on another branch: its files are not this ticket's

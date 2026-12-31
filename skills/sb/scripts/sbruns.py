@@ -79,6 +79,13 @@ def media_in(vault, folder, num):
                    if p.suffix.lower() in MEDIA_TYPES and p.is_file() and p.stat().st_size <= MEDIA_BYTES})[:MEDIA_MAX]
 
 
+def media_folder(vault, folder, num):
+    """The folder of a run's pictures: the vault's, or the one they were moved to when none is left in the vault."""
+    d = Path(folder) / "{}-media".format(int(num))
+    there = moved(vault, d)
+    return there if there is not None and there.is_dir() and not (d.is_dir() and any(d.iterdir())) else d
+
+
 def _uri(path):
     """The obsidian://open?path= link of a file that exists, else None (the TypeScript server renames it by vault)."""
     try:
@@ -135,28 +142,51 @@ def _from_report(text):
     return title, sha, outcome, reason
 
 
+_READ = {}  # vault -> {a report's path: ((its mtime, its size), what _from_report said)}: most are old and never change
+
+
+def _numbered(folder):
+    """{(run number, "md" or "log"): its entry} of the run files in `folder`; {} for no such folder."""
+    try:
+        with os.scandir(folder) as d:
+            return {(int(m[1]), m[2]): e for e in d if (m := re.fullmatch(r"(0|[1-9]\d*)\.(md|log)", e.name))}
+    except OSError:
+        return {}
+
+
 def _vault_runs(vault):
-    """{key: run-ish dict} for every NNN.md or NNN.log in wayfinder/<project>/runs/<folder>/."""
-    out = {}
+    """{key: run-ish dict} for every NNN.md or NNN.log in wayfinder/<project>/runs/<folder>/. A report is read once and
+    again when it changed: the page asks for the list each time it opens, and there are thousands."""
+    out, known, read = {}, _READ.get(str(vault), {}), {}
     for folder in sorted(Path(vault).glob("wayfinder/*/runs/*")):
-        if not folder.is_dir():
+        here, there = _numbered(folder), moved(vault, folder)
+        gone = _numbered(there) if there is not None else {}
+        if not (here or gone):
             continue
         project = folder.parent.parent.name
         effort = re.sub(r"^\d{4}-\d\d-\d\d-", "", folder.name)
-        there = moved(vault, folder)
-        nums = {int(m[1]) for d in (folder, there) if d is not None and d.is_dir() for p in d.iterdir()
-                if (m := re.fullmatch(r"(\d+)\.(?:md|log)", p.name))}
-        for n in nums:
-            md, log = folder / "{}.md".format(n), folder / "{}.log".format(n)
+        for n in {n for n, _ in (*here, *gone)}:
+            md, log = here.get((n, "md")), here.get((n, "log")) or gone.get((n, "log"))
+            file = md or log
+            if file is None:
+                continue
             try:
-                text = md.read_text(encoding="utf-8", errors="replace") if md.is_file() else ""
-                end = (md if md.is_file() else Path(kept(vault, log))).stat().st_mtime
+                st = file.stat()
+                said = ("", None, "unknown", "")
+                if md is not None:
+                    mark = (st.st_mtime_ns, st.st_size)
+                    was = known.get(md.path)
+                    said = was[1] if was and was[0] == mark else _from_report(
+                        Path(md.path).read_text(encoding="utf-8", errors="replace"))
+                    read[md.path] = (mark, said)
             except OSError:
                 continue
-            title, sha, outcome, reason = _from_report(text)
+            title, sha, outcome, reason = said
             key = "{}/{}#{}".format(project, effort, n)
             out[key] = {"key": key, "folder": str(folder), "num": n, "title": title, "commit": sha, "outcome": outcome,
-                        "reason": reason, "ended": end, "log": str(log) if os.path.isfile(kept(vault, log)) else None, "md": text}
+                        "reason": reason, "ended": st.st_mtime,
+                        "log": str(folder / "{}.log".format(n)) if log is not None else None}  # the vault's path, wherever it is
+    _READ[str(vault)] = read
     return out
 
 
@@ -183,25 +213,28 @@ def _run(vault, key, item, vr):
             "links": _links(vault, key, folder, log)}
 
 
-def _all(vault, items):
+def _finished(items):
+    """{key: its finished ticket item}. A key can be in the list and in the log of cleared items: the newest end wins."""
     queue = {i["key"]: i for i in items if i.get("kind") == "ticket" and i.get("state") in hub_outcomes.FINISHED}
-    # a key can be in the list and in the log of cleared items: the newest end wins
     for i in items:
         k = i.get("key")
         if k in queue and (i.get("ended") or 0) > (queue[k].get("ended") or 0):
             queue[k] = i
-    vr = _vault_runs(vault)
-    keys = set(queue) | set(vr)
-    runs = [_run(vault, k, queue.get(k), vr.get(k)) for k in keys]
-    return sorted(runs, key=lambda r: (-(r["ended"] or 0), r["key"]))
+    return queue
 
 
-def list_runs(vault, items, since=0, offset=0, limit=100):
-    """{runs, total, offset, limit}: runs that ended after `since`, newest first, one page."""
-    limit = max(1, min(int(limit), 500))
-    runs = [r for r in _all(vault, items) if (r["ended"] or 0) >= since]
-    return {"runs": runs[max(0, int(offset)):max(0, int(offset)) + limit], "total": len(runs),
-            "offset": max(0, int(offset)), "limit": limit}
+def list_runs(vault, items, since=0, offset=0, limit=100, full=None):
+    """{runs, total, offset, limit}: runs that ended after `since`, newest first, one page. Only the page's runs are
+    built. `items` may be heads (key, kind, state, ended); `full(heads)` then gives the page's items whole, by key."""
+    limit, offset = max(1, min(int(limit), 500)), max(0, int(offset))
+    queue, vr = _finished(items), _vault_runs(vault)
+    ends = {k: (queue.get(k) or {}).get("ended") or (vr.get(k) or {}).get("ended") or 0 for k in {*queue, *vr}}
+    keys = sorted((k for k, at in ends.items() if at >= since), key=lambda k: (-ends[k], k))
+    page = keys[offset:offset + limit]
+    mine = {k: queue[k] for k in page if k in queue}
+    if full is not None:
+        mine = {**mine, **full(list(mine.values()))}
+    return {"runs": [_run(vault, k, mine.get(k), vr.get(k)) for k in page], "total": len(keys), "offset": offset, "limit": limit}
 
 
 def readable(text):
@@ -435,14 +468,14 @@ class Replies:
 
 def find(vault, items, key):
     """(Run, folder, report text, log path) of one run, or None."""
-    for r in _all(vault, items):
-        if r["key"] == key:
-            item = next((i for i in items if i.get("key") == key and i.get("kind") == "ticket"), None)
-            vr = _vault_runs(vault).get(key) if not (item and item.get("run")) else None
-            folder = (item or {}).get("run") or (vr or {}).get("folder")
-            log = (item or {}).get("log") or (vr or {}).get("log")
-            return r, folder, log, item
-    return None
+    done, vr = _finished([i for i in items if i.get("key") == key]).get(key), _vault_runs(vault).get(key)
+    if done is None and vr is None:
+        return None
+    item = next((i for i in items if i.get("key") == key and i.get("kind") == "ticket"), None)
+    mine = vr if not (item and item.get("run")) else None
+    folder = (item or {}).get("run") or (mine or {}).get("folder")
+    log = (item or {}).get("log") or (mine or {}).get("log")
+    return _run(vault, key, done, vr), folder, log, item
 
 
 def detail(vault, items, key):

@@ -283,6 +283,12 @@ TICKETS_FAILED_FOR = 5  # after a failed sbmap, no new try for this long
 # ---- the runner: the hub starts a headless worker per queued ticket and checks it in code ----
 
 WORKER_LIMIT = 90 * 60  # a worker still running after this long has its process group killed
+WORKER_WARN = 20 * 60  # this long before its limit a ticket's worker is told, so it can save and report its work
+# a worker that wrote its report and committed may still wait this long for a command it left in the background (the
+# brief gives a longer check 10 minutes); then it is ended and judged. In two weeks of December 2026, 27 tries ran into
+# the limit; several had finished long before, one 74 minutes, and all of them counted as failed.
+WORKER_GRACE = 10 * 60
+HUB_SAYS = "From the sb hub, not from the owner: "  # how a message the hub itself sends a worker starts
 # a stage after the landing (Unity's: one ticket's or a bundle's) has a shorter limit of its own, from its own start: it
 # holds the repo's one Editor. On 2026-12-25 one ticket's stages held it for 4 of 7 hours.
 INTEGRATE_LIMIT = 40 * 60
@@ -394,6 +400,8 @@ def review_limit(n: int) -> int:
 
 REVIEW_GRACE = 2 * 60  # a review whose verdicts are written and whose last message is out may still wait this long for a
 # command it left in the background; then it is ended, as every restart and landing may be waiting for it
+REVIEW_UNREAD = 30 * 60  # an ended review waits this long for a ticket list that cannot be read, before it runs again
+REVIEW_REREAD = 30  # seconds between two such reads: a failed one may take TICKETS_TIMEOUT
 
 REVIEW_MODEL = "opus"  # the second pass runs on Opus, whichever model did the work
 # A ticket's tries, each with its own counter on its queue item, none of which spends another's:

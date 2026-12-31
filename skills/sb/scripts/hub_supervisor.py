@@ -26,6 +26,7 @@ import hub_devices
 import hub_editors
 import hub_relay
 import hub_project
+import hub_runfiles
 
 CLEAR_QUIET_EVERY = 10 * 60  # s between the supervisor's own clears of the board's quiet rows (ticket 252)
 
@@ -184,6 +185,20 @@ def _reason(waits: Mapping[str, Any] | None) -> tuple[Any, ...] | None:
 STAGE_WAITING = 2  # this many built tickets or bundles of a repo waiting for its stage hold back new work there
 
 
+TIME_NOTE = (
+    "this run is stopped in {} minutes. Start no new long check and wait for none: the hub runs the full checks itself. "
+    "If your Done when is met, commit now with the ticket line, write your report and end. If it is not, never commit half "
+    "of it as if it were done: finish the smallest part that meets it, or bring your progress file up to date so the next "
+    "try goes on from there. Work that is committed and reported, with nothing left unsaved, is judged even when time runs out.")
+
+
+class TicketsUnread(OSError):
+    """The open tickets could not be read just now, so an ended review cannot be judged yet."""
+
+    def __init__(self) -> None:
+        super().__init__("the tickets could not be read")
+
+
 class Supervisor:
     """Runs tonight's queue, one pass per `tick()` (every TICK_EVERY s from `serve`; tests call it).
 
@@ -254,6 +269,7 @@ class Supervisor:
         # the hourly tidy of the hub's old work folders (ticket 251): `serve` turns it on; tests of other things never
         # touch their temp home's worktrees. tidy_at: when the last pass started; tidying: one runs now (its thread)
         self.tidy_on, self.tidy_async, self.tidy_at, self.tidying = False, False, 0.0, False
+        self.run_files_on = False  # the daily move of old runs' files out of the owner's vault: only `serve` turns it on
         self.caches_on = False  # the daily clearing of the user's own sem and npx caches: only `serve` turns it on
         self.swept_at = 0.0
         self.folder_sizes: dict[str, tuple[float, int]] = {}
@@ -311,7 +327,9 @@ class Supervisor:
             repo = item.get("repo") or (run.get("t") or {}).get("repo") or item.get("project")
             if repo and os.path.realpath(str(repo)) == root:
                 return "the worker on " + key
-        for m in sorted(self.reviews):
+        for m, rv in sorted(self.reviews.items()):
+            if self.hub.now() < rv.get("read_again", 0) and self._all_said(rv):
+                continue  # it ended and waits for the ticket list: the next hub judges it from its files as well
             return "the review of " + m
         return None
 
@@ -439,7 +457,7 @@ class Supervisor:
                 hub_agents._kill_group(run["p"], grace=1)
         self.procs.clear()
         for rv in list(self.reviews.values()):  # its items stay `review`: the next hub starts the review afresh
-            if getattr(rv["p"], "sure", True):  # an adopted pid ps could not confirm is never killed
+            if rv.get("ended_over") is None and getattr(rv["p"], "sure", True):  # an ended or unconfirmed pid: another's by now
                 hub_agents._kill_group(rv["p"], grace=1)
             hub_git.drop_review_tree(rv)
         self.reviews.clear()
@@ -824,8 +842,11 @@ class Supervisor:
                 self.sweep(now)  # first, so the tidy sees what it keeps
                 if hourly:
                     self.tidy(now)
+                    self.trim_inbox()
                     if self.caches_on:
                         self.clean_caches(now)
+                    if self.run_files_on:
+                        self.move_run_files(now)
             finally:
                 self.tidying = False
 
@@ -896,6 +917,32 @@ class Supervisor:
             hub_caches.clean(now, True, lambda line: print("sb hub caches: " + line, file=sys.stderr, flush=True))
         except Exception as e:  # housekeeping, as the tidy: told, and tomorrow's pass tries again
             print("sb hub caches: the pass failed: {}: {}".format(type(e).__name__, e), file=sys.stderr, flush=True)
+
+    def trim_inbox(self) -> None:
+        """Old answers in the event inbox shrink (sbinbox.trim). Never raises."""
+        try:
+            _, freed = self.hub.inbox.trim()
+            if freed:
+                print("sb hub: the event inbox gave back {:.0f} MB".format(freed / 1e6), file=sys.stderr, flush=True)
+        except Exception as e:  # housekeeping: told, and the next hour tries again
+            print("sb hub: the event inbox was not trimmed: {}: {}".format(type(e).__name__, e), file=sys.stderr, flush=True)
+
+    def move_run_files(self, now: float) -> None:
+        """Once a day: old runs' logs and pictures go beside the vault (hub_runfiles), in a process of its own at low
+        priority: it reads every note of the vault. Never raises."""
+        stamp = self.hub.home / "run-files-moved"
+        try:
+            if not hub_runfiles.on(hub_run._vault()) or stamp.exists() and 0 <= now - stamp.stat().st_mtime < hub_runfiles.EVERY:
+                return
+            stamp.touch()
+            os.utime(stamp, (now, now))
+            r = subprocess.run(["nice", "-n", "10", sys.executable, str(Path(hub_runfiles.__file__)), "--move"], capture_output=True,
+                               text=True, timeout=1800, env={**os.environ, "SB_HUB_HOME": str(self.hub.home),
+                                                                    "SB_VAULT": str(hub_run._vault())})
+            said = hub_base.firstline(r.stdout) if r.returncode == 0 else "failed: " + (r.stderr.strip().splitlines() or ["no reason"])[-1]
+            print("sb hub run files: " + said, file=sys.stderr, flush=True)
+        except Exception as e:  # housekeeping: told, and tomorrow's pass tries again
+            print("sb hub run files: the pass failed: {}: {}".format(type(e).__name__, e), file=sys.stderr, flush=True)
 
     def tidy(self, now: float | None = None) -> list[str]:
         """One tidy pass now (hub_git.tidy_trees): a patch of unsaved files and a loose patch go to the vault's
@@ -994,7 +1041,7 @@ class Supervisor:
             elif self.windows_at is not None and now - self.windows_at < hub_usage.USAGE_SAMPLE:
                 return
         self.windows_at = now
-        live = [(str(r.get("agent")), float(r.get("at") or now)) for r in list(self.reviews.values())]
+        live = [(str(r.get("agent")), float(r.get("at") or now)) for r in self._reviewing()]
         with self.hub._lock:
             live += [(str(r.get("agent")), float(i.get("started") or now)) for i in self.hub._data["queue"]["items"]
                      if (r := self.procs.get(i["key"]))]
@@ -1415,11 +1462,16 @@ class Supervisor:
                 over = not ended and self.hub.now() - (item.get("started") or self.hub.now()) > self._limit_of(item)
                 if not (ended or over) and self._silent(run) and not self.hub.worker_waits(item["key"]):
                     over, run["over_why"] = True, "wrote nothing for {} minutes, so it was hung".format(hub_base.WORKER_SILENT // 60)
-                if not (ended or over):
+                told = not (ended or over) and self._worker_told(item, run)
+                if not (ended or over or told):
+                    self._warn_time(item, run)
                     continue
-                if not run.get("adopted") or over and run["p"].sure:  # an ended adopted pid may be reused: left alone
-                    hub_agents._kill_group(run["p"], grace=3 if over else 0)  # also whatever it left running
+                if not run.get("adopted") or (over or told) and run["p"].sure:  # an ended adopted pid may be reused: left alone
+                    hub_agents._kill_group(run["p"], grace=3 if over or told else 0)  # also whatever it left running
+                if over and self.runner.work_done(item, run):  # out of time, its work finished: judged, not thrown away
+                    over = False
                 del self.procs[item["key"]]
+                self._unsay(item["key"])
                 self._consume(run, final=True)
                 if item["kind"] == "job":
                     hub_base._CHECKING.key = item["key"]
@@ -1442,6 +1494,45 @@ class Supervisor:
                 self._check(item, run, over)  # saved as `checking` first: a restart from here runs no worker again
             except Exception as e:  # it is looked at again at the next pass (a `checking` one by _resume_checks)
                 self._repo_failed(item.get("repo"), "finish", e, item["key"])
+
+    def _worker_told(self, item: Item, run: Run) -> bool:
+        """True once a worker finished its work (TicketRun.work_done) and said its last word WORKER_GRACE ago, its
+        process still open for a command it left in the background. One that goes on by itself starts the wait afresh."""
+        if item["kind"] != "ticket" or not hub_agents.turn_over(hub_run._tail(run["log"], run.get("start") or 0)):
+            run.pop("told_at", None)
+            return False
+        now = self.hub.now()
+        if "told_at" in run and now - run["told_at"] < hub_base.WORKER_GRACE:
+            return False
+        if not self.runner.work_done(item, run):  # its report or its commit still waits for that command
+            run.pop("told_at", None)
+            return False
+        return now - run.setdefault("told_at", now) >= hub_base.WORKER_GRACE
+
+    def _warn_time(self, item: Item, run: Run) -> None:
+        """Tell a ticket's worker once, WORKER_WARN before its limit, to save and report what it has. Its hook hands it
+        the message after its next command; a worker without the hook has the limit from its brief."""
+        limit, started = self._limit_of(item), item.get("started")
+        if (run.get("warned") or item["kind"] != "ticket" or item.get("integrate") or not started
+                or limit < 2 * hub_base.WORKER_WARN or self.hub.now() - started < limit - hub_base.WORKER_WARN):
+            return
+        run["warned"] = True
+        with self.hub._lock:  # a restarted hub asks what the one before it sent
+            if any(m["to"] == item["key"] and m["at"] >= started and m["text"].startswith(hub_base.HUB_SAYS)
+                   for m in self.hub._data["messages"].values()):
+                return
+        try:
+            self.hub.send(item["key"], hub_base.HUB_SAYS + TIME_NOTE.format(int(hub_base.WORKER_WARN // 60)))
+        except ValueError:  # it reports nothing to the hub, so nothing would hand it over
+            pass
+
+    def _unsay(self, key: str) -> None:
+        """What the hub told a worker that ended before its hook took it is lost: the next one on this ticket answers to
+        the same key, and would hear that its own time is nearly over."""
+        with self.hub._lock:
+            for m in self.hub._data["messages"].values():
+                if m["to"] == key and m["delivered"] is None and m["text"].startswith(hub_base.HUB_SAYS):
+                    m["lost"] = self.hub.now()
 
     def _stop_rechecks(self) -> None:
         """The owner's Stop on a ticket waiting to recheck: no worker runs, so it ends at once as stopped by you, its
@@ -1590,7 +1681,7 @@ class Supervisor:
             q = self.hub._data["queue"]
             load = self._load([i for i in q["items"] if i["state"] == "running"])
             pool = hub_usage.pool(q)
-        for rv in list(self.reviews.values()):  # a running review takes a worker's place on its agent
+        for rv in self._reviewing():  # a running review takes a worker's place on its agent
             load.setdefault(str(rv.get("agent") or ""), [0, 0.0])[0] += 1
         best: tuple[tuple[Any, ...], str, dict[str, Any]] | None = None
         for name, inst in installed.items():
@@ -2964,23 +3055,36 @@ class Supervisor:
         the tick never waits for it, and it holds no repo and no agent slot, so other tickets start meanwhile."""
         for m, rv in list(self.reviews.items()):
             try:
-                ended = rv["p"].poll() is not None
-                over = not ended and self._review_over(rv)
-                told = not (ended or over) and self._review_told(rv)
-                if not (ended or over or told):
-                    self._play_note(rv)
+                over = rv.get("ended_over")  # set once it ended: only its tickets are left to be judged
+                if over is None:
+                    ended = rv["p"].poll() is not None
+                    over = not ended and self._review_over(rv)
+                    told = not (ended or over) and self._review_told(rv)
+                    if not (ended or over or told):
+                        self._play_note(rv)
+                        continue
+                    if not rv.get("adopted") or (over or told) and rv["p"].sure:  # an ended adopted pid may be reused: left alone
+                        hub_agents._kill_group(rv["p"], grace=3 if over or told else 0)
+                    hub_git.drop_review_tree(rv)
+                    self._play_free(rv)
+                    self._consume(rv, final=True)  # its usage readings pace its account like a worker's
+                    self.hub.keep_session(rv["keys"], hub_usage.session_record(
+                        "review", rv, rv.get("at") or self.hub.now(), self.hub.now(), rv.get("agent"), rv.get("model") or "opus"))
+                    if not over and not self._judged(rv):
+                        rv["stop"] = hub_run.stop_of(rv, self.hub.now())
+                    rv["ended_over"], rv["ended_at"] = over, self.hub.now()
+                elif self.hub.now() < rv.get("read_again", 0):
                     continue
-                if not rv.get("adopted") or (over or told) and rv["p"].sure:  # an ended adopted pid may be reused: left alone
-                    hub_agents._kill_group(rv["p"], grace=3 if over or told else 0)
-                hub_git.drop_review_tree(rv)
-                del self.reviews[m]
-                self._play_free(rv)
-                self._consume(rv, final=True)  # its usage readings pace its account like a worker's
-                self.hub.keep_session(rv["keys"], hub_usage.session_record(
-                    "review", rv, rv.get("at") or self.hub.now(), self.hub.now(), rv.get("agent"), rv.get("model") or "opus"))
-                if not over and not self._judged(rv):
-                    rv["stop"] = hub_run.stop_of(rv, self.hub.now())
-                self._review_end(rv, over)
+                try:
+                    self._review_end(rv, over)
+                except TicketsUnread:  # what it found is in its files: judged once the list can be read, never run again for this
+                    if self.hub.now() - rv["ended_at"] >= hub_base.REVIEW_UNREAD:
+                        raise
+                    for kept in self.reviews.values():  # the others would each wait for the same list in this pass
+                        if kept.get("ended_over") is not None:
+                            kept["read_again"] = self.hub.now() + hub_base.REVIEW_REREAD
+                    continue
+                self.reviews.pop(m, None)  # until here it holds a restart, and no second review of the map starts
                 with self.hub._lock:
                     again = [i["key"] for i in self.hub._data["queue"]["items"]
                              if i["key"] in rv["keys"] and i["state"] == "review"]
@@ -3002,6 +3106,14 @@ class Supervisor:
                 self._start_reviews()
             except Exception as e:  # tried again at the next look
                 print("sb hub queue: reviews: {}: {}".format(type(e).__name__, e), file=sys.stderr, flush=True)
+
+    def _reviewing(self) -> list[Review]:
+        """The reviews whose process still runs; one that ended may be kept a while for the ticket list (_reviews)."""
+        return [rv for rv in list(self.reviews.values()) if rv.get("ended_over") is None]
+
+    def _all_said(self, rv: Mapping[str, Any]) -> bool:
+        """An ended review left all it was asked for: each ticket's verdict, and how they fit together, written last."""
+        return self._judged(rv) and (not rv.get("fit") or Path(rv["fit"]).is_file())
 
     @staticmethod
     def _judged(rv: Mapping[str, Any]) -> bool:
@@ -3172,8 +3284,9 @@ class Supervisor:
     def _adopt_reviews(self) -> None:
         """A review an earlier hub started that still runs (its pid and start time are on its items, ticket 141) is
         held again as this hub's, like an adopted worker: waited for and judged when it ends, never started twice.
-        One whose process is gone is started afresh by _start_reviews, unless its fix ticket is written already
-        (ticket 376): its files hold what that ticket was made from, so it is judged from them, as one that ended."""
+        One whose process is gone is judged from its files, as one that ended, when they are all there (_all_said; they
+        are removed when a review starts) or its fix ticket is written already (ticket 376: they hold what that ticket was
+        made from); else _start_reviews starts it afresh."""
         with self.hub._lock:
             q = self.hub._data["queue"]
             covered = {k for rv in self.reviews.values() for k in rv["keys"]}
@@ -3187,7 +3300,8 @@ class Supervisor:
         for (pid, started), items in runs.items():
             m = items[0]["review_run"].get("unit") or (
                 items[0]["key"] if items[0].get("wave_held") else sbqueue.map_of(items[0]["key"]))
-            if m in self.reviews or not started or hub_agents._proc_start(pid) != started and not self._fix_of(
+            if m in self.reviews or not started or hub_agents._proc_start(pid) != started and not self._all_said(
+                    {"files": {i["key"]: i.get("review") for i in items}, "fit": items[0]["review_run"].get("fit")}) and not self._fix_of(
                     [i["key"] for i in items], self.hub._fresh_tickets() or []):
                 continue  # never adopt a pid ps cannot tie to the review: it may be another process by now
             r = items[0]["review_run"]
@@ -3417,7 +3531,7 @@ class Supervisor:
             q = self.hub._data["queue"]
             load = self._load([i for i in q["items"] if i["state"] == "running"])
             pool = hub_usage.pool(q)
-        for rv in self.reviews.values():  # a running review takes a worker's place on its agent
+        for rv in self._reviewing():  # a running review takes a worker's place on its agent
             load.setdefault(str(rv.get("agent") or ""), [0, 0.0])[0] += 1
         built: dict[str, int] = {}
         for item, _, _ in entries:
@@ -3509,14 +3623,20 @@ class Supervisor:
         as one fix ticket (`_fix_ticket`), so nothing closes before its open lines are in the queue."""
         try:
             moved = self._fix_ticket(rv, over)
+        except TicketsUnread:
+            raise
         except Exception as e:  # not written or not queued: each short ticket lands flagged, for the owner
             moved = {}
             print("sb hub queue: fix ticket for {}: {}: {}".format(sbqueue.map_of(rv["keys"][0]), type(e).__name__, e),
                   file=sys.stderr, flush=True)
+        unread = False
         try:
             self._judge_reviewed(rv, over, moved)
+        except TicketsUnread:  # those judged so far have ended; the rest, and how they fit, come with the next try
+            unread = True
+            raise
         finally:
-            if not over:
+            if not over and not unread:
                 self._fit_end(rv)
 
     @staticmethod
@@ -3529,13 +3649,13 @@ class Supervisor:
     def _fix_ticket(self, rv: Review, over: bool) -> dict[str, int]:
         """What the ended review of a feature found (a `gate=feature` map, ticket 376), written as ONE ticket on the
         map and put first in the queue: {short ticket's key -> the fix ticket's number} for each whose open lines it
-        holds. {} when nothing is to be fixed or it could not be written or queued: those land flagged. The
+        holds. {} when nothing is to be fixed; one that could not be written or queued raises, and those land flagged. The
         fix ticket is `gate=ticket`, so its own review never comes here. It names the tickets its review is finished
         with (`fixes`): a restart in the middle finds it by them and writes no second one. A ticket with no verdict (its review
         runs again), one sent to a pass on main (its code needs no edit) and one with no line to move stay out."""
         rows = self.hub._fresh_tickets()
         if rows is None:
-            return {}
+            raise TicketsUnread
         by = {sbqueue.key(t): t for t in rows}
         with self.hub._lock:
             items = {i["key"]: dict(i) for i in self.hub._data["queue"]["items"]
@@ -3575,7 +3695,10 @@ class Supervisor:
                               *(x for s in new["start"] for x in ("--start", s)),
                               *(("--layer", new["layer"]) if new["layer"] else ()), "--literal", "--not-a-duplicate",
                               "--no-sync")
-            fix = self._fix_of(keys, self.hub._fresh_tickets() or [])  # read back: a slow sbmap may have written it
+            rows = self.hub._fresh_tickets()  # read back: a slow sbmap may have written it
+            if rows is None:
+                raise TicketsUnread  # the next try finds what was written by its `fixes`
+            fix = self._fix_of(keys, rows)
             try:
                 if fix is None:
                     raise OSError("the fix ticket could not be read back: " + hub_base.firstline(said[2] or said[1]))
@@ -3642,7 +3765,7 @@ class Supervisor:
                 continue
             found, row = self._row(key)
             if not found:
-                raise OSError("the tickets could not be read")
+                raise TicketsUnread
             if row is None:
                 self._end(key, "skipped", note="no longer open: it was resolved or dropped while its review ran")
                 continue

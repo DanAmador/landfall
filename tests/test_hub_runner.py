@@ -2939,6 +2939,39 @@ class ReviewStuckTest(ReviewUnitCase):
         end.assert_called_once_with(self.rv, False)
         self.assertNotIn("repo/one", [m for m, rv in self.sup.reviews.items() if rv is self.rv])
 
+    def test_a_finished_review_waits_for_a_ticket_list_that_cannot_be_read_and_never_runs_again_for_it(self):
+        self.verdicts(1, 2)
+        self.rv["p"].returncode = 0
+        reads, real, fits = [], self.sup.runner.row, []
+        ok = lambda *a, **kw: {"state": "done", "note": "resolved", "commit": None}
+        row = lambda key: (reads.append(key), (False, None) if len(reads) in (2, 3) else real(key))[1]
+        with mock.patch.object(self.sup.runner, "resolve", ok), mock.patch.object(self.sup.runner, "row", row), \
+                mock.patch.object(self.sup, "_fit_end", fits.append):
+            self.sup._reviews()  # the second ticket's read fails: the first is judged, the second waits
+            self.assertEqual((self.state_of("repo/one#1"), self.state_of("repo/one#2")), ("done", "review"))
+            self.assertIsNone(self.sup.restart_hold("/elsewhere"))  # the next hub judges it from its files as well
+            self.assertEqual(self.sup._reviewing(), [])  # and it takes no room on its account
+            self.sup._reviews()  # not read again at once: a failed read can take a minute
+            self.assertEqual(len(reads), 2)
+            for _ in range(2):
+                self.clock.t += hub_base.REVIEW_REREAD
+                self.sup._reviews()
+        self.assertEqual((self.state_of("repo/one#2"), self.sup.reviews, len(self.started)), ("done", {}, 1))
+        self.assertEqual(fits, [self.rv])  # how they fit is written once
+
+    def test_a_list_that_stays_unreadable_gives_the_review_up_at_last(self):
+        self.verdicts(1, 2)
+        self.rv["p"].returncode = 0
+        with mock.patch.object(self.sup.runner, "row", lambda key: (False, None)):
+            self.sup._reviews()
+            self.assertEqual(self.state_of("repo/one#1"), "review")
+            Path(self.rv["files"]["repo/one#2"]).unlink()
+            self.assertEqual(self.sup.restart_hold("/elsewhere"), "the review of repo/one")  # a new hub would run it again
+            self.clock.t += hub_base.REVIEW_UNREAD
+            self.sup._reviews()
+        self.assertEqual(self.state_of("repo/one#1"), "recheck")
+        self.assertIn("the tickets could not be read", self.item("repo/one#1")["note"])
+
     def test_one_still_at_work_or_short_a_verdict_is_left_running(self):
         more = json.dumps({"type": "assistant", "message": {"content": []}})
         for nums, log in (((1,), self.SAID), ((1, 2), self.SAID + "\n" + more)):
@@ -3584,6 +3617,59 @@ class RunStopTest(RunUnitCase):
         self.assertEqual((item["state"], self.ticket("repo/one", 1)["status"]), ("failed", "open"))
         self.assertIn("ran past", item["note"])
 
+    def test_a_worker_is_told_once_before_its_time_runs_out_and_a_restarted_hub_does_not_repeat_it(self):
+        self.start("repo/one#1")
+        self.hub.report({"agent": "repo/one#1", "role": "worker", "state": "working"})
+        self.clock.t += self.sup.limit - hub_base.WORKER_WARN - 1
+        self.sup._reap()
+        self.assertEqual(self.hub.take("repo/one#1", "PostToolUse")["messages"], [])
+        self.clock.t += 1
+        for _ in range(2):
+            self.sup._reap()
+        (said,) = self.hub.take("repo/one#1", "PostToolUse")["messages"]
+        self.assertTrue(said.startswith("From the sb hub, not from the owner: this run is stopped in 20 minutes."), said)
+        self.restart()
+        self.hub.report({"agent": "repo/one#1", "role": "worker", "state": "working"})
+        self.sup._reap()  # it adopts the worker, whose run it knows only from the item
+        self.sup._warn_time(self.item("repo/one#1"), self.sup.procs["repo/one#1"])
+        self.assertEqual(self.hub.take("repo/one#1", "PostToolUse")["messages"], [])
+
+    def test_what_a_worker_was_told_and_never_heard_is_not_said_to_the_next_try(self):
+        self.start("repo/one#1")
+        self.hub.report({"agent": "repo/one#1", "role": "worker", "state": "working"})
+        self.hub.send("repo/one#1", "keep the old name")  # the owner's own words wait for the next one
+        self.clock.t += self.sup.limit - hub_base.WORKER_WARN
+        self.sup._reap()
+        self.clock.t += hub_base.WORKER_WARN + 1
+        self.sup._reap()  # it sat in one long command until its time was up
+        self.assertEqual(self.hub.take("repo/one#1", "PostToolUse")["messages"], ["keep the old name"])
+
+    def test_a_worker_whose_work_is_done_when_its_time_runs_out_is_judged_and_is_no_failed_try(self):
+        self.start("repo/one#1")
+        pid = self.sup.procs["repo/one#1"]["p"].pid
+        self.clock.t += self.sup.limit + 1
+        with mock.patch.object(self.sup.runner, "work_done", lambda item, run: True):
+            self.sup._reap()
+        item = self.item("repo/one#1")
+        self.assertEqual((self.killed, self.judged, item["state"], item["tries"]), ([pid], ["repo/one#1"], "landed", 0))
+
+    def test_a_worker_that_finished_and_only_waits_for_a_command_it_left_is_ended_after_the_grace(self):
+        said = json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "done"}) + "\n"
+        done = []
+        self.start("repo/one#1")
+        run = self.sup.procs["repo/one#1"]
+        Path(run["log"]).write_text(said, encoding="utf-8")
+        with mock.patch.object(self.sup.runner, "work_done", lambda item, run: bool(done)):
+            for _ in range(2):  # its report still waits for that command: left alone
+                self.sup._reap()
+                self.clock.t += hub_base.WORKER_GRACE
+            done.append(1)
+            self.sup._reap()  # finished: the wait starts
+            self.assertEqual((self.killed, self.state_of("repo/one#1")), ([], "running"))
+            self.clock.t += hub_base.WORKER_GRACE
+            self.sup._reap()
+        self.assertEqual((self.killed, self.state_of("repo/one#1")), ([run["p"].pid], "landed"))
+
     def test_three_tickets_failing_with_no_commit_pause_the_queue(self):
         fails = [{"model": "sonnet", "why": "no commit", "commit": None}]
         self.queue("repo/one#1", "repo/one#2", "repo/one#3", tries=1, fails=fails)
@@ -3966,6 +4052,34 @@ class RunSavedChecksTest(RunUnitCase):
                     self.assertIn("started before the hub restarted", self.item(key)["note"])
                 self.sup._update(key, state="done")
                 self.sup.reviews.clear()
+
+    def test_a_review_that_finished_while_no_hub_ran_is_judged_from_its_files(self):
+        self.landed("repo/one", 1)
+        self.alive.add(701)
+        review = self.review_start
+        with mock.patch.object(self.sup.runner, "review_start", lambda *a, **kw: {
+                **review(*a, **kw), "p": _Worker(701, None)}):
+            self.sup._start_reviews()
+        path = self.item("repo/one#1")["review"]
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text("- it works: met\n\nVerdict: finished\n", encoding="utf-8")
+        self.sup.reviews.clear()
+        self.alive.discard(701)
+        self.restart()
+        self.started.clear()
+        self.sup._start_reviews()
+        rv = self.sup.reviews["repo/one"]
+        self.assertEqual((rv["adopted"], self.keys_started()), (True, []))
+        with mock.patch.object(self.sup, "_review_end") as end:
+            self.sup._reviews()
+        end.assert_called_once_with(rv, False)
+
+    def test_a_kept_review_that_ended_is_not_killed_when_the_hub_stops(self):
+        dead, live = mock.Mock(pid=11, sure=True), mock.Mock(pid=12, sure=True)
+        self.sup.reviews.update({"a": {"p": dead, "ended_over": False}, "b": {"p": live}})
+        with mock.patch("hub_agents._kill_group") as kill, mock.patch.object(sbhub.hub_git, "drop_review_tree"):
+            self.sup.stop()
+        self.assertEqual([c.args[0] for c in kill.call_args_list], [live])
 
     def test_run_ticket_on_a_ticket_the_queue_runs_is_refused(self):
         self.start("repo/one#1")

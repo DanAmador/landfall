@@ -1983,6 +1983,39 @@ class InboxTest(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_old_answers_shrink_to_whether_it_worked_and_the_file_with_them(self):
+        """Each queue change kept a copy of the whole queue in its answer: two weeks of them were 500 MB."""
+        clock = [1000.0]
+        box = sbinbox.Inbox(self.home / "trim.db", now=lambda: clock[0])
+        self.addCleanup(box.close)
+
+        def ended(name, status, answer):
+            rid = box.add("cli", "queue/add", {"n": name}, name)["id"]
+            box.claim()
+            box.finish(rid, status, 200 if status == "done" else 409, answer)
+            return rid
+        big = {"items": ["x" * 1000] * 3000}
+        old = [ended("old%d" % n, "done", {"ok": True, "queue": big}) for n in range(10)]
+        no = ended("no", "failed", {"error": "that map is closed", "queue": big})
+        long = ended("long", "failed", {"error": "no: " + "y" * 5000})
+        small = ended("small", "done", {"ok": True, "note": "said"})
+        clock[0] += sbinbox.ANSWER_FOR + 1
+        new = ended("new", "done", {"ok": True, "queue": big})
+        waits = box.add("cli", "queue/add", {"n": "waits"}, "waits")["id"]
+        n, freed = box.trim()
+        self.assertEqual(n, 12)
+        self.assertTrue(box.get(long)["answer"]["error"].startswith("no: yyy"))  # cut, never gone: a failure reads as one
+        self.assertGreater(freed, sbinbox.VACUUM_OVER)
+        self.assertLess((self.home / "trim.db").stat().st_size, 8 << 20)
+        self.assertEqual([box.get(i)["answer"] for i in old], [{"ok": True}] * 10)
+        self.assertEqual((box.get(no)["status"], box.get(no)["code"], box.get(no)["answer"]),
+                         ("failed", 409, {"error": "that map is closed"}))
+        self.assertEqual(box.get(small)["answer"], {"ok": True, "note": "said"})
+        self.assertEqual(box.get(new)["answer"], {"ok": True, "queue": big})  # whoever asked may still read it
+        self.assertEqual(box.get(waits)["status"], "pending")
+        self.assertEqual(box.trim(), (0, 0))
+        self.assertEqual(box.add("cli", "queue/add", {"n": "old0"}, "old0")["id"], old[0])  # a retry still finds its row
+
     def job(self, h, prompt="tidy"):
         return h.inbox.add("cli", "queue/job", {"project": str(self.repo), "prompt": prompt}, prompt)
 
