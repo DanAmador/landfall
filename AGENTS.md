@@ -4,7 +4,7 @@ Skills, hooks and a local hub (queue, runner, board) for running tickets from an
 
 ## Folders
 - `bin/landfall`: the short command on PATH: `landfall map|hub|service` runs `sbmap.py`, `sbhub.py`, `sbhub_service.sh`.
-- `skills/sb/scripts/`: the Python tools: `sbmap.py` (maps and tickets), `sbqueue.py`, `sbhub.py` + `hub_*.py` (the hub core).
+- `skills/sb/scripts/`: the Python tools: `sbmap.py` (maps and tickets), `sbqueue.py`, `sbhub.py` + `hub_*.py` (the hub core). The queue's loop is `hub_supervisor.py` and its parts, each calling only those before it: `hub_sup_base`, `_accounts`, `_landing`, `_mending`, `_bundles`, `_reviews`, `_starts`.
 - `skills/sb/hub/packages/`: pnpm workspace: `contract` (zod schemas, shared types), `server`, `web` (board page, Playwright e2e).
 - `skills/sb/{verbs,reference,templates,hooks}/`: slash-verb prompts, docs (`reference/contract.md`, `hub.md`, the index of `hub/`), `guard_git.py`.
 - `tests/`: unittest, one `test_*.py` per area; `fixtures/` holds the tracked contract fixtures. `tools/layout.py` makes the map below.
@@ -12,18 +12,21 @@ Skills, hooks and a local hub (queue, runner, board) for running tickets from an
 
 ## Big scripts (over 700 lines): section name first-last line
 Refresh with `python3 tools/layout.py`; `tests/test_agents_page.py` fails when a name here is gone.
-- hub_agents.py: AgentDriver 166-241, ClaudeDriver 242-381, AgyDriver 382-501, the counter-review 576-839
-- hub_cli.py: cmd_queue 501-631, run_ticket 887-957, main 1075-1176, main.add 1087-1176
-- hub_editors.py: main 363-506, _turn 714-785, the copies follow main 849-961, Copies 877-961
-- hub_git.py: tickets side by side 48-507, the hourly tidy of 508-875, a merge up that 975-1131, the hub's own installed 1132-1298
-- hub_rebuild.py: a landed change to 21-679, Rebuild 186-492, SwitchWatch 528-679, every stop of the 680-741
-- hub_run.py: the review plays the 176-630, one ticket from its 631-1893, TicketRun 651-1893, TicketRun.start 748-876
-- hub_state.py: a stuck queue worker 396-3315, Hub 540-3280, Hub.__init__ 541-638, Hub.ticket_action 2806-2915
-- hub_supervisor.py: Supervisor 152-3465, Supervisor._apply 1461-1577, Supervisor._start_pass 2938-3171, Supervisor._set_waits 3222-3328
-- hub_unity.py: the owner working in 540-716, the Unity kind 717-1621, UnityKind 728-1621, UnityKind.land_bundle 1025-1214
-- hub_usage.py: pacing 85-869, session_usage 488-622
-- sbmap.py: read commands 651-1226, write commands 1393-2081, migration 2392-2994, is a ticket ready 2995-3417
-- sbqueue.py: only a ready ticket 102-245, stack layers 246-520, bundles 521-1228, review_section 683-791
+- hub_agents.py: AgentDriver 175-251, ClaudeDriver 252-393, AgyDriver 394-526, the counter-review 600-905
+- hub_cli.py: review_hold 214-350, cmd_queue 807-1003, main 1519-1658, main.add 1531-1658
+- hub_editors.py: main 395-560, a Unity stage held 962-1093, a finished ticket's Play 1094-1427, Rehearsal 1283-1413
+- hub_git.py: tickets side by side 54-398, submodules 399-841, the hourly tidy of 988-1425, a landing that conflicts 1555-1796
+- hub_rebuild.py: a landed change to 22-702, Rebuild 189-515, SwitchWatch 551-702, every stop of the 703-765
+- hub_run.py: a commit is compiled 293-510, small words and files 651-928, one ticket from its 929-2910, TicketRun 985-2910
+- hub_state.py: a stuck queue worker 552-4871, Hub 712-4812, Hub.__init__ 713-848, Hub.ticket_action 3814-3923
+- hub_sup_landing.py: Landing 33-839, Landing._apply 301-451
+- hub_sup_reviews.py: Reviews 49-827, Reviews._start_reviews_locked 371-510, Reviews._review_pick 511-586
+- hub_sup_starts.py: Starts 49-984, Starts._start_pass 337-704, Starts._set_waits 756-905
+- hub_supervisor.py: Supervisor 66-809
+- hub_unity.py: the open scenes closed 40-218, the owner working in 655-967, the Unity kind 968-2349, UnityKind 990-2349
+- hub_usage.py: pacing 85-920, session_usage 525-659, session_usage.four 561-659
+- sbmap.py: read commands 923-1582, write commands 1780-2745, migration 3056-3665, is a ticket ready 3666-4367
+- sbqueue.py: only a ready ticket 134-282, stack layers 454-949, bundles 950-1864, review_section 1147-1296
 
 ## Checks (`.sb/checks`, run in this order)
 - `pnpm --dir skills/sb/hub install --frozen-lockfile`: after any change to a package.json or the lockfile.
@@ -36,6 +39,6 @@ Refresh with `python3 tools/layout.py`; `tests/test_agents_page.py` fails when a
 - A test run changes no tracked file: a recording that differs fails and names the command that saves it, `SB_UPDATE_FIXTURES=1 python3 tests/<file>.py <Class>.<test>` (`tests/recordings.py`; refused inside a hub check). Look at the diff, then stage by name (`git add path`).
 - The shell is zsh: put lists in arrays, not space-separated strings; a glob with no match is an error.
 - Never restart the hub with `launchctl kickstart -k`: its SIGTERM ends the workers. Use `skills/sb/scripts/sbhub_service.sh restart`.
-- Shared files that collide at landing: `sbhub.py`, `guard_git.py`, `hub_supervisor.py`, `README.md`. A ticket that may edit one lists it in its `paths`, so the queue runs it alone on that file.
+- Shared files that collide at landing: `sbhub.py`, `guard_git.py`, `hub_sup_landing.py`, `hub_sup_starts.py`, `README.md`. A ticket that may edit one lists it in its `paths`, so the queue runs it alone on that file.
 - Edit, don't rewrite, the large scripts; the line ranges above drift, so find code by section name with grep.
 - Never `git stash`, checkout/restore, `reset --hard`, switch or rebase in a shared checkout; use a throwaway worktree.

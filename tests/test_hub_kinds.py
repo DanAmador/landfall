@@ -11,7 +11,7 @@ import hub_kinds  # noqa: E402
 import sbhub  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"
-CORE = ("hub_run.py", "hub_supervisor.py")
+CORE = ("hub_run.py", "hub_supervisor.py", *sorted(p.name for p in SCRIPTS.glob("hub_sup_*.py")))
 
 
 def unity_names(path):

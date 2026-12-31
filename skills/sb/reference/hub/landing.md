@@ -77,7 +77,7 @@ settles its conflict at its own recheck. Tests: `test_hub_worktrees.py` `Conflic
 
 ### Project kinds
 
-The run (`hub_run.py`) and the queue's loop (`hub_supervisor.py`) never name a tool. Whatever a repo's own tool needs,
+The run (`hub_run.py`) and the queue's loop (`hub_supervisor.py` and its `hub_sup_*.py` parts) never name a tool. Whatever a repo's own tool needs,
 such as the Unity Editor, they ask the repo's **kind** (ticket 238). `hub_kinds.py` holds the questions (`ProjectKind`)
 and `PlainKind`, which answers "nothing to do" to each one. `Kinds.of(repo)` is the one place that picks a repo's kind:
 the first registered kind whose `owns(repo)` is true, else plain. The Unity kind is `hub_unity.UnityKind`; it owns a

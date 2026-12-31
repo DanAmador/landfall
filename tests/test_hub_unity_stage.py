@@ -20,7 +20,8 @@ import hub_git
 import hub_http
 import hub_kinds
 import hub_run
-import hub_supervisor
+import hub_sup_landing
+import hub_sup_mending
 import hub_undo
 import hub_unity
 import sbhub
@@ -806,7 +807,7 @@ class UndoStageTest(SupCase):
             self.sup._resume_checks()  # not yet: a tick a second later does not read again
             self.assertEqual(judged, [])
             for _ in range(2):
-                self.clock.t += hub_supervisor.UNREAD_EVERY
+                self.clock.t += hub_sup_landing.UNREAD_EVERY
                 self.sup._resume_checks()
         self.assertEqual(judged, [row])
         self.assertEqual(self.undone, [])
@@ -828,13 +829,13 @@ class UndoStageTest(SupCase):
         self.sup._end("game/m#1", "failed", note="no verdict")
         self.sup._left_landings()
         self.assertIn(self.lock, self.locks())  # its own end may still be letting go
-        self.clock.t += hub_supervisor.LEFT_LANDING
+        self.clock.t += hub_sup_mending.LEFT_LANDING
         self.sup._left_landings()
         self.assertEqual((self.item()["state"], len(self.undone), self.locks()), ("failed", 1, {}))
 
     def test_a_landing_at_work_keeps_its_lock_however_long_it_takes(self):
         self.staged()
-        self.clock.t += 10 * hub_supervisor.LEFT_LANDING
+        self.clock.t += 10 * hub_sup_mending.LEFT_LANDING
         self.sup._left_landings()
         self.assertEqual(self.undone, [])
         self.assertIn(self.lock, self.locks())
@@ -853,12 +854,12 @@ class UndoStageTest(SupCase):
 
     def test_a_restarted_hub_adopts_an_integrator_still_running_and_backs_out_one_that_died(self):
         me = os.getpid()
-        self.assertTrue(hub_supervisor.stage_still_runs({"pid": me, "pid_start": hub_agents._proc_start(me)}))
+        self.assertTrue(hub_sup_mending.stage_still_runs({"pid": me, "pid_start": hub_agents._proc_start(me)}))
         gone = subprocess.Popen([sys.executable, "-c", "pass"])
         gone.wait()
-        self.assertFalse(hub_supervisor.stage_still_runs({"pid": gone.pid, "pid_start": "Mon Nov 16 10:05:45 2026"}))
-        self.assertFalse(hub_supervisor.stage_still_runs({"pid": me, "pid_start": "Mon Nov 16 10:05:45 2026"}))
-        self.assertFalse(hub_supervisor.stage_still_runs({}))
+        self.assertFalse(hub_sup_mending.stage_still_runs({"pid": gone.pid, "pid_start": "Mon Nov 16 10:05:45 2026"}))
+        self.assertFalse(hub_sup_mending.stage_still_runs({"pid": me, "pid_start": "Mon Nov 16 10:05:45 2026"}))
+        self.assertFalse(hub_sup_mending.stage_still_runs({}))
 
 
 class StageGitTest(unittest.TestCase):

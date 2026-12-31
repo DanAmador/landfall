@@ -153,6 +153,13 @@ import hub_run
 import hub_undo
 import hub_rebuild
 import hub_supervisor
+import hub_sup_base
+import hub_sup_accounts
+import hub_sup_landing
+import hub_sup_mending
+import hub_sup_bundles
+import hub_sup_reviews
+import hub_sup_starts
 import hub_providers
 import hub_project
 import hub_http
@@ -163,7 +170,9 @@ import hub_cli
 # reads X from the module that owns it, and setting `sbhub.X` (a test that swaps a function or a limit) sets it in
 # every module that holds that name, so the code that runs sees the swap. Deleting it (what mock.patch does when
 # it ends) puts back the value it had before the last swap, so swaps of one name nest.
-MODULES = (hub_state, hub_base, hub_usage, hub_bwrap, hub_relay, hub_devices, hub_agents, hub_git, hub_kinds, hub_unity, hub_run, hub_undo, hub_rebuild, hub_supervisor, hub_providers, hub_project, hub_http, hub_cli)
+MODULES = (hub_state, hub_base, hub_usage, hub_bwrap, hub_relay, hub_devices, hub_agents, hub_git, hub_kinds, hub_unity, hub_run, hub_undo, hub_rebuild, hub_supervisor,
+           hub_sup_base, hub_sup_accounts, hub_sup_landing, hub_sup_mending, hub_sup_bundles, hub_sup_reviews, hub_sup_starts,
+           hub_providers, hub_project, hub_http, hub_cli)
 _SWAPPED = {}  # (module name, attribute) -> the values it had before each swap, oldest first
 
 

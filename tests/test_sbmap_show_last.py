@@ -65,7 +65,8 @@ class ShowLast(VaultCase):
         self.assertNotIn("## Comments", self.show("--last"))
 
     def test_each_opening_is_one_the_hub_writes(self):
-        written = "".join((SCRIPTS / f).read_text(encoding="utf-8") for f in ("hub_run.py", "hub_supervisor.py"))
+        written = "".join((SCRIPTS / f).read_text(encoding="utf-8") for f in
+                          ("hub_run.py", "hub_supervisor.py", *(p.name for p in SCRIPTS.glob("hub_sup_*.py"))))
         for opening in set(sbmap.FAILURE_COMMENTS) - {sbmap.OLD_REVIEW}:  # no hub writes the old one now
             self.assertIn('"' + opening, written)
 

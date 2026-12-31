@@ -21,7 +21,8 @@ if TYPE_CHECKING:
     from hub_base import CheckRecord
     from hub_run import Landing, RunResult, TicketRun
     from hub_state import Hub
-    from hub_supervisor import BundleStep, Supervisor
+    from hub_sup_bundles import BundleStep
+    from hub_supervisor import Supervisor
 
 RunFn = Callable[..., subprocess.CompletedProcess[Any]]
 SceneSetup = tuple[str, bool, bool]  # (path, loaded, active)

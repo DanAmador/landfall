@@ -1005,6 +1005,7 @@ class HeldBuildsTest(unittest.TestCase):
         self.sup._start_fix.assert_called_once()
         self.assertEqual(self.sup._start_fix.call_args[0][0], self.repo)
         self.builds[self.repo]["fix"] = {"key": "job:fix", "ended": False}
+        self.items.append({"key": "job:fix", "state": "running"})
         self.builds[self.repo]["held"].update(head="0" * 40, files=["base/Other.cs"])  # a second break meanwhile
         self.sup.runner.check_main.return_value = False
         self.sup._held_builds()
