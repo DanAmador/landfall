@@ -1110,6 +1110,7 @@ class AfterLandingDecisionTest(unittest.TestCase):
                                          _data={"queue": self.queue, "locks": {}}, unlock=mock.Mock())
         self.runner = object.__new__(hub_run.TicketRun)
         self.runner.hub, self.runner.backed_out = self.hub, mock.Mock()
+        self.runner.undoing = None
         self.runner.kinds = types.SimpleNamespace(of=lambda repo: types.SimpleNamespace(lock=lambda r: "unity:r"),
                                                   lockless=lambda cmds: False)
         self.answers = []
