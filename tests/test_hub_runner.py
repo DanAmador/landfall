@@ -282,7 +282,7 @@ def git_reads_once(real):
 def commit_stamp_fast(m, commit, root, paths, real=sbmap_mod.commit_stamp):
     """sbmap.commit_stamp in three git starts, not six and a `gh` (ticket 312): `log` gives the sha, its parents and
     its first-parent files, `for-each-ref --contains` whether the checked-out branch holds it. A commit git cannot
-    read goes to sbmap's own, for its error; `gh` runs only where it is on PATH (never in these tests).
+    read goes to sbmap's own, for its error. No `gh`, installed or not: these repos have no PR.
     test_harness_cost compares the two on a real repo."""
     if not root:
         notes = re.search(r"^- Repo: `([^`]+)`", m.body, re.M)
@@ -316,8 +316,6 @@ def commit_stamp_fast(m, commit, root, paths, real=sbmap_mod.commit_stamp):
              "pr": ""}
     if auto and not stamp["paths"]:
         del stamp["paths"]
-    if shutil.which("gh"):
-        stamp["pr"] = real(m, sha, root, [])["pr"]
     return stamp
 
 
