@@ -245,10 +245,10 @@ def main(argv: Sequence[str]) -> int:
             found["compile"] = {"code": code, "output": out[-TAIL:].strip()}
             say("it did not compile (exit {})".format(code))
             return 3
+        found["compiled"] = hub_run.compile_passed(spec["compiles"], found["commit"])
         if not spec["device"]:
             found["metas"] = commit_metas(spec)
             found["commit"] = hub_git._git(repo, "rev-parse", "HEAD")
-        found["compiled"] = found["commit"] in hub_run.clean_compiles(spec["compiles"])
         keep()
         before = {} if spec["device"] else changes(repo)
         play(spec, found)

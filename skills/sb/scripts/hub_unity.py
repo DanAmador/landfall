@@ -810,7 +810,7 @@ def hub_found(found: Mapping[str, Any]) -> str:
         lines += ["It compiled the work, and that failed (exit {}). Start from this, then compile again:".format(broken["code"]),
                   "", "~~~~", broken["output"] or "(nothing)", "~~~~"]
     elif found.get("compiled"):
-        lines.append("It compiled `{}` clean, so skip step 1's compile until you commit something.".format(found["commit"][:12]))
+        lines.append("It compiled `{}` with no errors, so skip step 1's compile until you commit something.".format(found["commit"][:12]))
     if found.get("error"):
         lines += ["", "It stopped on: " + found["error"]]
     if found.get("passed"):

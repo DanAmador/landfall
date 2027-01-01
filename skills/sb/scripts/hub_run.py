@@ -301,6 +301,9 @@ COMPILES_KEPT = 20
 CODE_FILE = re.compile(r"\.(?:cs|asmdef|asmref|rsp|dll)$|^Packages/")
 
 
+NOT_COMMITTED = "code not committed: "  # a compile that passed beside someone's unsaved work: not kept for the commit
+
+
 def compiles_file(folder: str | Path, num: int | str) -> Path:
     """Where `sbhub.py compiled` keeps a stage's compiles: the run folder's <num>-compiles.jsonl."""
     return Path(folder) / "{}-compiles.jsonl".format(int(num))
@@ -339,7 +342,7 @@ def record_compile(path: str | Path, cmd: Sequence[str], cwd: str | Path | None 
     after = head()
     why = ("it exited {}".format(r.returncode) if r.returncode else "it said: " + said if said else
            "the commit changed while it compiled" if after != before else
-           "code not committed: " + ", ".join(uncommitted[:5]) if uncommitted else "")
+           NOT_COMMITTED + ", ".join(uncommitted[:5]) if uncommitted else "")
     line = {"sha": before, "clean": not why, "code": r.returncode, "cmd": shlex.join(cmd), "at": time.time(),
             "why": why}
     try:
@@ -371,6 +374,13 @@ def clean_compiles(path: str | Path) -> list[str]:
     """The commits `path` (record_compile's) says compiled clean: the newest compile of a commit is the one that counts."""
     newest = {str(c.get("sha") or ""): bool(c.get("clean")) for c in read_compiles(path)}
     return [sha for sha, clean in newest.items() if sha and clean]
+
+
+def compile_passed(path: str | Path, sha: str) -> bool:
+    """Whether the newest compile of commit `sha` passed, someone's unsaved code in the main folder or not. With such
+    code it is not in clean_compiles: the work may be played, and the hub compiles again after the stage."""
+    last = next((c for c in reversed(read_compiles(path)) if c.get("sha") == sha), None)
+    return bool(last) and (bool(last.get("clean")) or last.get("code") == 0 and str(last.get("why")).startswith(NOT_COMMITTED))
 
 
 def checklist_path(run_folder: str | Path, now: float) -> Path:

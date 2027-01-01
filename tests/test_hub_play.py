@@ -91,6 +91,26 @@ class HubPlaysTest(Turns):
         self.assertEqual([s["kind"] for s in item["sessions"] if s["kind"] == "integrator"], [])
         self.assertIn("hub play ended", [e["step"] for e in hub_events.read(self.hub.home, "repo/one#1")])
 
+    def test_the_owners_unsaved_work_in_the_main_folder_asks_for_no_agent(self):  # sk4te/play-notes#2632
+        mat = self.repo / "Packages" / "x" / "stone.mat"
+        mat.parent.mkdir(parents=True)
+        mat.write_text("a\n")
+        git(self.repo, "add", "Packages")
+        git(self.repo, "commit", "-q", "-m", "a material")
+        mat.write_text("the owner's edit\n")
+        item = self.lands(check(1))
+        self.assertEqual((self.stages(), self.turns()), ([], ["compile", "play go"]))
+        self.assertEqual(item["played"]["by"], "hub")
+        self.assertEqual(len(self.compiles()), 1)  # that compile is not kept for the commit: the hub's own runs after it
+        self.assertEqual(mat.read_text(), "the owner's edit\n")
+
+    def test_a_compile_that_judged_nothing_is_an_agents(self):
+        compile_ = self.repo / "tools" / "compile"
+        compile_.write_text(COMPILE.replace("echo clean", "echo 'NOT JUDGED: the Editor was busy'"))
+        git(self.repo, "commit", "-qam", "busy")
+        self.lands(check(1))
+        self.assertEqual(len(self.stages()), 1)
+
     def test_an_agent_gets_only_what_failed_with_what_it_printed(self):
         item = self.lands(check(1), check(2, "`tools/play fail`", "PASS-C", covers=""))
         [stage] = self.stages()
