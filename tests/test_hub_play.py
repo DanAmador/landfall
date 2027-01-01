@@ -21,6 +21,7 @@ echo clean
 """
 PLAY = """#!/bin/sh
 echo "play $*" >> "$(git rev-parse --git-dir)/turns"
+for a in "$@"; do case "$a" in "capture game_view"*) [ "$1" = blind ] || { mkdir -p Logs; echo png > "${a##* }"; };; esac; done
 case "$1" in fail) echo "BAD 3 m"; exit 0;; away) echo "no Editor"; exit 2;;
   bake) echo new > baked.txt;; /*) cat "$1"; exit 0;; esac
 echo "$1 PASS-A 2.5 m"; echo "PASS-B"
@@ -47,7 +48,7 @@ class Turns(stage_tests.UnityStageTest):
         for name, text in (("compile", COMPILE), ("play", PLAY)):
             (self.repo / "tools" / name).write_text(text)
             (self.repo / "tools" / name).chmod(0o755)
-        (self.repo / ".gitignore").write_text("broken.flag\n")
+        (self.repo / ".gitignore").write_text("broken.flag\nLogs/\n")
         git(self.repo, "add", "tools", ".gitignore")
         git(self.repo, "commit", "-q", "-m", "tools")
         self.sb("set", "repo/one", "001", "done_when=1. In Play: it jumps.", "--no-sync")
@@ -103,6 +104,25 @@ class HubPlaysTest(Turns):
         self.assertEqual(item["played"]["by"], "hub")
         self.assertEqual(len(self.compiles()), 1)  # that compile is not kept for the commit: the hub's own runs after it
         self.assertEqual(mat.read_text(), "the owner's edit\n")
+
+    def test_a_picture_a_check_takes_is_kept_for_the_review_and_needs_no_agent(self):
+        shot = "`tools/play {} --command 'capture game_view --output-path Logs/menu.png'`"
+        (self.repo / "Logs").mkdir()
+        (self.repo / "Logs" / "old.png").write_text("last week's")
+        os.utime(self.repo / "Logs" / "old.png", (1, 1))
+        item = self.lands(check(1, shot.format("go")) + "\n   - **Probe**: see `Logs/old.png`")
+        self.assertEqual((self.stages(), item["played"]["by"]), ([], "hub"))
+        kept = self.folder() / "1-media" / "menu.png"
+        self.assertEqual(kept.read_text(), "png\n")
+        self.assertFalse((self.folder() / "1-media" / "old.png").exists())  # this run did not take it
+        self.assertIn("- {}".format(kept), (self.folder() / "1-integrate.md").read_text())
+        self.assertIn("nobody has looked at them, so open each", (self.folder() / "1.md").read_text())  # what the review reads
+
+    def test_a_picture_that_was_not_saved_fails_its_check(self):
+        self.lands(check(1, "`tools/play blind --command 'capture game_view --output-path Logs/menu.png'`"))
+        self.assertEqual(len(self.stages()), 1)
+        brief = [l["brief"] for l in self.launched if l["brief"].startswith("# Bring ")][0]
+        self.assertIn("it saved no picture as menu.png", brief)
 
     def test_a_compile_that_judged_nothing_is_an_agents(self):
         compile_ = self.repo / "tools" / "compile"
@@ -313,6 +333,36 @@ class ReadTest(unittest.TestCase):
         self.assertFalse(says("PASS-12 3 m\n  FAIL B 9 m"))
         self.assertTrue(says("hits: 0 FAIL", "0 FAIL"))
         self.assertTrue(says("ok   A. 3", "ok   A."))
+
+    def test_what_a_probe_returned_is_json_with_its_line_breaks_written_out(self):  # sk4te/play-notes#2651
+        def says(out):
+            return hub_editors.prints_in_output(out, ["tools/play"], '51 "all" OK')
+        self.assertTrue(says('{"result": "a 3 m\\n51 \\"all\\" OK"}'))
+        self.assertFalse(says('{"result": "51 \\"all\\" OK\\nFAIL b 9 m"}'))  # the line break hid this one too
+
+    def test_words_behind_the_text_it_prints_are_no_second_text(self):  # sk4te/play-notes#2633, #2642, #2645
+        def prints(said):
+            return hub_editors.prints_of("1. A\n   - **Command**: `tools/play go`\n   - **Prints**: {}\n   - **Covers**: 1".format(said))
+        for said in ("`REST OK`", "`REST OK` when all three hold, `REST FAIL` otherwise", "`REST OK` (then the numbers)",
+                     "`REST OK`, and `FAIL: why` when one is out"):
+            self.assertEqual(prints(said), "REST OK", said)
+        for said in ("`A` or `B`", "`A`, then `B`", "`A` and the picture shows a rope", "`A` and the rope holds", "`A`, judged by eye", "`FAIL` when wrong",
+                     "0 failures", "`A`; `B` too"):
+            self.assertEqual(prints(said), "", said)
+
+    def test_a_picture_of_the_game_may_be_taken_here_and_nothing_else_written(self):
+        shot = "capture game_view --source camera --width 1920 --height 1080 --output-path /tmp/2641-menu.png"
+        go = "`tools/play go --command '{}'`"
+        self.assertEqual(self.plain(check(1, go.format(shot))), [["tools/play", "go", "--command", shot]])
+        self.assertEqual(self.plain(check(1, go.format(shot)), here=False), [None])  # the picture would stay there
+        for bad in ("capture game_view --output-path /tmp/../Users/x.png", "capture game_view --output-path Assets/x.png",
+                    "capture game_view --output-path /tmp/x.cs", "capture game_view --output-path /tmp/a.png --exec y", "capture scene_view"):
+            self.assertEqual(self.plain(check(1, go.format(bad))), [None], bad)
+
+    def test_only_the_run_folders_files_travel_with_a_stages_command(self):  # sk4te/play-notes#2646
+        args = ["tools/play", str(self.probe), str(self.repo / "tools" / "play"), "/etc/hosts"]
+        self.assertEqual(list(hub_editors.probes_of(args, str(self.runs))), ["1"])
+        self.assertEqual(hub_editors.probes_of(args, ""), {})
 
     def test_a_worker_who_says_more_than_numbers_covers_nothing(self):
         for said in ("1, 2 (3 is by eye)", "1, not 2", "1 (at least 8 of 10 tries)"):

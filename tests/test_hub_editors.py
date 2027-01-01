@@ -18,6 +18,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills" / "sb" / "scripts"))
+import hub_http
 import hub_devices  # noqa: E402
 import hub_editors  # noqa: E402
 import hub_git  # noqa: E402
@@ -1477,14 +1478,18 @@ class FirstThereTest(LandingCase):
         self.assertEqual(self.played()[3][0], sh("git", "log", "--format=%H", "-1", self.played()[4][0], cwd=self.repo))
         self.assertIn("No check is left to play", self.handed())
 
-    def test_a_check_that_fails_there_on_main_too_is_played_on_the_mac(self):
+    def test_a_check_that_fails_there_on_main_too_goes_back_once_and_is_then_played_on_the_mac(self):
         never = check(2, "The gamepad joins", NEVER)
         self.report(check(1, "It lands", LANDS), never)
         _, handed = self.lands()
-        self.assertEqual([c for _, c in self.played()], [LANDS, NEVER, NEVER])
+        self.assertEqual([c for _, c in self.played()], [LANDS, NEVER, NEVER] * 2)  # the second try is other work
         self.assertEqual(self.played()[2][0], self.start)
+        self.assertEqual(self.items()["repo/one#1"]["tries"], 1)
+        again = [l["brief"] for l in self.workers() if not l["brief"].startswith("# Bring ")][1]
+        for words in ("a Play check of yours fails, played on laptop: 2. The gamepad joins", "no gamepad here", "Mend the script or the work"):
+            self.assertIn(words, again)
+        self.assertNotIn("works on main fails", again)
         self.assertTrue(handed.endswith("\n\n" + never), handed)
-        self.assertEqual(self.items()["repo/one#1"]["tries"], 0)  # not sent back
 
     def test_the_mac_plays_all_of_it_when_that_computer_is_off(self):
         lands = check(1, "It lands", LANDS)
@@ -1505,8 +1510,18 @@ class FirstThereTest(LandingCase):
         lands = check(1, "It lands", LANDS)
         self.report(lands)
         self.reach([sys.executable, "-c", "import sys; sys.exit(255)"])
-        self.mac_plays_all(lands)
+        with mock.patch.object(hub_http, "notify") as told:
+            self.mac_plays_all(lands)
         self.assertEqual(self.played(), [])
+        row = self.hub.state()["agents"]["editor-away:laptop"]  # the owner can see it, and was told once
+        self.assertEqual(row["state"], "needs you")
+        self.assertEqual([c.args[1] for c in told.call_args_list if "laptop" in c.args[1]], [row["note"]])
+        there = mock.Mock(answered=set(), silent={})
+        self.sup.runner._away(there, [])  # another project's landing, with no such computer
+        self.assertIn("editor-away:laptop", self.hub.state()["agents"])
+        there.answered = {"laptop"}
+        self.sup.runner._away(there, ["laptop"])
+        self.assertNotIn("editor-away:laptop", self.hub.state()["agents"])
 
     def test_the_mac_plays_all_of_it_when_main_changed_a_file_the_ticket_changes(self):
         lands = check(1, "It lands", LANDS)

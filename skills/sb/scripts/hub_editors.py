@@ -726,7 +726,7 @@ def _transport(machine: dict[str, Any], repo: str, commit: str, folder: str | No
             return result
         except (EOFError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
             raise RuntimeError("it took longer than {:g} s and was stopped".format(timeout) if late.is_set()
-                               else f"editor connection failed: {exc}") from exc
+                               else f"{UNREACHED}: {exc}") from exc
         finally:
             timer.cancel()
             if p.poll() is None:
@@ -735,6 +735,7 @@ def _transport(machine: dict[str, Any], repo: str, commit: str, folder: str | No
 
 
 REMOTE_HOLDER = "sb-hub elsewhere "
+UNREACHED = "editor connection failed"  # how _transport's error begins when the other computer did not answer
 
 
 def _reservation(home: str | os.PathLike[str], key: str) -> Path:
@@ -1033,8 +1034,10 @@ def release_stage(home: str | os.PathLike[str], name: str, repo: str | os.PathLi
 
 def run_stage_command(home: str | os.PathLike[str], name: str, repo: str | os.PathLike[str], commit: str,
                       args: Sequence[str], *, by: str, hub: Any = None, port: int | None = None,
-                      timeout: float = 300, idle_timeout: float = 300, sync_timeout: float = 600) -> dict[str, Any]:
-    """Run one project-relative command on `name` under the stage's already-held `<tool.lock>@<name>` turn.
+                      timeout: float = 300, idle_timeout: float = 300, sync_timeout: float = 600,
+                      probes: dict[str, list[str]] | None = None) -> dict[str, Any]:
+    """Run one project-relative command on `name` under the stage's already-held `<tool.lock>@<name>` turn; `probes`
+    travel along (probes_of).
     Syncs `name`'s copy to `commit` if HEAD moved (e.g. after an integrator commit)."""
     seen: dict[str, Any] = {}
     try:
@@ -1051,7 +1054,7 @@ def run_stage_command(home: str | os.PathLike[str], name: str, repo: str | os.Pa
             try:
                 result = _transport(machine, repo_path, sha, folder, {
                     "settings": settings, "timeout": timeout, "idle_timeout": idle_timeout,
-                    "args": list(args), "pictures": [], "stage": True},
+                    "args": list(args), "pictures": [], "stage": True, "probes": probes or {}},
                     timeout=sync_timeout + 4 * timeout + idle_timeout, seen=seen)
                 hub_devices.set_editor(home, name, repo_path, result["folder"])
                 _learned(home, name, repo_path, seen, result["commit"], None)
@@ -1165,6 +1168,20 @@ def command_of(check: str) -> str:
     return _field(check, "Command") or (re.sub(r"\\\n\s*", " ", block[2]).strip() if block else "")
 
 
+def prints_of(check: str) -> str:
+    """The text a check's output holds when it works: its **Prints**, alone in code marks or with words behind it that
+    say when it is printed and what a failure prints instead (`OK` when both hold, `OK FAIL` otherwise). A second text
+    that names no failure, or a look by eye, leaves open what "works" is: ""."""
+    said = _field(check, "Prints")
+    line = re.search(LABEL + r"Prints(?::\*\*|\*\*:?)[ \t]*`([^`]+)`(.*)$", check, re.M | re.I)
+    if said or not line or "FAIL" in line[1]:
+        return said
+    others, words = re.findall(r"`([^`]*)`", line[2]), re.sub(r"`[^`]*`", "", line[2])
+    joined = not others and re.match(r"\s*,?\s*(?:or|and|then|plus|/|\+)(?:\s|$)", words)
+    unclear = joined or re.search(r"\b(?:eye|look|looks|judge[sd]?|pictures?)\b", words, re.I)
+    return "" if unclear or any("FAIL" not in o for o in others) else line[1].strip()
+
+
 def title_of(check: str) -> str:
     return check.splitlines()[0].strip("#* ")
 
@@ -1221,7 +1238,7 @@ def plain_args(command: str, folder: str = "") -> list[str] | None:
     except ValueError:
         return None
     for a in args:
-        if a.startswith("/") and inside(a, folder):
+        if a.startswith("/") and inside(a, folder) or SHOT.fullmatch(a):
             continue
         value = a.split("=", 1)[1] if re.match(r"--?[\w-]+=", a) else a
         if value.startswith(("/", "~")) or re.match(r"-\w[/~]", a) or ".." in value.split("/") or re.search(r"(?<![\w.])/(?:Users|home|tmp|private|var)/", a):
@@ -1231,10 +1248,12 @@ def plain_args(command: str, folder: str = "") -> list[str] | None:
 
 def prints_in_output(output: str, args: Sequence[str], expected: str) -> bool:
     """The expected text must come from the command, not the echoed probe, and as a word of its own: PASS-12 is not in
-    PASS-12B. A line that starts with FAIL says it did not work, whatever stands beside it."""
+    PASS-12B. A line that starts with FAIL says it did not work, whatever stands beside it. Unity's answers are JSON, so
+    a line break in what a probe returned is the two characters `\\n` (sk4te/play-notes#2651: "...\\n2651 OK")."""
     for arg in args:
         if expected in arg:
             output = output.replace(arg, "")
+    output = output.replace("\\n", "\n").replace('\\"', '"')
     whole = (r"(?<![\w-])" if expected[0].isalnum() else "") + re.escape(expected) + (r"(?![\w-])" if expected[-1].isalnum() else "")
     return re.search(whole, output) is not None and ("FAIL" in expected or not re.search(r"^\W*FAIL", output, re.M))
 
@@ -1252,8 +1271,27 @@ READS = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*_checks?")  # a project's own `unit
 WAITS = ("--condition", "--timeout")  # what `job wait` may be given to only wait: its `--on-met` acts, `--async` returns at once
 
 
+# a picture of the Game view, saved where nothing of the project is: what follows `capture` in a Play session
+SHOT = re.compile(r"capture game_view(?: --(?:source (?:camera|game_view|screen)|(?:width|height) \d{2,4}|output-path "
+                  r"(?:/tmp|Logs)/[\w.-]+\.(?:png|jpg)))*")
+
+
+def shots_of(args: Sequence[str]) -> list[str]:
+    """The pictures a command's own `capture game_view`s save, as it names them."""
+    return [p for a in args if SHOT.fullmatch(a) for p in re.findall(r"--output-path (\S+)", a)]
+
+
+def pictures_in(check: str, folder: str = "") -> list[str]:
+    """Every picture or clip a check names by a path: under /tmp, the project's Logs, or the ticket's run folder."""
+    inside_it = re.escape(folder.rstrip("/")) + "/|" if folder else ""
+    return list(dict.fromkeys(re.findall(r"(?<![\w/.])((?:" + inside_it + r"/tmp/|Logs/)[\w./-]+\.(?:png|jpe?g|gif|webp|mp4|webm))\b", check)))
+
+
 def only_looks(command: str) -> bool:
-    """Whether a Unity command inside a Play session does nothing but look, or wait for a moment in the game."""
+    """Whether a Unity command inside a Play session does nothing but look, take a picture, or wait for a moment in the
+    game."""
+    if SHOT.fullmatch(command):
+        return True
     words = command.split()
     if words[:2] == ["job", "wait"]:
         return all(w in WAITS for w in words[2:] if w.startswith("-"))
@@ -1279,7 +1317,7 @@ def playable(repo: str, commit: str, check: str, stays_here: Sequence[str], fold
     run folder, whose probes travel along. `command`: what it runs when it only names another check's run."""
     if not here and stays_on_mac(check, stays_here):
         return None
-    prints, args = _field(check, "Prints"), plain_args(command_of(check) if command is None else command, folder)
+    prints, args = prints_of(check), plain_args(command_of(check) if command is None else command, folder)
     if not prints or not args:
         return None
     args[0] = args[0].removeprefix("./")
@@ -1287,7 +1325,7 @@ def playable(repo: str, commit: str, check: str, stays_here: Sequence[str], fold
         return None
     if args[0] == PLAYER and hub_git._git(repo, "cat-file", "-t", "{}:{}".format(commit, args[0])) != "blob":
         return None
-    if not here and folder and any(names_this_mac(a) for a in args if a.startswith("/")):
+    if not here and (shots_of(args) or folder and any(names_this_mac(a) for a in args if a.startswith("/"))):
         return None
     return Check(check, args, prints, min(1200.0, 180 + 90 * minutes_of(check)))
 
@@ -1322,10 +1360,11 @@ def plain_checks(repo: str, commit: str, text: str, stays_here: Sequence[str], f
     return [(chunk, c and c._replace(timeout=longest[tuple(c.args)])) for chunk, c in out]
 
 
-def probes_of(args: Sequence[str]) -> dict[str, list[str]]:
-    """The run folder's files among `args`, as run_elsewhere sends them: {position: [name, content, ""]}."""
+def probes_of(args: Sequence[str], folder: str | None = None) -> dict[str, list[str]]:
+    """The run folder's files among `args`, as run_elsewhere sends them: {position: [name, content, ""]}. `folder`: only
+    files really in it, for a command nobody read yet (playable has, where it is not given)."""
     return {str(i): [Path(a).name, base64.b64encode(Path(a).read_bytes()).decode("ascii"), ""]
-            for i, a in enumerate(args) if i and a.startswith("/")}
+            for i, a in enumerate(args) if i and a.startswith("/") and (folder is None or inside(a, folder))}
 
 
 class Rehearsal:
@@ -1336,6 +1375,8 @@ class Rehearsal:
     def __init__(self, home: str | os.PathLike[str], repo: str | os.PathLike[str], file: Path, by: str, port: int | None) -> None:
         self.home, self.repo, self.file, self.by, self.port = home, os.path.realpath(str(repo)), file, by, port
         self.seen: dict[str, Any] = {}
+        self.silent: dict[str, str] = {}  # device -> what was said instead of an answer, at the last play
+        self.answered: set[str] = set()
 
     def devices(self) -> list[str]:
         """The computers with an editor for this project that are switched on."""
@@ -1352,7 +1393,8 @@ class Rehearsal:
             base = hub_git._git(tree, "merge-base", "HEAD", hub_git._git(self.repo, "rev-parse", "HEAD"))
             patch = self._patch(base, head)
             if not self.seen or head not in self.seen["as"] and (not patch or patch != self.seen["patch"]):
-                self.seen = {"commit": head, "base": base, "patch": patch, "as": [], "found": {}}
+                self.seen = {"commit": head, "base": base, "patch": patch, "as": [], "found": {},
+                             **({"sent_back": True} if self.seen.get("sent_back") else {})}
         if head not in self.seen["as"]:
             self.seen["as"].append(head)
             self._save()
@@ -1387,11 +1429,14 @@ class Rehearsal:
         return [p for c, p in plain_checks(self.repo, self.seen["commit"], text, stays, str(self.file.parent))
                 if p and c not in self.seen["found"]]
 
-    def play(self, checks: Sequence[Check], devices: Sequence[str], going: Callable[[], object] = lambda: None) -> list[dict[str, Any]]:
+    def play(self, checks: Sequence[Check], devices: Sequence[str], going: Callable[[], object] = lambda: None,
+             writer: bool = False) -> list[dict[str, Any]]:
         """Play `checks` on the ticket's last commit, on the first of `devices` that takes them; one that fails is played
         again there on the main the ticket started from. Returns those that pass on that main, each {check, device,
-        args, ticket, main, secs}: the ticket broke them. One that fails there too is kept as this computer's to
-        play; one that did not play is not kept. `going` is called before each play and may raise."""
+        args, ticket, main, secs}: the ticket broke them. One that fails there too is a check of something new, and
+        mostly its own script is wrong, since nobody has run it before: with `writer` it is returned as well, once in
+        the ticket's life, while mending it costs no turn here. Otherwise it is kept as this computer's to play; one
+        that did not play is not kept. `going` is called before each play and may raise."""
         failed: list[tuple[Check, dict[str, Any]]] = []
         ran: dict[tuple[str, str], dict[str, Any]] = {}  # (commit, command) -> its answer: checks may share one run
         device = ""
@@ -1410,7 +1455,11 @@ class Rehearsal:
                 got = one(name, self.seen["commit"], check, again=bool(device))
                 if got["status"] == "played":
                     device = name
+                    self.answered.add(name)
+                    self.silent.pop(name, None)
                     break
+                if str(got.get("reason") or "").startswith(UNREACHED):
+                    self.silent[name] = str(got["reason"])
             else:
                 break  # off, busy or silent: the rest is this computer's
             if got["works"]:
@@ -1425,11 +1474,14 @@ class Rehearsal:
             main = one(device, self.seen["base"], check, again=True)
             if main["status"] != "played":
                 break
-            if main["works"]:
+            if main["works"] or writer and not self.seen.get("sent_back"):
                 broke.append({"check": check.text, "device": device, "args": check.args, "ticket": got, "main": main, "secs": got["secs"]})
             else:
                 self.seen["found"][check.text] = {"passed": False, "device": device}
                 self._save()
+        if any(not b["main"]["works"] for b in broke):
+            self.seen["sent_back"] = True
+            self._save()
         return broke
 
     def _one(self, name: str, commit: str, check: Check, again: bool) -> dict[str, Any]:
@@ -1462,9 +1514,14 @@ class Rehearsal:
 def broke_text(broke: Sequence[Mapping[str, Any]], commit: str, base: str) -> str:
     """What the writer gets back: each check with its output on the ticket's commit and on main."""
     title = lambda b: title_of(b["check"])
-    lines = ["a Play check that works on main fails with this work, played on {}: {}".format(
-        broke[0]["device"], "; ".join(title(b) for b in broke)),
+    worked, new = [b for b in broke if b["main"]["works"]], [b for b in broke if not b["main"]["works"]]
+    lines = ["; ".join("{}, played on {}: {}".format(what, broke[0]["device"], "; ".join(title(b) for b in those)) for what, those in (
+        ("a Play check that works on main fails with this work", worked), ("a Play check of yours fails", new)) if those),
         "Nothing landed and nothing was played on this computer. Keep each check's numbers as they are unless the ticket changes them."]
+    if new:
+        lines += ["A check that fails on main too is new, and its script has never run before, so read what it printed first: "
+                  "mostly the script is wrong (its player has no gamepad, it starts before the thing it looks for is there, it "
+                  "stands in a wall). Mend the script or the work, whichever is wrong, and keep what the check proves."]
     for b in broke:
         lines += ["", b["check"]]
         for what, sha, got in (("your commit", commit, b["ticket"]), ("main", base, b["main"])):

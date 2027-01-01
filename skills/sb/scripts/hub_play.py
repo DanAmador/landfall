@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import hub_base
 import hub_editors
 import hub_git
 import hub_run
@@ -155,6 +157,26 @@ def compile_once(spec: Mapping[str, Any]) -> tuple[int, str]:
     return code, "".join(said)
 
 
+def keep_pictures(spec: Mapping[str, Any], check: str, since: float) -> list[str]:
+    """The pictures `check` names and its run saved after `since`, copied to the ticket's media folder, where the board
+    shows them and the review that judges the ticket looks at them. Returns their paths there."""
+    media, kept = Path(spec["folder"]) / "{}-media".format(int(spec["num"])), []
+    for name in hub_editors.pictures_in(check, spec["folder"]):
+        file = Path(spec["repo"]) / name  # an absolute name stays as it is
+        try:
+            at = file.stat()
+            if at.st_mtime < since - 1 or not 0 < at.st_size <= hub_base.MEDIA_BYTES:
+                continue
+            media.mkdir(exist_ok=True)
+            if file.parent != media:
+                shutil.copyfile(file, media / file.name)
+        except OSError as e:
+            say("the picture {} was not kept: {}".format(name, e))
+            continue
+        kept.append(str(media / file.name))
+    return kept
+
+
 def play(spec: Mapping[str, Any], found: dict[str, Any]) -> None:
     """Play every check that is plain, the shortest first, into found's passed, failed and left. Checks that share one
     run (`as check 1`) play once. Nothing is played after the Editor stops taking commands, or after a check had to be
@@ -168,7 +190,7 @@ def play(spec: Mapping[str, Any], found: dict[str, Any]) -> None:
     for chunk, c in checks:
         if c:
             lasts[tuple(c.args)] = max(hub_editors.minutes_of(chunk), lasts.get(tuple(c.args), 0.0))
-    ran: dict[tuple[str, ...], tuple[int, str, float]] = {}
+    ran: dict[tuple[str, ...], tuple[int, str, float, float]] = {}
     minutes, dead = 0.0, False
     for chunk, check in sorted(((x, c) for x, c in checks if c), key=lambda x: x[1].timeout):
         args = tuple(check.args)
@@ -178,12 +200,18 @@ def play(spec: Mapping[str, Any], found: dict[str, Any]) -> None:
                 found["left"].append(chunk)
                 continue
             say("playing: " + hub_editors.title_of(chunk))
-            began = time.monotonic()
+            began, since = time.monotonic(), time.time()
             code, out = driven([*spec["prefix"], *check.args], repo, check.timeout)
-            ran[args] = (code, out, round(time.monotonic() - began, 1))
+            ran[args] = (code, out, round(time.monotonic() - began, 1), since)
             print(out.rstrip()[-TAIL:], flush=True)
-        code, out, secs = ran[args]
+        code, out, secs, since = ran[args]
         works = code == 0 and hub_editors.prints_in_output(out, check.args, check.prints)
+        pictures = [] if spec["device"] else keep_pictures(spec, chunk, since)
+        unsaved = {Path(p).name for p in hub_editors.shots_of(check.args)} & {Path(p).name for p in hub_editors.pictures_in(chunk)} \
+            - {Path(p).name for p in pictures}
+        if unsaved and works:
+            works, out = False, "{}\nit saved no picture as {}".format(out.rstrip(), ", ".join(sorted(unsaved)))
+        found["pictures"] += [p for p in pictures if p not in found["pictures"]]
         say("{}: {} (exit {}, {:g} s)".format("works" if works else "does not", hub_editors.title_of(chunk), code, secs))
         dead = dead or code in NOT_DRIVEN or code == TIMED_OUT
         found["passed" if works else "failed"].append(
@@ -221,6 +249,9 @@ def report_text(spec: Mapping[str, Any], found: Mapping[str, Any]) -> str:
     for p in found["passed"]:
         lines += ["### " + hub_editors.title_of(p["check"]), "", "Exit 0 after {:g} s. It printed:".format(p["secs"]), "",
                   "~~~~", p["output"][-1200:] or "(nothing)", "~~~~", ""]
+    if found.get("pictures"):
+        lines += ["## Pictures", "", "The hub saved these and nobody has looked at them yet: the review does.", "",
+                  *("- " + p for p in found["pictures"]), ""]
     if found.get("metas"):
         lines += ["Committed the {} .meta file(s) Unity made.".format(len(found["metas"])), ""]
     return "\n".join([*lines, "VERDICT: works", ""])
@@ -231,7 +262,7 @@ def main(argv: Sequence[str]) -> int:
     spec: dict[str, Any] = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
     repo = spec["repo"]
     signal.signal(signal.SIGTERM, _stopped)
-    found: dict[str, Any] = {"works": False, "passed": [], "failed": [], "left": [], "device": spec["device"]}
+    found: dict[str, Any] = {"works": False, "passed": [], "failed": [], "left": [], "pictures": [], "device": spec["device"]}
 
     def keep() -> None:
         temp = path(spec["folder"], spec["num"]).with_suffix(".tmp")

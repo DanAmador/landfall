@@ -187,7 +187,8 @@ def cmd_editor_run(a: argparse.Namespace, cmd: Sequence[str]) -> int:
         return 2
     commit = a.commit or hub_git._git(repo, "rev-parse", "HEAD")
     res = hub_editors.run_stage_command(
-        _hub_home(), a.device, repo, commit, list(cmd), by=by, port=a.port, timeout=a.timeout)
+        _hub_home(), a.device, repo, commit, list(cmd), by=by, port=a.port, timeout=a.timeout,
+        probes=hub_editors.probes_of(cmd, os.environ.get("SB_HUB_RUN") or ""))
     if res.get("status") != "played":
         print("sbhub editor-run: {}".format(res.get("reason") or "not played"), file=sys.stderr)
         return 75

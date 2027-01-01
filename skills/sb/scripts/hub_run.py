@@ -1972,11 +1972,14 @@ class TicketRun:
                 return "", [], False
             text = self.kinds.of(t["repo"]).play_checks(report)
             left, on = ([], []) if tried else (there.left(text), there.devices())
+            if not tried:
+                self._away(there, on)
             if not left or not on:
                 return "", there.passed(text), False
             known = len(there.passed(text))
             with self.aside(key, "", "its checks passed; its Play checks play on {} first".format(" or ".join(on))):
-                broke = there.play(left, on, going)
+                broke = there.play(left, on, going, writer=self._has_a_try(key))
+            self._away(there, on)
         except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as e:
             print("sb hub queue: {}: not played elsewhere: {}".format(key, e), file=sys.stderr, flush=True)
             return "", [], False
@@ -1988,6 +1991,33 @@ class TicketRun:
             checks.append(c)
             self.hub.event("check run", key=key, outcome="failed", reason=c["cmd"], check=c)
         return hub_editors.broke_text(broke, there.seen["commit"], there.seen["base"]) if broke else "", passed, True
+
+    def _has_a_try(self, key: str) -> bool:
+        """Whether a worker can still be given this ticket back: its first try, and not a chat's own work."""
+        with self.hub._lock:
+            item = next((i for i in self.hub._data["queue"]["items"] if i["key"] == key), {})
+        return bool(item) and not any(item.get(f) for f in ("tries", "finish", "from_chat", "land_n"))
+
+    def _away(self, there: hub_editors.Rehearsal, on: Sequence[str]) -> None:
+        """A computer that should play checks and does not answer is the owner's to see: on 2027-01-01 a laptop was gone
+        for 17 hours, every check took its turn here, and nothing said so. The row goes once it has played again or is
+        switched off in the hub."""
+        row, known_as = "editor-away:", hub_relay.machines(self.hub.home)
+        with self.hub._lock:
+            known = [a for a in self.hub._data["agents"] if a.startswith(row)]
+            over = [a for a in known if a[len(row):] in there.answered or known_as.get(a[len(row):], {"off": True}).get("off")]
+            for agent in over:
+                self.hub._remove(agent)
+            if over:
+                self.hub._save()
+        for name in on:
+            agent = row + name
+            if name in there.silent and name not in there.answered:
+                print("sb hub queue: {}: {}".format(name, there.silent[name]), file=sys.stderr, flush=True)
+                if agent not in known:
+                    text = "{} does not answer, so this computer plays every Play check itself. Is it on, awake and on this network?".format(name)
+                    self.hub.report({"agent": agent, "name": name + " is away", "role": "orchestrator", "state": "needs you", "note": text})
+                    hub_http.notify("sb hub: needs you", text)
 
     # ---- a landing that conflicts with main (ticket 344): the merge fixer settles it on the ticket's branch ----
 
@@ -2913,6 +2943,7 @@ import hub_agents  # noqa: E402
 import hub_relay  # noqa: E402
 import hub_outcomes  # noqa: E402
 import hub_git  # noqa: E402
+import hub_http  # noqa: E402
 import hub_providers  # noqa: E402
 import hub_rebuild  # noqa: E402
 import hub_editors  # noqa: E402

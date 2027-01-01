@@ -386,7 +386,7 @@ UNITY_WORKER = ("\n\n## Unity is the last stage, not yours\n\nThis is a Unity pr
                 "when, or one check that judges several (with no such line, for what your change does in Play), each with:\n"
                 "- **Command**: the exact command, whole, on one line in backticks, to run from the main folder: one program "
                 "of the repo with its arguments, with no `&&`, `;` or variable outside single quotes, never a description of "
-                "what to do. The hub plays `tools/play ...` (a `--command` in it may be a `job wait --condition ...` or a `_check`) and "
+                "what to do. The hub plays `tools/play ...` (a `--command` in it may be a `job wait --condition ...`, a `_check` or a `capture game_view`) and "
                 "a `unity command` whose name ends in `_check` by itself; anything "
                 "else (a build, an upload, a tool that saves files) waits for an agent. A check that reads another one's "
                 "output says `as check 1` and nothing more: they play once;\n"
@@ -398,10 +398,16 @@ UNITY_WORKER = ("\n\n## Unity is the last stage, not yours\n\nThis is a Unity pr
                 "- **Expect**: the number the command prints when it works, with its unit and its limits;\n"
                 "- **Prints**: in backticks, one fixed text the output holds only when it works. The probe compares the "
                 "numbers itself: it returns a line that starts with that text when all are within their limits, and with "
-                "another when not, with the numbers after it either way;\n"
+                "one that starts with `FAIL` when not, with the numbers after it either way. Without this line an agent has to play "
+                "the check;\n"
                 "- **Covers**: the In Play lines it judges, by their number counted from the first one, and nothing "
-                "else on the line: `1, 3`. Leave out a line only a person can judge by eye: an agent looks at it;\n"
+                "else on the line: `1, 3`. For a line only an eye can judge, take a picture (below); leave out a line no picture shows, such as a feel or a sound: an agent looks at it;\n"
                 "- **Minutes**: how many minutes it plays. All checks together play at most 15.\n\n"
+                "For a picture the Done when asks for, give it a check of its own that ends with "
+                "`--command 'capture game_view --output-path /tmp/<num>-<what>.png'` (add `--source camera --width 1920 --height 1080` "
+                "for an exact size), the line it is for under **Covers**, and the picture's path under **Expect** with what it must show. "
+                "The hub keeps the picture and the review looks at it. No agent is needed for that; \"look at it\" on the "
+                "**Prints** line, or a check with no command, does need one.\n\n"
                 "A test the ticket asks for is met when it is written and compiles: "
                 "nobody runs a test in the night, because Unity's save-scenes box would freeze the Editor.\n")
 
@@ -822,6 +828,8 @@ def hub_found(found: Mapping[str, Any]) -> str:
     if any(p["code"] == hub_play.TIMED_OUT for p in found.get("failed") or []):
         lines += ["", "One of them had to be stopped, so nothing was played after it. Make sure first that the Editor has left "
                   "Play (`unity command editor.playmode stop`)."]
+    if found.get("pictures"):
+        lines += ["", "Its checks saved these pictures, and nobody has looked at them: " + ", ".join(found["pictures"])]
     if found.get("changed"):
         lines += ["", "While the checks played, these files in the main folder changed or were made, and nobody has looked at them. "
                   "Commit what belongs to this ticket and leave the rest as it is: " + ", ".join(found["changed"][:20])]
@@ -1253,6 +1261,7 @@ class UnityKind(hub_kinds.PlainKind):
             there = stage.get("elsewhere")
             if there:
                 said += "; {} of its Play checks passed on {} before it landed".format(len(there["passed"]), there["device"])
+            shots = hub_play.read(folder, num).get("pictures") if stage.get("hub_plays") else None
             if (verdict == "works" or stage.get("compile_only")) and stage.get("mac_checks"):
                 if stage.get("compile_only"):
                     mac_why = ("its checks stay on this Mac; compiled on {}, waits for this Mac's Unity to play its "
@@ -1275,6 +1284,9 @@ class UnityKind(hub_kinds.PlainKind):
                 where = " on {}".format(device) if device else ""
                 checked = ("the hub played its checks: works{}" if stage.get("hub_plays") else
                            "the integrator's verdict: works{}").format(where) + said + live
+                if shots:  # nobody has looked at them: the review reads this report
+                    checked += ("; the hub saved these pictures and nobody has looked at them, so open each and judge the line of the "
+                                "Done when it is for: " + ", ".join(shots))
                 runner.report_after(t, run, checked, checks)
                 played: dict[str, Any] = {"sha": head, "at": now, "by": "hub" if stage.get("hub_plays") else "integrator",
                                           "report": str(report) if report.is_file() else None}
