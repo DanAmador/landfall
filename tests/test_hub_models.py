@@ -112,7 +112,7 @@ class Lists(ModelsCase):
                                                                 "sonnet", "claude-sonnet-5-6", "haiku", "claude-newline-6"])
 
     def test_the_route_answers_it(self):
-        server = hub_http.ThreadingHTTPServer(("127.0.0.1", free_port()), hub_http.make_handler(self.hub))
+        server = hub_http.HubServer(("127.0.0.1", free_port()), hub_http.make_handler(self.hub))
         hub_http.threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

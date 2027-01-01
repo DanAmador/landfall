@@ -9,7 +9,6 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 from urllib.parse import quote
@@ -17,7 +16,7 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"))
 from helpers import SCRIPT, VaultCase  # noqa: E402
 import sbqueue  # noqa: E402
-from sbhub import Hub, make_handler  # noqa: E402
+from sbhub import Hub, HubServer, make_handler  # noqa: E402
 
 DONE = "1. Command: the test works."
 
@@ -69,7 +68,7 @@ class Goal(VaultCase):
         return self.hub.state()["queue"]["version"]
 
     def serve(self):
-        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.hub))
+        server = HubServer(("127.0.0.1", 0), make_handler(self.hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

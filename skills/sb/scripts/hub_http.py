@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import signal
+import socketserver
 import stat
 import subprocess
 import sys
@@ -32,6 +33,14 @@ class QueueLock(TypedDict):
     """Queue lock ownership set by serve and read by the HTTP handler and /api/state."""
     mine: bool
     holder: str
+
+
+class HubServer(ThreadingHTTPServer):
+    """Python's server without its look-up of this computer's name at every start: nothing here reads that name, and where
+    DNS does not answer (GitHub's Macs, a Mac with no network) the look-up holds the start for 35 seconds."""
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = str(self.server_address[0]), int(self.server_address[1])
 
 
 def notify(title: str, text: str) -> None:
@@ -577,7 +586,7 @@ def serve(port: int) -> int:
     hub.save_async = True  # state.json is written on a thread of its own, never under the lock api/state needs
     hub.move_history()  # an old state.json's finished history goes to history.db, once (ticket 243)
     threading.Thread(target=hub.state, daemon=True).start()  # the first scan of git starts now, not on the first poll
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(hub))
+    server = HubServer(("127.0.0.1", port), make_handler(hub))
     hub_port_file(home).write_text("{}\n".format(server.server_address[1]), encoding="utf-8")
     hub.start_inbox()  # rows a hub that died left are settled before anything new is asked (ticket 136)
     threading.Thread(target=hub_providers.refresh_loop, args=(hub,), daemon=True).start()

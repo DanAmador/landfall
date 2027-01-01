@@ -136,7 +136,7 @@ import urllib.error  # noqa: F401
 import urllib.request  # noqa: F401
 import uuid  # noqa: F401
 from datetime import datetime, timedelta  # noqa: F401
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: F401
+from http.server import BaseHTTPRequestHandler  # noqa: F401
 from pathlib import Path  # noqa: F401
 import sbhub_snapshot  # noqa: F401
 import sbqueue  # noqa: F401

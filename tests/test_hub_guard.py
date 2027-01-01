@@ -287,7 +287,7 @@ class SuiteSendsNothingToTheWorkersHub(unittest.TestCase):
             def log_message(self, *a):
                 pass
 
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stub)
+        server = sbhub.HubServer(("127.0.0.1", 0), Stub)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

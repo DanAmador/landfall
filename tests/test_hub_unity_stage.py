@@ -1154,9 +1154,8 @@ class ElsewhereStageTest(unittest.TestCase):
         }})
         hub_editors.sync(self.home, "laptop", self.repo, self.base_sha, str(self.laptop))
         # Start a real HTTP server on an ephemeral port so `sbhub.py editor-run` / `editor-fetch` talk to this hub.
-        from http.server import ThreadingHTTPServer
         import threading
-        server = ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
+        server = sbhub.HubServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
         port = server.server_address[1]
         t = threading.Thread(target=server.serve_forever, daemon=True)
         t.start()

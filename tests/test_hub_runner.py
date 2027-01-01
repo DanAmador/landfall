@@ -1,7 +1,6 @@
 """The hub runs the queue: Supervisor.tick() by hand, a real temp vault through sbmap, temp git repos,
 and tests/fake_worker.py standing in for `claude -p` (a `claude` on PATH that runs it). Never a model,
 never port 8765, ~/.sb-hub, the owner's vault or the real ~/.claude*."""
-import http.server
 import json
 import os
 import re
@@ -935,7 +934,7 @@ class AgyRunTest(RunnerCase):
         os.environ.pop("FAKE_AGY_MODE", None)
 
     def api_state(self):
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
+        server = sbhub.HubServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             code, body = sbhub.call(server.server_address[1], "/api/state")
@@ -1618,7 +1617,7 @@ class PlayReviewTest(RunnerCase):
             self.takes.append((key, by))
             return real(key, by, **kw)
         self.hub.lock = lock
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
+        server = sbhub.HubServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -1877,7 +1876,7 @@ class LaunchAndHookTest(RunnerCase):
 
     def test_the_hook_reports_a_hub_worker_under_its_ticket(self):
         self.tick_all()
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
+        server = sbhub.HubServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -4292,7 +4291,7 @@ class RunAsksTest(RunUnitCase):
     def ask(self, key="repo/one#1"):
         """The worker's question as sb_ask sends it: named by the worker's own environment, over the hub's real route."""
         agent, worker = sbhub.asker("chat", self.runs_of(key)[-1]["env"])
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
+        server = sbhub.HubServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
         try:

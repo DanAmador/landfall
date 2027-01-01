@@ -120,7 +120,7 @@ class RunTest(EventsCase):
         self.assertEqual(self.file(), before)
 
         # the page's button is a hand action: its own line is added after, and nothing before it changes
-        server = sbhub.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
+        server = sbhub.HubServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

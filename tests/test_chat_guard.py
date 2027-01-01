@@ -29,6 +29,9 @@ INSTALL = REPO / "skills" / "sb" / "hooks" / "install_chat_guard.py"
 LIVE = Path(__file__).resolve().parent / "fixtures" / "hub-state-running.json"
 AFTER_RUN = Path(__file__).resolve().parent / "fixtures" / "hub-state-after-run.json"
 CONTRACT = REPO / "skills" / "sb" / "hub" / "packages" / "contract" / "fixtures" / "state"
+sys.path.insert(0, str(REPO / "skills" / "sb" / "scripts"))
+import hub_http  # noqa: E402
+
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
 
 
@@ -61,7 +64,7 @@ class Hub:
 
             def log_message(self, *a):
                 pass
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.server = hub_http.HubServer(("127.0.0.1", 0), H)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

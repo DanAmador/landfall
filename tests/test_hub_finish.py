@@ -4,7 +4,6 @@ Finish it reads (the item, its review file, its worktree) is what the hub's own 
 import argparse
 import contextlib
 import io
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 import threading
 import unittest
@@ -122,7 +121,7 @@ class ReviewShortTest(FinishCase):
 
     def test_the_command_sends_it_on_and_says_so(self):
         self.marked()
-        server = ThreadingHTTPServer(("127.0.0.1", 0), hub_http.make_handler(self.hub))
+        server = hub_http.HubServer(("127.0.0.1", 0), hub_http.make_handler(self.hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

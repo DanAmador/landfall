@@ -1,7 +1,6 @@
 """Ticket 297: a landed ticket says what holds its map's review (`review_hold`), and the owner can start one map's
 review alone (POST /api/review/now {map}, `sbhub review-now --map`). A real hub on a temp vault, the queue run by
 Supervisor.tick(); tests/fake_worker.py stands in for the workers and the reviews."""
-import http.server
 import os
 import subprocess
 import sys
@@ -46,7 +45,7 @@ class ReviewNowCase(RunnerCase):
         self.sup.tick()
 
     def serve(self):
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", free_port()), sbhub.make_handler(self.hub))
+        server = sbhub.HubServer(("127.0.0.1", free_port()), sbhub.make_handler(self.hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

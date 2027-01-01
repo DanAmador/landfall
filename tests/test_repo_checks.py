@@ -2,11 +2,28 @@
 import json
 import sys
 from pathlib import Path
+from unittest import mock
 
 from helpers import VaultCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"))
+import hub_http  # noqa: E402
 import sbqueue  # noqa: E402
+
+
+class ServerStartTest(VaultCase):
+    """A server starts without asking DNS for this computer's name: on GitHub's Macs that took 35 s a start."""
+    def test_the_hubs_server_looks_up_no_name(self):
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("looked up a name")):
+            server = hub_http.HubServer(("127.0.0.1", 0), hub_http.BaseHTTPRequestHandler)
+        self.addCleanup(server.server_close)
+        self.assertEqual((server.server_name, server.server_port), server.server_address)
+
+    def test_nothing_starts_pythons_own_server(self):
+        root = Path(__file__).resolve().parents[1]
+        found = [f.name for d in ("tests", "skills/sb/scripts") for f in sorted((root / d).glob("*.py"))
+                 if f != Path(__file__).resolve() and f.name != "hub_http.py" and "ThreadingHTTPServer" in f.read_text(encoding="utf-8")]
+        self.assertEqual(found, [], "use hub_http.HubServer")
 
 
 class RepoChecksTest(VaultCase):

@@ -1,7 +1,6 @@
 """sbhub's server and command line, run as real subprocesses against a free port."""
 import argparse
 import contextlib
-import http.server
 import io
 import json
 import os
@@ -152,7 +151,7 @@ class HubCliTest(HubCase):
         sbhub.notify = lambda *a: (slow.append(a), time.sleep(3))
         self.addCleanup(setattr, sbhub, "notify", real)
         hub = sbhub.Hub(self._tmp.name)
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(hub))
+        server = sbhub.HubServer(("127.0.0.1", 0), sbhub.make_handler(hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -172,7 +171,7 @@ class HubCliTest(HubCase):
             def report(self, d):
                 raise RuntimeError("boom")
 
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(Broken(self._tmp.name)))
+        server = sbhub.HubServer(("127.0.0.1", 0), sbhub.make_handler(Broken(self._tmp.name)))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -203,7 +202,7 @@ class SlowAnswerTest(unittest.TestCase):
                     time.sleep(delay)
                 super().send(*a, **k)
 
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+        server = sbhub.HubServer(("127.0.0.1", 0), Slow)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -273,7 +272,7 @@ class NothingChangedTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         hub = sbhub.Hub(tmp.name, run=lambda: json.dumps([ONE]), **kw)
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(hub))
+        server = sbhub.HubServer(("127.0.0.1", 0), sbhub.make_handler(hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

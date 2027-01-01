@@ -49,7 +49,7 @@ class TryFeedRunnerTest(RunnerCase):
         return super().launcher(inst, brief, repo, model, env, log, **kw)
 
     def serve(self):
-        srv = hub_http.ThreadingHTTPServer(("127.0.0.1", 0), hub_http.make_handler(self.hub))
+        srv = hub_http.HubServer(("127.0.0.1", 0), hub_http.make_handler(self.hub))
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
         self.addCleanup(srv.server_close)
@@ -169,7 +169,7 @@ class OldTryAndSafetyTest(unittest.TestCase):
         q = {"version": 1, "seeded": True, "paused": False, "agent": None, "items": items}
         (self.home / "state.json").write_text(json.dumps({"queue": q}), encoding="utf-8")
         hub = hub_state.Hub(self.home, run=lambda: "[]")
-        srv = hub_http.ThreadingHTTPServer(("127.0.0.1", 0), hub_http.make_handler(hub))
+        srv = hub_http.HubServer(("127.0.0.1", 0), hub_http.make_handler(hub))
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
         self.addCleanup(srv.server_close)

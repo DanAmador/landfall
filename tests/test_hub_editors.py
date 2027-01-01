@@ -3,7 +3,6 @@ intact, setting the owner's own work there aside before it moves, and recovery f
 import base64
 import contextlib
 import fcntl
-import http.server
 import io
 import json
 import os
@@ -872,7 +871,7 @@ sys.exit(p.returncode)
 
 
 def serve(case):
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(case.hub))
+    server = sbhub.HubServer(("127.0.0.1", 0), sbhub.make_handler(case.hub))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     case.addCleanup(server.server_close)
     case.addCleanup(server.shutdown)

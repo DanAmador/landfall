@@ -1,5 +1,4 @@
 """api/state's `branches` (ticket 217): which branch each agent works in, from a real hub with fake workers."""
-import http.server
 import os
 import subprocess
 import sys
@@ -67,7 +66,7 @@ class BranchTest(RunnerCase):
         tree = self.root / "chat-tree"
         git(self.repo, "worktree", "add", "--quiet", "-b", "chats-own", str(tree))
         (tree / "deep").mkdir()
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", free_port()), sbhub.make_handler(self.hub))
+        server = sbhub.HubServer(("127.0.0.1", free_port()), sbhub.make_handler(self.hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

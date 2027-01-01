@@ -1,5 +1,4 @@
 """POST /api/map/close: close a finished map through sbmap, refuse open/claimed/queued/running, and stay gone on restart."""
-import http.server
 import json
 import os
 import subprocess
@@ -15,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import SBMAP, free_port  # noqa: E402
-from sbhub import Hub, make_handler  # noqa: E402
+from sbhub import Hub, HubServer, make_handler  # noqa: E402
 
 
 class MapCloseTest(unittest.TestCase):
@@ -48,7 +47,7 @@ class MapCloseTest(unittest.TestCase):
     def _start_hub(self):
         hub = Hub(self.home)
         self.addCleanup(hub.stop_inbox)
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", free_port()), make_handler(hub))
+        server = HubServer(("127.0.0.1", free_port()), make_handler(hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

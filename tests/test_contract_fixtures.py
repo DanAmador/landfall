@@ -6,7 +6,6 @@ compared with contract/fixtures/<name>.json, {route, status, contentType, reques
 Vitest test parses each one with its schema, so a field renamed here fails there. Paths, ids, dates and
 timings are normalised so the files only change when a shape does."""
 import hashlib
-import http.server
 import json
 import os
 import re
@@ -120,7 +119,7 @@ class ContractFixturesTest(unittest.TestCase):
         self.sup = Supervisor(self.hub, port=4321)
         self.sup.close_off = False
         self.addCleanup(self.sup.stop)
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", free_port()), make_handler(self.hub, on_restart=lambda: None))
+        server = sbhub.HubServer(("127.0.0.1", free_port()), make_handler(self.hub, on_restart=lambda: None))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

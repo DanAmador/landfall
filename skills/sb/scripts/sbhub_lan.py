@@ -22,12 +22,13 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hub_git  # noqa: E402
 import sbhub  # noqa: E402
+import hub_http  # noqa: E402
 
 LAN_PORT = 8766
 DIST = Path(__file__).resolve().parents[1] / "hub" / "packages" / "web" / "dist"  # pnpm --dir skills/sb/hub build
@@ -222,7 +223,7 @@ def main(argv=None):
         print(url(a.port))
         return
     secret = token()
-    server = ThreadingHTTPServer((a.bind, a.port), make_handler(secret, a.hub_port))
+    server = hub_http.HubServer((a.bind, a.port), make_handler(secret, a.hub_port))
     print("sb hub phone page on http://{}:{}/v/{}/ (read-only; the hub on 127.0.0.1:{})".format(
         wifi_address() if a.bind == "0.0.0.0" else a.bind, server.server_address[1], secret, a.hub_port), flush=True)
     try:

@@ -6,7 +6,6 @@ the owner's vault or the real ~/.claude*.
 One test starts a hub (StopsTest: a ticket paced to an account, cut off at its limit, resumed on the other). Every
 other decision is a unit test over LightCase: a Hub state in a temp folder and a Supervisor on a fake clock, with no
 vault, no repo, no git and no worker process."""
-import http.server
 import json
 import os
 import subprocess
@@ -674,7 +673,7 @@ class FixRoundOneUnits:
 
 class Batch2Units:
     def serve(self):
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
+        server = sbhub.HubServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -764,7 +763,7 @@ class PoolUnits:
         self.assertTrue(self.hub.queue_agents(["spare"], v + 5)["stale"])
         self.hub.queue_agent("main")  # the page's one agent is a pool of one
         self.assertEqual(self.hub.state()["queue"]["agents"], ["main"])
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
+        server = sbhub.HubServer(("127.0.0.1", 0), sbhub.make_handler(self.hub))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

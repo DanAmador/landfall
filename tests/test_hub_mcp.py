@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest import mock
 
@@ -329,7 +329,8 @@ class HubCardTest(McpBase):
             def log_message(self, *a):
                 pass
 
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        import hub_http
+        srv = hub_http.HubServer(("127.0.0.1", 0), H)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)

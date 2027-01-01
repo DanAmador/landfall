@@ -8,14 +8,13 @@ import tempfile
 import threading
 import unittest
 import urllib.request
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "scripts"))
 from hub_rebuild import Rebuild  # noqa: E402
-from sbhub import Hub, make_handler  # noqa: E402
+from sbhub import Hub, HubServer, make_handler  # noqa: E402
 
 
 class SafeRestartTest(unittest.TestCase):
@@ -31,7 +30,7 @@ class SafeRestartTest(unittest.TestCase):
         self.rb.poll = 0.02
         self.hub.supervisor = SimpleNamespace(runner=SimpleNamespace(rebuild=self.rb),
                                               restart_hold=lambda repo: self.hold[0])
-        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.hub, on_restart=lambda: self.ended.append(1)))
+        server = HubServer(("127.0.0.1", 0), make_handler(self.hub, on_restart=lambda: self.ended.append(1)))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

@@ -1,5 +1,4 @@
 """The hub's ticket queue and installed agents: Hub direct with fake tickets, then over HTTP and the CLI."""
-import http.server
 from datetime import date
 import json
 import os
@@ -436,7 +435,7 @@ class MediaTest(unittest.TestCase):
         sup = Supervisor(self.h, port=4321)
         sup._end("repo/one#4", "done", commit="abc")
         sup._end("repo/one#1", "failed", note="no commit")  # its run has no 1-media folder
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.h))
+        server = sbhub.HubServer(("127.0.0.1", 0), make_handler(self.h))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -1918,7 +1917,7 @@ class NightTest(unittest.TestCase):
         self.assertEqual((n["state"], n["how"], n["counts"]["skipped"]), ("ended", "stop_time", 1))
 
     def test_over_http(self):
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", free_port()), make_handler(self.h))
+        server = sbhub.HubServer(("127.0.0.1", free_port()), make_handler(self.h))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

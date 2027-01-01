@@ -17,7 +17,7 @@ jobs:
       fail-fast: false # one system failing still shows what the other says
       matrix:
         os: [macos-latest, ubuntu-latest]
-        half: [pages, python] # each alone on its machine: a Mac took 45 minutes for both
+        part: [pages, browser, python] # each alone on its machine: a Mac took 45 minutes for all of it
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -48,7 +48,7 @@ jobs:
           git -C "$RUNNER_TEMP/wikibrain" checkout -q "${pin#* }"
           echo "WIKIBRAIN_DIR=$RUNNER_TEMP/wikibrain/skills/wikibrain/scripts" >> "$GITHUB_ENV"
       - name: Full check
-        run: python3 .sb/check.py --all --${{ matrix.half }}
+        run: python3 .sb/check.py --all --${{ matrix.part }}
 
   install:
     strategy:

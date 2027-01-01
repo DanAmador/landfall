@@ -1,4 +1,4 @@
-"""GitHub's checks (.github/workflows/checks.yml): the two halves of the full check and a fresh install, each on a Mac
+"""GitHub's checks (.github/workflows/checks.yml): the three parts of the full check and a fresh install, each on a Mac
 and on Linux; every action is pinned to a commit, and the workflow may only read."""
 import os
 import re
@@ -12,7 +12,7 @@ from pathlib import Path
 from test_landfall import GIT_STUB, REPO
 
 WORKFLOW = (REPO / ".github" / "workflows" / "checks.yml").read_text(encoding="utf-8")
-FULL_CHECK = "python3 .sb/check.py --all --${{ matrix.half }}"
+FULL_CHECK = "python3 .sb/check.py --all --${{ matrix.part }}"
 
 
 def run_scripts(text):
@@ -64,11 +64,11 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(sorted(s.split("-")[0] for s in systems), ["macos", "ubuntu"])
             self.assertIn("runs-on: ${{ matrix.os }}", job)
         self.assertIn(FULL_CHECK, run_scripts(WORKFLOW))
-        halves = re.search(r"^ +half: \[(.+?)\]", WORKFLOW, re.M)[1].split(", ")
-        asked = [subprocess.run([sys.executable, str(REPO / ".sb" / "check.py"), "--all", "--list", *half], text=True,
-                                capture_output=True, check=True).stdout.splitlines() for half in ([], *(["--" + h] for h in halves))]
-        self.assertEqual(sorted(asked[0]), sorted(asked[1] + asked[2]))  # the halves together are the whole, none twice
-        self.assertTrue(asked[1] and asked[2])
+        parts = re.search(r"^ +part: \[(.+?)\]", WORKFLOW, re.M)[1].split(", ")
+        asked = [subprocess.run([sys.executable, str(REPO / ".sb" / "check.py"), "--all", "--list", *part], text=True,
+                                capture_output=True, check=True).stdout.splitlines() for part in ([], *(["--" + p] for p in parts))]
+        self.assertEqual(sorted(asked[0]), sorted(sum(asked[1:], [])))  # the parts together are the whole, none twice
+        self.assertTrue(len(parts) > 1 and all(asked[1:]))
         # nothing leaves a step out on one system, or lets a failing one pass
         self.assertNotRegex(WORKFLOW, r"(?m)^[ -]*(if|exclude|continue-on-error):")
 

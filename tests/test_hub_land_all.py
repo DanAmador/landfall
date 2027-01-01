@@ -258,8 +258,7 @@ class CommandTest(LandCase):
 
     def test_the_command_queues_and_names_what_it_left_out(self):
         import hub_http
-        from http.server import ThreadingHTTPServer
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), hub_http.make_handler(self.hub))
+        srv = hub_http.HubServer(("127.0.0.1", 0), hub_http.make_handler(self.hub))
         self.port = srv.server_address[1]
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(srv.server_close)

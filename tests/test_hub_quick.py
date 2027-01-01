@@ -1,6 +1,5 @@
 """Quick questions (ticket 335): POST /api/quick and GET /api/quick/:id answer a short question outside the queue,
 through a fake `claude` on PATH, one at a time, at most three minutes, with no tool that edits files or writes git."""
-import http.server
 import json
 import os
 import shlex
@@ -18,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "sb" / "
 from helpers import free_port  # noqa: E402
 import hub_quick  # noqa: E402
 import hub_usage  # noqa: E402
-from sbhub import Hub, make_handler  # noqa: E402
+from sbhub import Hub, HubServer, make_handler  # noqa: E402
 
 REAL = Path(__file__).resolve().parent / "fixtures" / "quick-stream.jsonl"  # a real `claude -p` run on Quick.command, home made up
 # the stand-in for `claude -p`: logs its arguments and prompt, then answers; words with HANG make it sleep instead
@@ -85,7 +84,7 @@ class QuickTest(unittest.TestCase):
         return hub
 
     def serve(self, hub):
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", free_port()), make_handler(hub, on_restart=lambda: None))
+        server = HubServer(("127.0.0.1", free_port()), make_handler(hub, on_restart=lambda: None))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
