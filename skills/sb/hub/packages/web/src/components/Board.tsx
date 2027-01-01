@@ -9,7 +9,8 @@ import { sidebarTree } from "@/lib/sidebar.ts";
 import { itemProject, plural, projOf, queueView, scopeWaits, splitAgents, ticketIndex, tkey, waitsFor, withBlockers, withCleared } from "@/lib/board.ts";
 import { resetAt } from "@/lib/pace.ts";
 import { READONLY } from "@/lib/api.ts";
-import { useCleared, useFinishedMaps, useHubState, useTickets, useWrites, type Outcome } from "@/lib/hub.ts";
+import { useCleared, useDevices, useFinishedMaps, useHubState, useTickets, useWrites, type Outcome } from "@/lib/hub.ts";
+import { placesOf } from "@/lib/where.ts";
 import { setLink, tabOf, TABS, toTab, useLink, type Tab } from "@/lib/link.ts";
 import { dismiss, say, useNotices } from "@/lib/notice.ts";
 import { useProblem } from "@/lib/problem.ts";
@@ -87,6 +88,7 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
   const hiddenMaps = useHiddenMaps();
   const showAll = useShowAll();
   const finished = useFinishedMaps().data;
+  const devices = useDevices().data;
   const scope = { project: link.project || projOf(link.map), map: link.map };
 
   const agents = splitAgents(state);
@@ -116,6 +118,8 @@ function Loaded({ state, tickets, unread, down, why, lastOk }: { state: State; t
     ix,
     qv,
     agents,
+    devices,
+    places: placesOf(state, devices),
     writes,
     down,
     // a read-only page (the phone, the chat widget) has every control off, as when a change is in flight

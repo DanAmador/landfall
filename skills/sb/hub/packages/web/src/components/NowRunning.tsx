@@ -17,6 +17,7 @@ import { BranchTag, WhoLabels } from "./bits.tsx";
 import { RowTitle } from "./BundleTitle.tsx";
 import { ChatLink } from "./AskBox.tsx";
 import { useBoard } from "./context.tsx";
+import { WhereTag } from "./Places.tsx";
 import { HelperList, SessionButton } from "./QueueTab.tsx";
 import { StuckFlag } from "./StuckFlag.tsx";
 
@@ -50,6 +51,7 @@ function TicketLine(props: {
       <span className="flex flex-wrap items-center gap-1">
         <WhoLabels who={who(state.installed, props.item)} />
         {props.state}
+        <WhereTag item={props.item} />
         <span data-testid="row-meta" className="ml-auto text-right text-xs text-muted-foreground tabular-nums">
           {props.meta.filter(Boolean).join(" · ")}
         </span>

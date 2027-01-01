@@ -32,6 +32,7 @@ import { itemInScope, itemProject } from "@/lib/board.ts";
 import { ProjectChips, ScrollRow, tally } from "./bits.tsx";
 import { Apart, Card, CARD_HANDLES, CardFace, type CardData } from "./MapCards.tsx";
 import { Box, StateGlyph, TONE, useWide, type Data } from "./MapView.tsx";
+import { WhereTag } from "./Places.tsx";
 import { useNow } from "./QuestionCard.tsx";
 import { useBoard } from "./context.tsx";
 import { Follow, pickedClass } from "./graphPick.tsx";
@@ -619,6 +620,7 @@ function StepList({ g, longest, colourOf, openTag }: { g: LayerGraph; longest: n
                     <span className="flex items-center gap-1 text-xs">
                       <StateGlyph s={b.state} />
                       {b.foot}
+                      <WhereTag item={b.item} className="ml-auto" />
                     </span>
                     {(who !== null || b.block > 0) && <span data-testid="box-agent" className="text-xs">{whoWords(who, model)}</span>}
                     {mins !== null && <span data-testid="step-bar" aria-hidden className="h-2 min-w-0.5 rounded-[3px]" style={{ width: `${String((100 * mins) / longest)}%`, backgroundColor: colour }} />}

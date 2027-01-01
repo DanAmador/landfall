@@ -16,6 +16,7 @@ import { HEALTH_TONE, HEALTH_WORDS, itemStatus, pulses, type StatusKind } from "
 import { cn } from "@/lib/utils";
 import { BranchTag, ToneIcon } from "./bits.tsx";
 import { useBoard } from "./context.tsx";
+import { WhereTag } from "./Places.tsx";
 import { StuckFlag } from "./StuckFlag.tsx";
 
 const STATUS_ICON: Readonly<Record<StatusKind, Icon>> = {
@@ -120,6 +121,7 @@ function NowRow({ w }: { w: Work }): React.JSX.Element {
               {live.age !== "" && <span className="shrink-0">{`· ${live.age}`}</span>}
             </span>
           )}
+          <WhereTag item={w.item} />
           <BranchTag branch={state.branches?.[w.key]} />
         </span>
       </button>

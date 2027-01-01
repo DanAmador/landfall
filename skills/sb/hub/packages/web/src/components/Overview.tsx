@@ -14,6 +14,7 @@ import { overviewOf, STAGE_WORDS, STAGES, type Stage, type Stop, type Track } fr
 import type { StatusKind } from "@/lib/status.ts";
 import { cn } from "@/lib/utils";
 import { useBoard } from "./context.tsx";
+import { WhereTag } from "./Places.tsx";
 
 type Icon = typeof IconCheck;
 
@@ -145,6 +146,7 @@ function TrackRow({ t, lit, now, project }: { t: Track; lit: Stage | null; now: 
         <div key={s.key} className="flex items-baseline gap-3 pl-6 text-sm">
           <TicketLink to={s.key} className={cn("min-w-0 truncate rounded text-foreground hover:underline max-sm:py-3", RING, faded(s) && "opacity-20")}>{s.title}</TicketLink>
           <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{s.since === null ? s.words : dur(now - s.since)}</span>
+          <WhereTag item={s.item} className="self-center" />
         </div>
       ))}
       {open && (
@@ -154,7 +156,7 @@ function TrackRow({ t, lit, now, project }: { t: Track; lit: Stage | null; now: 
               <TicketLink to={s.key} className={cn("flex min-h-10 items-center gap-3 rounded-md px-2 text-sm hover:bg-accent sm:min-h-9", RING, faded(s) && "opacity-20")}>
                 <span className="flex size-7 shrink-0 items-center justify-center"><StopMark kind={s.kind} /></span>
                 <span className="min-w-0 truncate">{s.title}</span>
-                <span className="ml-auto shrink-0 text-xs text-muted-foreground">{s.words}</span>
+                <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted-foreground"><WhereTag item={s.item} />{s.words}</span>
               </TicketLink>
             </li>
           ))}

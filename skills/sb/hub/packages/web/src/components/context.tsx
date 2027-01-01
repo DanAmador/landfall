@@ -1,9 +1,10 @@
 /** What every part of the board reads: the hub's state, the open tickets, the grouping rules' answers and the writes. */
 import { createContext, use } from "react";
-import type { RouteAnswer, RouteBody, State, TicketRow } from "@sb-hub/contract";
+import type { DevicesAnswer, RouteAnswer, RouteBody, State, TicketRow } from "@sb-hub/contract";
 import type { Scope, Agents, TicketIndex, QueueView } from "@/lib/board.ts";
 import type { Outcome, Writes } from "@/lib/hub.ts";
 import type { NoticeAction } from "@/lib/notice.ts";
+import type { Place } from "@/lib/where.ts";
 
 type QueueRoute = Parameters<Writes["queue"]>[0];
 
@@ -16,6 +17,10 @@ export interface BoardData {
   readonly ix: TicketIndex;
   readonly qv: QueueView;
   readonly agents: Agents;
+  /** The other computers; undefined while the list is being read. */
+  readonly devices: DevicesAnswer | undefined;
+  /** What each computer does now; empty when the hub knows this one only. */
+  readonly places: readonly Place[];
   readonly writes: Writes;
   /** The hub did not answer the last poll: every write is off. */
   readonly down: boolean;

@@ -22,6 +22,7 @@ import { usedWords } from "@/lib/tries.ts";
 import { cn } from "@/lib/utils";
 import { who } from "@/lib/who.ts";
 import { Checks, Fold, Pictures, StateIcon, WhoLabels } from "./bits.tsx";
+import { WhereTag } from "./Places.tsx";
 import { AnswerBox } from "./QuestionCard.tsx";
 import { SteerBlock } from "./SteerBlock.tsx";
 import { AccountPicker } from "./AccountPicker.tsx";
@@ -179,8 +180,9 @@ export function TicketPanel({ itemKey }: { itemKey: string }): React.JSX.Element
         {failed ? null : links}
         {i && (
           <Block title="In the queue">
-            <p className="flex flex-wrap gap-1 empty:hidden">
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
               <WhoLabels who={who(state.installed, i)} />
+              <WhereTag item={i} />
             </p>
             <p className="text-sm">{status}</p>
             {used !== null && <p className="text-sm text-muted-foreground" data-testid="used">Used {used}</p>}

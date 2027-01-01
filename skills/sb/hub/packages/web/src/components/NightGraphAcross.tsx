@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { itemProject } from "@/lib/board.ts";
 import { ProjectChips, ScrollRow, tally } from "./bits.tsx";
 import { LiveLine, StateGlyph, TONE, useWide } from "./MapView.tsx";
+import { WhereTag } from "./Places.tsx";
 import { useNow } from "./QuestionCard.tsx";
 import { useBoard } from "./context.tsx";
 import type { NightGraphProps } from "./NightGraph.tsx";
@@ -158,6 +159,7 @@ function Bar({ b, d, flash, live, dim }: { b: ChunkBar; d: Drawn; flash: boolean
         </span>
         {live && <LiveLine item={b.item} />}
       </button>
+      <WhereTag item={b.item} className="pointer-events-none absolute -top-3 z-10 left-3 h-5 rounded-full border bg-card px-1.5 text-[11px] leading-none" />
       {b.report !== null && (
         <a href={b.report} aria-label="Report" title="Open the report in Obsidian" className="absolute right-1.5 bottom-1 inline-flex items-center gap-0.5 rounded bg-card/80 px-1 text-[10px] text-brand underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
           <IconNotebook className="size-3" aria-hidden />

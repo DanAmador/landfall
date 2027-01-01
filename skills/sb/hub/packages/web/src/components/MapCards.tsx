@@ -4,6 +4,7 @@ import type * as React from "react";
 import { setLink } from "@/lib/link.ts";
 import { BAR_H, CARD_H, CARD_W, type MapBar, type MapCard } from "@/lib/mapCards.ts";
 import { cn } from "@/lib/utils";
+import { WhereCounts } from "./Places.tsx";
 
 /** A ticket's bar: as tall as its minutes at the cards' one scale, in its account's colour; a low dashed one has not run. */
 function Bar({ b, minute, colour, off }: { b: MapBar; minute: number; colour: string; off: boolean }): React.JSX.Element {
@@ -44,6 +45,7 @@ export function CardFace({ c, minute, colourOf, lit, className }: Pick<CardData,
       <span className="flex w-full items-center gap-1.5">
         <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: c.hue }} aria-hidden />
         <span className="truncate text-base leading-5 font-semibold">{c.name}</span>
+        <WhereCounts keys={c.bars.flat().map((b) => b.key)} />
       </span>
       <span className="w-full truncate text-sm leading-5 text-muted-foreground" title={c.title}>{c.title}</span>
       <span className="flex gap-2 text-sm leading-5 whitespace-nowrap tabular-nums">

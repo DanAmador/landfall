@@ -1,6 +1,6 @@
 /**
  * Home, what a bare link opens: the live run to watch and to work on. The run's head has its name, its counts and its
- * controls, once; under it the tab picked in the top bar: Overview, every
+ * controls, once; under it, for the Overview and the Flow, what each computer does now; then the tab picked in the top bar: Overview, every
  * ticket of the run on one screen; Flow, the graph with its agents beside it and the box for plain
  * words under it; To do, the one list of what waits for you; Queue, the line to come.
  */
@@ -14,6 +14,7 @@ import { AskBox } from "./AskBox.tsx";
 import { useBoard } from "./context.tsx";
 import { FlowDesk } from "./FlowDesk.tsx";
 import { Overview } from "./Overview.tsx";
+import { Places } from "./Places.tsx";
 import { QueueTab } from "./QueueTab.tsx";
 import { RunHead } from "./RunHead.tsx";
 import { TodoList } from "./TodoList.tsx";
@@ -37,6 +38,7 @@ export function HomeView({ w, projects }: { w: Waits; projects: readonly [string
         </p>
       ))}
       <RunHead counts={tab !== "overview"} />
+      {(tab === "overview" || tab === "flow") && <Places />}
       {tab === "overview" && (
         <>
           <Overview />

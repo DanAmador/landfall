@@ -22,6 +22,7 @@ import { useBoard } from "./context.tsx";
 import { clearSelection, selected, tick, useSelection } from "@/lib/select.ts";
 import { Follow, pickedClass } from "./graphPick.tsx";
 import { MapHead } from "./MapHead.tsx";
+import { WhereTag } from "./Places.tsx";
 import { holdWords } from "@/lib/nightGraph.ts";
 import { TicketTable } from "./TicketTable.tsx";
 
@@ -217,6 +218,7 @@ export function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
   return (
     <>
       <Handle type="target" position={across ? Position.Left : Position.Top} isConnectable={false} className="!pointer-events-none !opacity-0" />
+      {item !== undefined && <WhereTag item={item} className={cn("pointer-events-none absolute -top-3 z-10 left-2 h-5 rounded-full border bg-card px-1.5 text-[11px] leading-none", dim && "opacity-25")} />}
       <Popover open={hover && tip !== null}>
       <PopoverAnchor asChild>
       <button

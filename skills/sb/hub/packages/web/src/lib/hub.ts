@@ -60,6 +60,10 @@ export const useTickets = () => {
     retry: 1,
   });
 };
+const DEVICES_MS = 30_000;
+/** The other computers the hub can use and each one's Unity; who works there now is in the state, read far more often. */
+export const useDevices = () =>
+  useQuery({ queryKey: ["devices"], queryFn: () => get("GET /api/devices"), refetchInterval: DEVICES_MS, retry: false });
 /** The maps whose tickets have all ended: the left list offers to close them. */
 export const useFinishedMaps = () =>
   useQuery({ queryKey: ["maps-finished"], queryFn: () => get("GET /api/maps/finished"), refetchInterval: TICKETS_MS, retry: 1 });

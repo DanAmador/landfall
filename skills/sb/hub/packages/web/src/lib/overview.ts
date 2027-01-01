@@ -21,6 +21,7 @@ const FIRST: Readonly<Record<Stage, number>> = { working: 0, checks: 1, waiting:
 
 export interface Stop {
   readonly key: string;
+  readonly item: QueueItem;
   readonly title: string;
   readonly kind: StatusKind;
   readonly stage: Stage;
@@ -64,7 +65,7 @@ export function overviewOf(items: readonly QueueItem[], titleOf: (i: QueueItem) 
     const stops = list
       .map((i): Stop => {
         const kind = statusKind(i);
-        return { key: i.key, title: titleOf(i), kind, stage: STAGE_OF[kind], words: itemStatus(i).words, since: kind === "running" ? (i.started ?? null) : null };
+        return { key: i.key, item: i, title: titleOf(i), kind, stage: STAGE_OF[kind], words: itemStatus(i).words, since: kind === "running" ? (i.started ?? null) : null };
       })
       .sort((a, b) => PLACE[a.kind] - PLACE[b.kind]);
     return { map, stops, working: stops.filter((s) => s.stage === "working"), heldBy: holder(map, list) };
