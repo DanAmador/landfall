@@ -668,6 +668,15 @@ class PlayTest(EditorsCase):
         self.assertEqual(base64.b64decode(result["pictures"]["shot.png"]), b"picture")
         self.assertEqual(hub_cli.call(self.port, "/api/state")[1]["locks"], {})
 
+    def test_a_picture_never_taken_does_not_lose_the_answer(self):
+        self._project()
+        sha = self._commit("play", "#!/bin/sh\necho the script does not compile\nexit 1\n")
+        self._start_hub()
+        result = self._play(sha)
+        self.assertEqual((result["status"], result.get("exit_code")), ("played", 1), result)
+        self.assertEqual(result["output"], "the script does not compile\n")
+        self.assertEqual(result["pictures"], {})
+
     def test_update_keeps_scene_and_edits_in_same_folder(self):
         self._project()
         self._start_hub()

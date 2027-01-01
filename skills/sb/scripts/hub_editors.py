@@ -384,7 +384,8 @@ def play(folder, commit, settings, request):
             file = (folder / path).resolve()
             if folder not in file.parents:
                 raise RuntimeError("picture must be inside the project")
-            if not any(fnmatch.fnmatchcase(path, p) for p in settings.get("stays_here", [])):
+            # A picture a failed check never took is left out: its answer is what says why, so that still goes back.
+            if file.is_file() and not any(fnmatch.fnmatchcase(path, p) for p in settings.get("stays_here", [])):
                 pictures[path] = base64.b64encode(file.read_bytes()).decode("ascii")
         return {"status": "played", "output": output, "exit_code": code, "pictures": pictures}
     finally:
