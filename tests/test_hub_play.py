@@ -234,6 +234,14 @@ class ReadTest(unittest.TestCase):
         for bad in ("unity command test run", "unity command eval x", "unity test", "rm -rf x", "bash x.sh"):
             self.assertEqual(self.plain(check(1, "`{}`".format(bad))), [None], bad)
 
+    def test_a_check_may_begin_with_its_command_on_the_numbers_own_line(self):  # sk4te/play-notes#2637
+        rest = "\n   - **Expect**: lines\n   - **Prints**: `P`"
+        for head in ("1. - **Command**: `tools/play go`", "1. **Command:** `tools/play go`", "1) **Command** `tools/play go`"):
+            self.assertEqual(self.plain(head + rest), [["tools/play", "go"]], head)
+        self.assertEqual(self.plain("1. - **Command**: `tools/play go`" + rest, "2. - **Command**: as check 1" + rest),
+                         [["tools/play", "go"]] * 2)
+        self.assertEqual(self.plain("1. Not 2. **Command**: `tools/play go`" + rest), [None])  # a number inside the words
+
     def test_a_check_may_be_another_ones_run_or_a_block(self):
         block = "3. C\n   - **Command**:\n   ```sh\n   tools/play --x \\\n     go\n   ```\n   - **Prints**: `P`"
         got = self.plain(check(1), check(2, "as 1 (same run)."), block, check(4, "the run of check 3."), check(5, "as check 9"))

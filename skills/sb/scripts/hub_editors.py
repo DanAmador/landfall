@@ -1127,9 +1127,13 @@ def split_checks(text: str) -> list[tuple[bool, str]]:
     return [(numbered, "\n".join(lines).strip()) for numbered, lines in out if "".join(lines).strip()]
 
 
+# how a field's line begins: a bullet or none, or right behind the check's own number ("1. - **Command**: `...`")
+LABEL = r"(?:\A\d+[.)]|^)\s*(?:[-*]\s+)?\*\*"
+
+
 def _field(check: str, name: str) -> str:
     """What follows `**name**:` on its line, out of its code marks; "" when it is not there."""
-    m = re.search(r"^\s*(?:[-*]\s+)?\*\*{}(?::\*\*|\*\*:?)[ \t]*(.+)$".format(name), check, re.M | re.I)
+    m = re.search(LABEL + r"{}(?::\*\*|\*\*:?)[ \t]*(.+)$".format(name), check, re.M | re.I)
     code = re.fullmatch(r"(`+)(.+?)\1[.;]?", m[1].strip()) if m else None
     if code and code[1] in code[2]:  # two pieces of code on the line: which one is meant cannot be told
         return ""
@@ -1137,10 +1141,10 @@ def _field(check: str, name: str) -> str:
 
 
 PLAIN_FIELDS = ("Minutes", "Covers")  # the fields written as they are, not in code marks
-SAME_RUN = re.compile(r"^\s*(?:[-*]\s+)?\*\*Command(?::\*\*|\*\*:?)[ \t]*(?:the )?(?:same (?:run )?|as |run of )+(?:as |of |in )*(?:check )?(\d+)\b"
+SAME_RUN = re.compile(LABEL + r"Command(?::\*\*|\*\*:?)[ \t]*(?:the )?(?:same (?:run )?|as |run of )+(?:as |of |in )*(?:check )?(\d+)\b"
                       r"(?:'s(?: run)?)?[ \t]*(?:above|\((?:the )?same (?:run|command)\)|,[ \t]*(?:the )?same (?:run|command))?[ \t]*[.;]?[ \t]*$",
                       re.M | re.I)  # and nothing after it: "as check 1, but with a Bat" is another run
-BLOCK = re.compile(r"^\s*(?:[-*]\s+)?\*\*Command(?::\*\*|\*\*:?)[ \t]*\n\s*\n?[ \t]*(`{3,}|~{3,})[^\n]*\n(.*?)\n[ \t]*\1", re.M | re.S | re.I)
+BLOCK = re.compile(LABEL + r"Command(?::\*\*|\*\*:?)[ \t]*\n\s*\n?[ \t]*(`{3,}|~{3,})[^\n]*\n(.*?)\n[ \t]*\1", re.M | re.S | re.I)
 
 
 COVERS = r"(?:in play )?(?:lines? )?\d+(?:\s*(?:-|–|to)\s*\d+)?(?:\s*(?:,\s*and|,|and|&)\s*\d+(?:\s*(?:-|–|to)\s*\d+)?)*\.?"
