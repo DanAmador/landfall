@@ -18,7 +18,7 @@ from typing import Any, Callable, Iterable, Mapping, NotRequired, Sequence, Type
 import hub_bwrap
 import hub_relay
 import hub_usage
-from hub_caches import sem_cache_env
+from hub_caches import find_sem, sem_cache_env
 
 
 class ScannedAgent(TypedDict):
@@ -126,7 +126,7 @@ SEARCH_RULE_READ = ("Read once: read by line range, never reread a file or range
 
 def search_rule(repo: str | os.PathLike[str]) -> str:
     """The search-and-read rule for a brief: names sem only when it is on PATH, codegraph only when the repo has .codegraph/."""
-    sem = shutil.which("sem") is not None
+    sem = find_sem() is not None
     graph = (Path(repo) / ".codegraph").is_dir()
     text = SEARCH_RULE_HEAD
     if sem:

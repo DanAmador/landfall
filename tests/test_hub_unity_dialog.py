@@ -175,6 +175,14 @@ class PopupWatchdogTest(DialogWatchTest):
         self.answers = False  # True: the Editor answers editor_status, whatever windows it shows
         self.real = False  # True: a blocked Editor answers as the pipeline does, success with blocked_by_dialog
         self.kind.unity_cmd = self.cmd
+        real = sbhub.hub_unity.owner_idle
+
+        def on_a_mac(run):  # only a Mac says how long the owner is away, and these tests are about one
+            with mock.patch.object(sbhub.hub_unity.sys, "platform", "darwin"):
+                return real(run)
+        idle = mock.patch.object(sbhub.hub_unity, "owner_idle", on_a_mac)
+        idle.start()
+        self.addCleanup(idle.stop)
         self.kind.editor_answers = lambda repo: sbhub.editor_answers(repo, run=self.cmd)
         with self.hub._lock:
             self.night = self.hub._night_start()["id"]

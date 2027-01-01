@@ -4,6 +4,8 @@
     python3 .sb/check.py          choose from SB_CHANGED (the paths the hub hands a check, one per line); with no
                                   SB_CHANGED at all (a worker, you), from what git says this branch changed
     python3 .sb/check.py --all    the full set (the after-landing check)
+    python3 .sb/check.py --all --pages    only its pages' half, or --python only its Python half: GitHub runs each on a
+                                  machine of its own
     python3 .sb/check.py --list   print the chosen commands and run nothing
 
 Python:       a changed test file runs itself; a changed script runs the test files REACHES names for it, plus ALWAYS.
@@ -278,7 +280,8 @@ def _run(cmd, shell):
 
 def commands(argv, env):
     if "--all" in argv:
-        return everything()
+        halves = {"--pages": PNPM + browser(), "--python": PYTHON_INSTALLS}
+        return sum((halves[a] for a in argv if a in halves), []) or everything()
     if "--landed" in argv:
         return landed(env.get("SB_CHANGED", ""))
     return choose(env["SB_CHANGED"] if "SB_CHANGED" in env else branch_changed())

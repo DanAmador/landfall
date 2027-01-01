@@ -16,11 +16,12 @@ import hub_git
 
 
 def run_named_git(tmp: Path, cwd: Path) -> subprocess.Popen:
-    """A live process named `git` working in `cwd` (a link to sleep: a copy of a signed binary is killed)."""
+    """A live process named `git` working in `cwd`: a link to bash that waits for its input to close (a copy of a
+    signed binary is killed, and Ubuntu's sleep refuses to run under another name)."""
     exe = tmp / "git"
-    exe.symlink_to("/bin/sleep")
-    return subprocess.Popen(["git", "60"], executable=str(exe), cwd=cwd, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
+    exe.symlink_to("/bin/bash")
+    return subprocess.Popen(["git", "-c", "read -r"], executable=str(exe), cwd=cwd, stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 class FsmonitorLockTest(unittest.TestCase):
@@ -35,11 +36,13 @@ class FsmonitorLockTest(unittest.TestCase):
         old = time.time() - 15 * 60
         os.utime(self.lock, (old, old))
 
+    @unittest.skipUnless("fsmonitor--daemon" in subprocess.run(["git", "version", "--build-options"], capture_output=True,
+                                                               text=True).stdout, "this git has no file watcher")
     def test_an_old_lock_no_process_holds_is_removed_while_the_file_watcher_runs(self):
         git(self.repo, "config", "core.fsmonitor", "true")
         git(self.repo, "fsmonitor--daemon", "start")
         self.addCleanup(subprocess.run, ["git", "fsmonitor--daemon", "stop"], cwd=self.repo, capture_output=True)
-        watchers = subprocess.run(["pgrep", "-fl", "fsmonitor--daemon"], capture_output=True, text=True).stdout
+        watchers = subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, text=True).stdout
         self.assertIn("fsmonitor--daemon", watchers)  # the real watcher runs, as a git process in the checkout
         self.assertEqual(hub_git._lock_users(self.repo, self.lock), [])  # it is not taken for the lock's holder
         self.assertIsNone(hub_git.checkout_lock(self.repo))
@@ -58,7 +61,8 @@ class FsmonitorLockTest(unittest.TestCase):
         self.assertTrue(self.lock.exists())  # the second look found a git in it
 
         # a new git took the lock between the looks: the file is its own
-        with mock.patch.object(hub_git.time, "sleep", lambda s: os.utime(self.lock)):
+        # (only then: on Linux subprocess sleeps too, while it waits for a command to end)
+        with mock.patch.object(hub_git.time, "sleep", lambda s: os.utime(self.lock) if s == hub_git.LOCK_LOOKS else None):
             os.utime(self.lock, (old, old))
             self.assertIn("another git took it", hub_git.checkout_lock(self.repo) or "")
         self.assertTrue(self.lock.exists())
@@ -69,6 +73,7 @@ class FsmonitorLockTest(unittest.TestCase):
     def live_git(self):
         (self.tmp / "bin").mkdir()
         p = run_named_git(self.tmp / "bin", self.repo)
+        self.addCleanup(p.stdin.close)
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
         time.sleep(0.3)

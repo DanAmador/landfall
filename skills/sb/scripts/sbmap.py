@@ -1993,12 +1993,17 @@ def look_alikes(m, title, why):
     return [(c, t) for c, t in hits if t.status in ("open", "claimed")]
 
 
+def find_sem():
+    from hub_caches import find_sem as find  # only the few commands that look names up pay for it
+    return find()
+
+
 def check_names(m, names):
     """Say which of a ticket's `names` (the functions and classes it changes) `sem find` does not see in the
     map's repo. It only warns: a ticket may name a function it creates, and the names are stored either way."""
     if not names:
         return
-    sem = shutil.which("sem")
+    sem = find_sem()
     if not sem:
         print("sbmap: sem is missing, so the names are stored unchecked", file=sys.stderr)
         return
@@ -2045,7 +2050,7 @@ def code_refs(repo, texts):
 
 def guess_paths(m, texts):
     """(paths, None) guessed from the code a ticket's texts name, or ([], why there are none)."""
-    sem = shutil.which("sem")
+    sem = find_sem()
     if not sem:
         return [], "sem is missing (not on PATH)"
     repo = Path(str(m.props.get("repo") or "")).expanduser()
@@ -2073,7 +2078,7 @@ def cmd_paths(args):
     if "--guess" not in args:
         sys.exit("sbmap: paths takes <map> --guess")
     m = load(args[0])
-    if not shutil.which("sem"):
+    if not find_sem():
         print("sbmap: paths not guessed: sem is missing (not on PATH)", file=sys.stderr)
         return
     for t in m.order():
@@ -4732,7 +4737,7 @@ def cmd_areas(args):
     rest = [a for a in args[1:] if not a.startswith("--")]
     want = {int(x) for x in rest[0].split(",") if x.strip()} if rest else None
     as_json, reach = "--json" in args, "--reach" in args
-    sem = shutil.which("sem")
+    sem = find_sem()
     repo = Path(str(m.props.get("repo") or "")).expanduser()
     repo = repo if repo.is_dir() else None
     if not sem:

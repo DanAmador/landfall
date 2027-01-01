@@ -206,6 +206,7 @@ class HarnessCostTest(unittest.TestCase):
             self.assertEqual([l.split("\t", 1)[1].replace("\t", ": ") for l in log.read_text().splitlines()], ["-c: -c import", "-c: true"])
 
     def test_a_review_test_starts_at_most_half_the_processes_it_did_on_main(self):
+        count()  # the first hub test on a machine also builds the folders the later ones copy
         n, secs, by, r = count()
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         self.assertLessEqual(n, MAIN_STARTS // 2, "{} starts in {:.1f} s: {}".format(n, secs, by.most_common(12)))

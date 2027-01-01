@@ -37,7 +37,7 @@ from sbhub import Hub, Supervisor, make_handler  # noqa: E402
 FAKE = Path(__file__).resolve().parent / "fake_worker.py"
 FIXTURES = recordings.FIXTURES
 START = datetime(2026, 11, 13, 1, 0).timestamp()
-GIT_DATE = "2026-11-13T01:00:00"
+GIT_DATE = "2026-11-13T01:00:00+01:00"  # with its zone: a worker is not handed this test's clock
 DAY = "2026-11-13"
 
 

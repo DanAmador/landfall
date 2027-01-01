@@ -19,6 +19,21 @@ from sbhub import Hub, Supervisor  # noqa: E402
 DAY = 86400
 
 
+class FindSem(unittest.TestCase):
+    def test_gnu_parallels_sem_is_not_taken_for_the_one_that_finds_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("sem-cli", "parallel"):
+                Path(d, name).write_text("#!/bin/sh\n")
+                Path(d, name).chmod(0o755)
+            with mock.patch.dict(os.environ, PATH=d):
+                self.assertIsNone(hub_caches.find_sem())
+                Path(d, "sem").symlink_to("parallel")
+                self.assertIsNone(hub_caches.find_sem())
+                Path(d, "sem").unlink()
+                Path(d, "sem").symlink_to("sem-cli")
+                self.assertEqual(hub_caches.find_sem(), str(Path(d, "sem")))
+
+
 class Caches(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -122,7 +137,7 @@ class Caches(unittest.TestCase):
         subprocess.run(git + ["-C", str(main), "commit", "-q", "--allow-empty", "-m", "x"], check=True)
         subprocess.run(git + ["-C", str(main), "worktree", "add", "-q", "-b", "t", str(tree)], check=True)
         done = subprocess.CompletedProcess([], 0, json.dumps([]), "")
-        with mock.patch("sbqueue.shutil.which", return_value="/bin/sem"), \
+        with mock.patch("sbqueue.shutil.which", return_value="/no/such/bin/sem"), \
                 mock.patch("sbqueue.subprocess.run", return_value=done) as run:
             sbqueue._where({"names": ["x"]}, str(tree), time.monotonic() + 60)
         self.assertEqual(run.call_args.kwargs["env"]["SEM_CACHE_DIR"], str(main / ".git/worktrees/tree/sem-cache"))

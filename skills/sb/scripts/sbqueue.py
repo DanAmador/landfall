@@ -737,7 +737,7 @@ WHERE_CALLERS = 5
 def _where(t, repo, deadline):
     """Where each of the ticket's `names` is in checkout `repo` now, and who calls it, as sem says; "" with no names,
     no checkout, no sem on PATH, a sem that fails or a `deadline` (time.monotonic) passed, so the run starts anyway."""
-    names, sem = t.get("names"), shutil.which("sem")
+    names, sem = t.get("names"), hub_caches.find_sem()
     if not (names and repo and sem):
         return ""
 
@@ -868,7 +868,7 @@ def _search_rule(t, repo):
     """The one 'to find or read code' line: sem first when it is on PATH (`{sem}` is empty otherwise and the step is
     left out), CodeGraph when the repo has an index (see _codegraph), grep last, read once. Same order as the rule
     hub_agents appends to every brief."""
-    sem, cg = (shutil.which("sem") or ""), _codegraph(t, repo)
+    sem, cg = (hub_caches.find_sem() or ""), _codegraph(t, repo)
     steps = []
     if sem:
         steps.append("`sem find NAME --context` when you know a name (code, callers and callees in one call; "

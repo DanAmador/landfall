@@ -6,7 +6,8 @@ SB_UPDATE_FIXTURES=1: under one flock for the checkout, each file written beside
 runs take turns and a reader never gets half a file. Inside a hub check (SB_CHANGED is set) saving is refused.
 
 What differs from run to run is made stable here and nowhere else: by field name (FIELDS), and by pattern for what
-stands inside longer text (paths, shas, dates)."""
+stands inside longer text (paths, shas, dates). The recordings were made an hour ahead of UTC, so a test that compares one runs
+on that clock wherever it is: the hours in them are real answers, and only the same everywhere if the clock is."""
 import contextlib
 import difflib
 import fcntl
@@ -16,8 +17,12 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import quote
+
+os.environ["TZ"] = "CET-1"  # one hour ahead of UTC all year; what a test starts inherits it
+time.tzset()
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "skills" / "sb" / "hub" / "packages" / "contract" / "fixtures"

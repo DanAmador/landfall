@@ -6,7 +6,7 @@ from unittest import mock
 
 from helpers import VaultCase
 
-WIKIBRAIN = Path.home() / "Documents/Coding/wikiBrain/skills/wikibrain/scripts"
+WIKIBRAIN = Path(os.environ.get("WIKIBRAIN_DIR") or Path.home() / "Documents/Coding/wikiBrain/skills/wikibrain/scripts")
 PR = "https://github.com/acme/widgets/pull/7"
 A, B, C, D = ("a" * 40, "b" * 40, "c" * 40, "d" * 40)
 ARTICLE = """---

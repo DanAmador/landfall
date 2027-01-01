@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import VaultCase, go  # noqa: E402
 from test_hub_runner import TEMPLATES, RunnerCase  # noqa: E402
 import hub_base  # noqa: E402
+import hub_caches  # noqa: E402
 import hub_git  # noqa: E402
 import hub_unity  # noqa: E402
 import hub_usage  # noqa: E402
@@ -394,7 +395,7 @@ class BriefTest(unittest.TestCase):
             os.mkdir(os.path.join(d, ".codegraph"))
 
             def which(name):
-                return "/bin/" + name if name in on_path else None
+                return "/no/such/bin/" + name if name in on_path else None  # Linux has a /bin/sem, GNU Parallel's
             for on_path, with_sem in ((("sem", "codegraph"), True), (("codegraph",), False)):
                 with mock.patch("sbqueue.shutil.which", side_effect=which):
                     ticket = brief(T(3), "bg", "/runs", d, "main")
@@ -489,7 +490,7 @@ class WhereTest(unittest.TestCase):
         self.assertEqual(out.count("Where the code is now"), 1)
         self.assertIn("- cmd_new: a/b.py 12-34\n", out)
 
-    @unittest.skipUnless(shutil.which("sem"), "sem is not on PATH")
+    @unittest.skipUnless(hub_caches.find_sem(), "sem is not on PATH")
     def test_the_real_sem_gives_this_repos_lines_for_one_and_for_several_definitions(self):
         def find(name):
             return json.loads(subprocess.run(["sem", "find", name, "--json"], cwd=self.ROOT, capture_output=True,

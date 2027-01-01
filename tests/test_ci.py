@@ -1,5 +1,5 @@
-"""GitHub's checks (.github/workflows/checks.yml): a Mac and a Linux job run the full check and a fresh install,
-every action is pinned to a commit, and the workflow may only read."""
+"""GitHub's checks (.github/workflows/checks.yml): the two halves of the full check and a fresh install, each on a Mac
+and on Linux; every action is pinned to a commit, and the workflow may only read."""
 import os
 import re
 import subprocess
@@ -12,7 +12,7 @@ from pathlib import Path
 from test_landfall import GIT_STUB, REPO
 
 WORKFLOW = (REPO / ".github" / "workflows" / "checks.yml").read_text(encoding="utf-8")
-FULL_CHECK = "python3 .sb/check.py --all"
+FULL_CHECK = "python3 .sb/check.py --all --${{ matrix.half }}"
 
 
 def run_scripts(text):
@@ -58,18 +58,22 @@ def rights_and_pins(text):
 
 
 class WorkflowTest(unittest.TestCase):
-    def test_a_mac_and_a_linux_job_run_the_full_check(self):
-        systems = re.search(r"^ +os: \[(.+)\]$", WORKFLOW, re.M)[1].split(", ")
-        self.assertEqual(sorted(s.split("-")[0] for s in systems), ["macos", "ubuntu"])
-        self.assertIn("runs-on: ${{ matrix.os }}", WORKFLOW)
+    def test_a_mac_and_a_linux_machine_run_the_full_check_between_them(self):
+        for job in re.split(r"(?m)^  (?=\w+:$)", WORKFLOW.split("\njobs:\n")[1])[1:]:  # the check, the install
+            systems = re.search(r"^ +os: \[(.+)\]$", job, re.M)[1].split(", ")
+            self.assertEqual(sorted(s.split("-")[0] for s in systems), ["macos", "ubuntu"])
+            self.assertIn("runs-on: ${{ matrix.os }}", job)
         self.assertIn(FULL_CHECK, run_scripts(WORKFLOW))
+        halves = re.search(r"^ +half: \[(.+?)\]", WORKFLOW, re.M)[1].split(", ")
+        asked = [subprocess.run([sys.executable, str(REPO / ".sb" / "check.py"), "--all", "--list", *half], text=True,
+                                capture_output=True, check=True).stdout.splitlines() for half in ([], *(["--" + h] for h in halves))]
+        self.assertEqual(sorted(asked[0]), sorted(asked[1] + asked[2]))  # the halves together are the whole, none twice
+        self.assertTrue(asked[1] and asked[2])
         # nothing leaves a step out on one system, or lets a failing one pass
         self.assertNotRegex(WORKFLOW, r"(?m)^[ -]*(if|exclude|continue-on-error):")
 
-    def test_both_then_install_fresh_and_list_the_maps(self):
-        scripts = run_scripts(WORKFLOW)
-        install = scripts[-1]
-        self.assertLess(scripts.index(FULL_CHECK), len(scripts) - 1)
+    def test_both_install_fresh_and_list_the_maps(self):
+        install = run_scripts(WORKFLOW)[-1]
         self.assertIn('export HOME="$RUNNER_TEMP/home"', install)
         self.assertLess(install.index("./install.sh --yes"), install.index("landfall map maps"))
 

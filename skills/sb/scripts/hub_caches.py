@@ -38,6 +38,13 @@ def sem_cache_env(repo: str | os.PathLike[str]) -> dict[str, str]:
         os.path.join(own, "commondir")) else {}  # a submodule's git folder has no commondir: it keeps the default
 
 
+def find_sem() -> str | None:
+    """The `sem` on PATH that finds code names, or None. GNU Parallel installs a `sem` of its own, a link to `parallel`,
+    which is on many Linux machines and would run `find` as a job: that one counts as none."""
+    sem = shutil.which("sem")
+    return None if sem and os.path.basename(os.path.realpath(sem)) == "parallel" else sem
+
+
 def sem_root() -> Path:
     """Where sem keeps the indexes of folders with no SEM_CACHE_DIR of their own."""
     if os.environ.get("XDG_CACHE_HOME"):

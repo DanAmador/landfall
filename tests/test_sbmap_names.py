@@ -1,13 +1,15 @@
 """The functions and classes a ticket changes (`names`): stored, looked up with `sem find`, listed (ticket 298)."""
 import json
-import shutil
 import sys
 import unittest
 from pathlib import Path
 
-from helpers import VaultCase
+from helpers import SBMAP, VaultCase
 
-REAL_SEM = shutil.which("sem")
+sys.path.insert(0, str(SBMAP.parent))
+from hub_caches import find_sem  # noqa: E402
+
+REAL_SEM = find_sem()
 
 # `sem find <name> --json` of sem 0.30.1 as recorded: one dict per definition, `[]` and exit 0 for none
 FAKE_SEM = f"""#!{sys.executable}

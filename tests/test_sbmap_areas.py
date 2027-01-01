@@ -1,13 +1,15 @@
 """`sbmap areas`: the areas of the code a set of tickets touches (ticket 301)."""
 import json
-import shutil
 import sys
 import unittest
 from pathlib import Path
 
-from helpers import VaultCase
+from helpers import SBMAP, VaultCase
 
-REAL_SEM = shutil.which("sem")
+sys.path.insert(0, str(SBMAP.parent))
+from hub_caches import find_sem  # noqa: E402
+
+REAL_SEM = find_sem()
 
 # `sem find <name> --json` as recorded: one dict per definition; `sem impact --json` carries `dependents`
 FAKE_SEM = f"""#!{sys.executable}

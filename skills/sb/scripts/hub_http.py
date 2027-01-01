@@ -595,9 +595,9 @@ def serve(port: int) -> int:
             supervisor.note_path = hub_run._vault() / "wayfinder" / "runs" / "hub-now.md"  # pyright: ignore[reportAttributeAccessIssue]  # Supervisor.note_path is None in untyped hub_supervisor
         threading.Thread(target=supervisor.run, daemon=True).start()
     hub_rebuild.crash_question(hub, home)  # three crashes in the last hour put one question on the board (ticket 254)
-    signal.signal(signal.SIGTERM, _interrupt)  # a stopped hub kills its workers, as Ctrl-C does
-    print("sb hub on http://127.0.0.1:{}".format(server.server_address[1]), flush=True)
-    try:
+    try:  # from the first moment a stop can arrive: one between "sb hub on" and serving wrote no stop line
+        signal.signal(signal.SIGTERM, _interrupt)  # a stopped hub kills its workers, as Ctrl-C does
+        print("sb hub on http://127.0.0.1:{}".format(server.server_address[1]), flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         hub_rebuild.record_stop("stopped (SIGTERM or Ctrl-C)", home)

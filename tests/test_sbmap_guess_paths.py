@@ -1,14 +1,16 @@
 """`sbmap new` without --paths and `sbmap paths <map> --guess` guess paths from backticked names via `sem`."""
 import json
 import os
-import shutil
 import stat
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
-from helpers import VaultCase
+from helpers import SBMAP, VaultCase
+
+sys.path.insert(0, str(SBMAP.parent))
+from hub_caches import find_sem  # noqa: E402
 
 MAP = "proj/one"
 
@@ -217,7 +219,7 @@ class GuessPathsTest(VaultCase):
 
     def test_real_sem_integration(self):
         """Feeds real `sem find --json` output into `sbmap new` on a real git repo (single and multi-name)."""
-        real_sem = shutil.which("sem")
+        real_sem = find_sem()
         if not real_sem:
             self.skipTest("sem is not installed on this machine")
         sem_dir = str(Path(real_sem).parent)

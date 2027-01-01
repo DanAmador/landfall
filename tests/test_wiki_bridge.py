@@ -10,7 +10,7 @@ from unittest import mock
 
 from helpers import SBMAP, VaultCase
 
-WIKIBRAIN = Path.home() / "Documents/Coding/wikiBrain/skills/wikibrain/scripts"
+WIKIBRAIN = Path(os.environ.get("WIKIBRAIN_DIR") or Path.home() / "Documents/Coding/wikiBrain/skills/wikibrain/scripts")
 
 
 class Bridge(VaultCase):
