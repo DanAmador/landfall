@@ -28,8 +28,9 @@ def slot(needed=True, wait=WAIT, poll=1.0, err=None):
     if not needed or os.environ.get(HELD):
         yield os.environ.get(HELD) == "1"
         return
-    if os.nice(0) < NICE:
-        os.nice(NICE - os.nice(0))  # what it starts has it too; it cannot be taken back, and this process ends with the run
+    now = os.getpriority(os.PRIO_PROCESS, 0)  # not os.nice(0): macOS refuses that at 20, `nice -n 15` in zsh's background
+    if now < NICE:
+        os.nice(NICE - now)  # what it starts has it too; it cannot be taken back, and this process ends with the run
     err = err or sys.stderr
     path = Path(os.environ.get(FILE) or Path.home() / ".sb-hub" / "heavy-tests.lock")
     try:

@@ -54,6 +54,12 @@ class SlotTest(unittest.TestCase):
                                       text=True, check=True).stdout.split()
             self.assertEqual(int(now), max(int(was), more))
 
+    def test_a_run_started_at_the_lowest_priority_goes_on(self):  # macOS refuses os.nice(0) there
+        code = ("import contextlib, heavy_slot, os\nwith contextlib.suppress(OSError):\n    os.nice(40)\n"
+                "with heavy_slot.slot(wait=0) as held:\n    print('ran')")
+        r = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent, capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), "ran", r.stderr)
+
     def test_a_run_inside_the_holder_and_a_small_run_take_nothing(self):
         with heavy_slot.slot():
             with heavy_slot.slot(wait=0) as held:
