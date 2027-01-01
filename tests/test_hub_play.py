@@ -323,6 +323,10 @@ class ReadTest(unittest.TestCase):
     def test_what_stands_beside_the_checks_and_asks_for_more(self):
         self.assertEqual(hub_editors.asks_more("Two probes, both compiled.\n\n" + check(1) + "\n\nAlso run `unity command a_check`: 0."),
                          ["Also run `unity command a_check`: 0."])
+        note = "Both probes were compiled inside a throwaway class with `tools/compile-here` (exit 0). They have not been run."
+        self.assertEqual(hub_editors.asks_more(note + "\n\n" + check(1)), [])  # sk4te/play-notes#2639: it tells, it asks nothing
+        for asks in ("Then run `tools/compile-maps`.", "By hand: open the menu; every row shows.", "Compile, then `tools/play go`."):
+            self.assertEqual(hub_editors.asks_more(check(1) + "\n\n" + asks), [asks])
 
     def test_lines_covered(self):
         self.assertEqual(hub_editors.covers(check(1, covers="1, 3 to 5")), {1, 3, 4, 5})

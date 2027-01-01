@@ -1148,8 +1148,9 @@ BLOCK = re.compile(LABEL + r"Command(?::\*\*|\*\*:?)[ \t]*\n\s*\n?[ \t]*(`{3,}|~
 
 
 COVERS = r"(?:in play )?(?:lines? )?\d+(?:\s*(?:-|–|to)\s*\d+)?(?:\s*(?:,\s*and|,|and|&)\s*\d+(?:\s*(?:-|–|to)\s*\d+)?)*\.?"
-# what a paragraph beside the numbered checks says when it asks for something more than they do
-ASKS_MORE = re.compile(r"`(?:\./)?(?:tools/|unity |\.sb/)|```|\bby eye\b|\balso (?:run|play|look|check)|\bonly (?:if|when|after)\b", re.I)
+# what a paragraph beside the numbered checks says when it asks for something more than they do. A compile is no such
+# thing ("both probes compiled with `tools/compile-here`"): the hub has compiled before it plays
+ASKS_MORE = re.compile(r"`(?:\./)?(?:tools/(?!compile(?:-here)?`)|unity |\.sb/)|```|\bby (?:eye|hand)\b|\balso (?:run|play|look|check)|\bonly (?:if|when|after)\b", re.I)
 
 
 def asks_more(text: str) -> list[str]:
