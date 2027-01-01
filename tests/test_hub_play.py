@@ -355,7 +355,7 @@ class ReadTest(unittest.TestCase):
         go = "`tools/play go --command '{}'`"
         self.assertEqual(self.plain(check(1, go.format(shot))), [["tools/play", "go", "--command", shot]])
         self.assertEqual(self.plain(check(1, go.format(shot)), here=False), [None])  # the picture would stay there
-        for bad in ("capture game_view --output-path /tmp/../Users/x.png", "capture game_view --output-path Assets/x.png",
+        for bad in ("capture game_view --output-path /tmp/../etc/x.png", "capture game_view --output-path Assets/x.png",
                     "capture game_view --output-path /tmp/x.cs", "capture game_view --output-path /tmp/a.png --exec y", "capture scene_view"):
             self.assertEqual(self.plain(check(1, go.format(bad))), [None], bad)
 
