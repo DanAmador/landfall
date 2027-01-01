@@ -336,7 +336,10 @@ the vault. Only the running hub writes the queue (`$SB_HUB_HOME/state.json`); CL
   there.
 - **The hand-review list**: when a night ends the hub writes `<vault>/wayfinder/runs/<night>-hand-review.md`: each
   ticket as landed for your review, not landed, landed, or not run, what to look out for in a sentence or two, and
-  the commands to close, reopen or back it out. The hub closes nothing from it.
+  the commands to close, reopen or back it out. The hub closes nothing from it. Backing out is `sbhub.py back-out
+  <map#N>`: it reads the branch when it runs and takes out the ticket's whole work, whichever try landed it, merges
+  included, by one commit that names each; or it changes nothing and says why (later work on the same lines, unsaved
+  edits there, a landing in progress). `--look` only lists what would come out. Test: `test_hub_back_out.py`.
 - **Review**: a ticket whose checks pass lands (`landed`, with `landed_at`) and waits for its map's Opus
   review, once per map at a time, which judges every landed ticket no review holds, each ticket once. It starts
   when the map's run ends, or sooner on a busy map: once four landed tickets wait for it, or an hour after the first

@@ -139,6 +139,40 @@ def cmd_lock(a: argparse.Namespace, verb: str) -> int:
     return 1
 
 
+def cmd_back_out(a: argparse.Namespace) -> int:
+    """Take a ticket's whole work out of its repo's checkout (hub_undo.back_out), under the locks a landing there
+    holds. 0: it is out (or, with --look, could be); 1: nothing changed, and why."""
+    m = re.fullmatch(r"(.+)#0*(\d+)", a.key)
+    repo = hub_git._git(a.repo or ".", "rev-parse", "--show-toplevel")
+    if not m or not repo:
+        print("sbhub back-out: {}".format("not a git repo: " + (a.repo or ".") if m else "name the ticket as map#number"), file=sys.stderr)
+        return 2
+    key, by = "{}#{}".format(m[1], m[2]), "back-out of {}#{} ({})".format(m[1], m[2], os.getpid())
+    held: list[str] = []
+    try:
+        for lock in () if a.look else dict.fromkeys((hub_git.landing_lock(repo), hub_kinds.of(repo).lock(repo))):
+            code, got = call(a.port, "/api/lock", {"key": lock, "by": by})
+            if got.get("ok"):
+                held.append(lock)
+            elif code:  # no hub answers: nothing lands meanwhile
+                print("sbhub back-out: nothing changed: {} is {}. Try again when it is free.".format(lock, hub_run.refused_words(got)), file=sys.stderr)
+                return 1
+        why, new, commits = hub_undo.back_out(repo, key, a.commit, a.look)
+    finally:
+        for lock in held:
+            call(a.port, "/api/unlock", {"key": lock, "by": by})
+    for c in commits:
+        print("  " + hub_git._git(repo, "log", "-1", "--format=%h %cd %s", "--date=format:%Y-%m-%d", c))
+    if why:
+        print("sbhub back-out: nothing changed: " + why, file=sys.stderr)
+        return 1
+    n = "{} commit{}".format(len(commits), "" if len(commits) == 1 else "s")
+    print("{} would come out, whole: {}. Nothing changed yet.".format(key, n) if a.look else
+          "{} is out: {} taken back by {}. To put it back: git -C {} revert --no-edit {}".format(
+              key, n, new[:9], shlex.quote(repo), new[:9]))
+    return 0
+
+
 def cmd_editor_run(a: argparse.Namespace, cmd: Sequence[str]) -> int:
     """`sbhub.py editor-run <device> [--repo R] [--commit SHA] [--by B] [--timeout S] -- <cmd> [args...]`:
     run one project-relative command on `device` under this stage's held turn."""
@@ -1542,6 +1576,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     add("lock", ("key", {}), ("--by", {"required": True}))
     add("unlock", ("key", {}), ("--by", {"required": True}))
     add("compiled", ("--file", {"required": True}))
+    add("back-out", ("key", {}), ("--repo", {}), ("--commit", {}), ("--look", {"action": "store_true"}))
     add("editor-run", ("device", {}), ("--repo", {}), ("--commit", {}), ("--by", {}),
         ("--timeout", {"type": float, "default": 300.0}))
     add("editor-fetch", ("device", {}), ("paths", {"nargs": "+"}), ("--repo", {}), ("--to", {}), ("--by", {}),
@@ -1603,6 +1638,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_editor_run(a, held)
     if a.cmd == "editor-fetch":
         return cmd_editor_fetch(a)
+    if a.cmd == "back-out":
+        return cmd_back_out(a)
     if a.cmd == "compiled":
         if not held:
             print("sbhub compiled: name the compile command after --", file=sys.stderr)
@@ -1650,9 +1687,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 import hub_agents  # noqa: E402
 import hub_git  # noqa: E402
 import hub_http  # noqa: E402
+import hub_kinds  # noqa: E402
 import hub_providers  # noqa: E402
 import hub_devices  # noqa: E402
 import hub_relay  # noqa: E402
 import hub_run  # noqa: E402
 import hub_state  # noqa: E402
+import hub_undo  # noqa: E402
 import hub_usage  # noqa: E402

@@ -2,6 +2,7 @@
 """Taking a landing back out: the Unity stage's verdict, reverts by name, putting the work back and the undo hold."""
 from __future__ import annotations
 
+import functools
 import re
 import sys
 import threading
@@ -84,18 +85,9 @@ def revert_landing(repo: str | Path, before: str, sha: str, why: str,
     mark = "Undoes-landing: {}..{}".format(before, sha)
     if _revert_of(repo, before, sha):
         return None, None
-    top = head
-    steps = [(c + "^", c) for c in own] + ([(before, sha)] if before != sha else [])
-    for n, (base, tip) in enumerate(steps):  # each undone on top of the last; a step is a commit only in between
-        rc, out, err = hub_git._git_run(repo, "merge-tree", "--write-tree", "--merge-base", tip, top, base)
-        if rc != 0:
-            return "git merge-tree could not undo {}: {}".format(tip[:9], hub_base.firstline(err or out)), None
-        tree = out.split()[0]
-        if n < len(steps) - 1:
-            rc, top, err = hub_git._git_run(repo, "commit-tree", tree, "-p", top, "-m", "sb hub: a step of a back-out")
-            if rc != 0:
-                return "git commit-tree failed: " + hub_base.firstline(err), None
-            top = top.strip()
+    why_not, tree = _without(repo, head, [(c + "^", c) for c in own] + ([(before, sha)] if before != sha else []))
+    if why_not:
+        return why_not, None
     undone = own + (hub_git._git(repo, "rev-list", "{}..{}".format(before, sha)).split() if before != sha else [])
     touched = set(hub_git._git(repo, "diff", "--name-only", "-z", head, tree).split("\0")) - {""}
     hit = [f for f in dirty_files(repo) if f in touched]
@@ -121,6 +113,124 @@ def revert_landing(repo: str | Path, before: str, sha: str, why: str,
     if rc != 0:
         return "git merge --ff-only of the revert failed: " + hub_base.firstline(err or out), None
     return None, new.strip()
+
+
+def _without(repo: str | Path, head: str, steps: Sequence[tuple[str, str]]) -> tuple[str | None, str]:
+    """(None, the files of `head` with each step's changes, base..tip, taken out, newest step first), or (why not, "").
+    Nothing in the checkout changes."""
+    top, tree = head, ""
+    for n, (base, tip) in enumerate(steps):  # each undone on top of the last; a step is a commit only in between
+        rc, out, err = hub_git._git_run(repo, "merge-tree", "--write-tree", "--name-only", "--no-messages",
+                                        "--merge-base", tip, top, base)
+        if rc != 0:
+            later = out.splitlines()[1:] if rc == 1 else []
+            return "later work changed the same lines as {} in {}".format(tip[:9], ", ".join(later)) if later else \
+                "git merge-tree could not undo {}: {}".format(tip[:9], hub_base.firstline(err or out)), ""
+        tree = out.split()[0]
+        if n < len(steps) - 1:
+            rc, top, err = hub_git._git_run(repo, "commit-tree", tree, "-p", top, "-m", "sb hub: a step of a back-out")
+            if rc != 0:
+                return "git commit-tree failed: " + hub_base.firstline(err), ""
+            top = top.strip()
+    return None, tree
+
+
+# ---- a whole ticket taken out by hand: `sbhub.py back-out`, the command the hand-review list gives ----
+# The list used to name the commits of the ticket's last run: work that landed on an earlier try stayed on main and
+# nothing said so, and a merge among them stopped git halfway (final review of 2026-12-31).
+
+GIT_REVERT = re.compile(r"^This reverts commit ([0-9a-f]{40})(?:, reversing\s+changes made to ([0-9a-f]{40}))?", re.M)
+
+
+@functools.lru_cache(maxsize=16)
+def _on_branch(repo: str, head: str) -> tuple[dict[str, list[str]], frozenset[str]]:
+    """({map#num: its commits that `head` still has in effect, newest first}, every commit some revert took out). A
+    merge that settled a ticket's conflict is that ticket's. A revert that was itself reverted took nothing out."""
+    live: dict[str, list[str]] = {}
+    gone: set[str] = set()
+    for row in hub_git._git(repo, "log", "--topo-order", "--format=%H\x1f%B\x1e", "-E",
+                            "--grep=^(Ticket|Conflict-of|Undoes): ", "--grep=^This reverts commit ", head).split("\x1e"):
+        sha, _, body = row.strip().partition("\x1f")
+        if not sha or sha in gone:
+            continue
+        gone.update(re.findall(r"^Undoes: ([0-9a-f]{40})$", body, re.M))
+        for c, side in GIT_REVERT.findall(body):
+            gone.update([c, *(hub_git._git(repo, "rev-list", "{}..{}".format(side, c)).split() if side else ())])
+        m = re.fullmatch(r"(.+)/0*(\d+)", (re.findall(r"^(?:Ticket|Conflict-of): *(\S+) *$", body, re.M) or [""])[-1])
+        if m:
+            live.setdefault("{}#{}".format(m[1], int(m[2])), []).append(sha)
+    return live, frozenset(gone)
+
+
+def ticket_work(repo: str | Path, key: str, sha: str | None = None) -> list[str]:
+    """The commits of ticket `key` (map#num) the checkout's branch still has in effect, newest first, whichever try
+    landed them. `sha`: the one to take when none carries its `Ticket:` line, unless it is some other ticket's."""
+    head = hub_git._git(repo, "rev-parse", "HEAD")
+    if not head:
+        return []
+    live, gone = _on_branch(str(repo), head)
+    if live.get(key):
+        return list(live[key])
+    full = hub_git._git(repo, "rev-parse", "-q", "--verify", sha + "^{commit}") if sha else ""
+    other = any(full in theirs for theirs in live.values())
+    there = full and full not in gone and not other and hub_git._git_run(repo, "merge-base", "--is-ancestor", full, head)[0] == 0
+    return [full] if there else []
+
+
+def _steps_of(repo: str | Path, commits: Sequence[str]) -> tuple[str | None, list[tuple[str, str]]]:
+    """(None, how to undo `commits`, newest first, as _without takes them), or (why not, []). A merge goes with all it
+    brought in from the ticket's side, whichever parent that is; one that brought in anyone else's work is refused."""
+    mine, covered = set(commits), set[str]()
+    steps: list[tuple[str, str]] = []
+    for c in commits:
+        if c in covered:
+            continue
+        parents = hub_git._git(repo, "log", "-1", "--format=%P", c).split()
+        if not parents:
+            return "{} is the project's first commit".format(c[:9]), []
+        base = c + "^"
+        if len(parents) > 1:
+            for p in parents:
+                brought = hub_git._git(repo, "rev-list", "--no-merges", "{}..{}".format(p, c)).split()
+                if brought and mine.issuperset(brought):
+                    base = p
+                    covered.update(hub_git._git(repo, "rev-list", "{}..{}".format(p, c)).split())
+                    break
+            else:
+                return "the merge {} also brought in work that is not the ticket's".format(c[:9]), []
+        steps.append((base, c))
+    return None, steps
+
+
+def back_out(repo: str | Path, key: str, sha: str | None = None, look: bool = False) -> tuple[str | None, str, list[str]]:
+    """Take ticket `key`'s whole work out of the checkout's branch by one new commit that names each of its commits:
+    (None, that commit, the commits). All of it or nothing: (why not, "", the commits), and the checkout is as it was.
+    `look`: only say what it would take out. Unlike the hub's own undo it drops nobody's unsaved changes."""
+    commits = ticket_work(repo, key, sha)
+    if not commits:
+        return "nothing of {} is left on this branch".format(key), "", []
+    head = hub_git._git(repo, "rev-parse", "HEAD")
+    why, steps = _steps_of(repo, commits)
+    if not why:
+        why, tree = _without(repo, head, steps)
+    if why:
+        return why, "", commits
+    touched = set(hub_git._git(repo, "diff", "--name-only", "-z", head, tree).split("\0")) - {""}
+    if not touched:
+        return "later work already took its changes out", "", commits
+    unsaved = dirty_files(repo, touched)
+    if unsaved:
+        return "unsaved changes in " + ", ".join(unsaved), "", commits
+    if look:
+        return None, "", commits
+    rc, new, err = hub_git._git_run(repo, "commit-tree", tree, "-p", head, "-m", "revert: back out {}\n\nBy hand, all of it.\n\n{}\n".format(
+        key, "\n".join("Undoes: " + c for c in commits)))
+    if rc != 0:
+        return "git commit-tree failed: " + hub_base.firstline(err), "", commits
+    with hub_kinds.of(repo).closed_for_git(repo):
+        rc, out, err = hub_git._git_run(repo, "merge", "--ff-only", "--quiet", new.strip(), timeout=300)
+    return ("git merge --ff-only of the revert failed: " + hub_base.firstline(err or out), "", commits) if rc != 0 else (
+        None, new.strip(), commits)
 
 
 def _revert_of(repo: str | Path, before: str, sha: str) -> str:

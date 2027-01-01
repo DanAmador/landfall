@@ -1482,7 +1482,12 @@ class MarkedDownTest(RunnerCase):
         return line.split("`")[1]
 
     def shell(self, command):
-        r = REAL_RUN(command, shell=True, capture_output=True, text=True, env=dict(os.environ))
+        python = self.root / "python"  # the owner's shell finds a python3 the hub runs on, as install.sh demands
+        python.mkdir(exist_ok=True)
+        if not (python / "python3").exists():
+            (python / "python3").symlink_to(sys.executable)
+        env = {**os.environ, "SB_HUB_PORT": "1", "PATH": "{}:{}".format(python, os.environ["PATH"])}  # never the live hub
+        r = REAL_RUN(command, shell=True, capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, "{}\n{}{}".format(command, r.stdout, r.stderr))
 
     def log(self):

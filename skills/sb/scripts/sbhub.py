@@ -69,6 +69,9 @@ and never fail a session when it is down.
                                       waits; prints what it queued, in order, and what it left out with why
   sbhub.py queue finish <map> <NNN>   one more try of a failed ticket, on Opus, from the work that is there: told only
                                       what its review found missing, or the check that failed
+  sbhub.py back-out <map#N> [--repo R] [--look]
+                                      take a landed ticket's whole work out of R (here), every try of it, by one new
+                                      commit; or nothing, with why. --look: only say what would come out
   sbhub.py queue pause|resume         hold or release the queue
   sbhub.py queue job --project P --agent A [--model M] [--name N] [--at HH:MM] (--prompt T | --prompt-file F)
                                       queue a one-off job (never started before --at);

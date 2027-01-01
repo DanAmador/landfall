@@ -566,7 +566,8 @@ def _hand_entry(item: Mapping[str, Any], key: str, title: str) -> tuple[str, lis
     sbhub = "python3 " + shlex.quote(str(hub_base.SBHUB))
     state, sha = item.get("state"), item.get("commit")
     landed = state == "done" or sbqueue.flagged(item) or state == "failed" and item.get("landed_at")
-    commits = _ticket_commits(item, repo, key)
+    out_of_main = bool(repo) and (landed or not item.get("branch"))  # its work, if any, is on the checkout's branch
+    commits = hub_undo.ticket_work(repo, key, sha) if out_of_main else _ticket_commits(item, repo, key)
     out = ["### {}#{} {}".format(m, int(n), title), "", "Look out for: " + _look_out(item)]
     if commits:
         out.append("Commit: " + " ".join(c[:9] for c in commits))
@@ -585,15 +586,13 @@ def _hand_entry(item: Mapping[str, Any], key: str, title: str) -> tuple[str, lis
         command("Reopen", "{} set {} {} status=open".format(sbmap, m, num))
     else:
         command("Reopen (queue another try)", _queue_again(key))
-    if landed and commits and repo:
-        command("Back it out", "git -C {} revert --no-edit {}".format(shlex.quote(repo), " ".join(commits)))
+    if out_of_main and commits:  # the command looks at the branch when it runs: all of the ticket's work, or none
+        command("Back it out", "{} back-out {}#{} --repo {} --commit {}".format(sbhub, m, int(n), shlex.quote(repo), commits[0]))
     tree, branch = item.get("tree"), item.get("branch")
     if not landed and branch and repo:
         command("Land its branch", "{} queue land {}#{}".format(sbhub, m, int(n)))
         command("Drop its branch", "git -C {r} worktree remove --force {t} && git -C {r} branch -D {b}".format(
             r=shlex.quote(repo), t=shlex.quote(str(tree or "")), b=shlex.quote(branch)))
-    elif not landed and commits and repo:  # it ran in the checkout itself: its commit stays where it was made
-        command("Back it out", "git -C {} revert --no-edit {}".format(shlex.quote(repo), " ".join(commits)))
     section = ("review" if sbqueue.flagged(item) or state == "failed" and landed else
                "landed" if landed else "left")
     return section, out
